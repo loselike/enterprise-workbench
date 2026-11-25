@@ -1,0 +1,93 @@
+# 企业综合协同工作台 · 四模块试运行版
+
+同一个浏览器入口和 PostgreSQL 实例承载四个模块。使用合成数据和三个独立访问码，A 部门有两名演示成员，B 部门用于检查数据隔离。
+
+| 模块 | 当前可验收功能 | 正式启用前的工作 |
+| --- | --- | --- |
+| 即时通讯 | 同部门群聊和单聊、未读、已读回执、@ 提醒、会话附件、只读通知 | Centrifugo 推送、企业通讯录、自定义群组、企业权限及离线补发 |
+| 文件共享 | 部门文件、原生 PDF 预览、权限、版本与审计，单个文件 5 MB | Windows SMB 适配、目录与细粒度授权 |
+| 案件管理 | 批次与案件追溯、部门内手工分案、演示 XLSX 模板、预览、提交、重复检查 | 原导入模板映射、批量分案、日终记录、撤销规则 |
+| 业绩管理 | 委案及还款导入历史、两种服务端排序、当前页合计、佣金样例 | 财务同源对账、正式导入、权重版本与结算、工资导出 |
+
+共同工作包括企业身份、组织角色、生产级运行与审计验收。正式接入前，用同一案件的各类记录核实归属、匹配键与撤销口径，用同源财务样本核实回收、结算及舍入规则。
+
+## 前端界面
+
+[开发规范](docs/DEVELOPMENT.md)和[UI 信息架构与设计规范](docs/UI.md)说明四个模块的界面、交互和验收范围。前端基于 React、TypeScript、Vite 与 Lucide 图标。四个业务模块按需加载，支持根路径和 Caddy 子路径部署。
+
+## 从源码启动 Docker 测试环境
+
+需要 Docker Engine 与 Compose v2。在解压后的源码目录运行。
+
+```sh
+./deploy/init-demo-env.sh
+docker compose up -d --build --wait
+```
+
+访问 `http://127.0.0.1:18147`。访问码从权限为 0600 的 `.env` 中读取。构建阶段编译 Go 和 React，运行镜像使用非 root 用户，数据库在专用内部网络内。默认使用合成测试数据。使用现有反向代理为测试入口提供 HTTPS，可按 `deploy/workbench.caddy` 配置子路径。
+
+企业镜像仓库可以通过 `WB_NODE_IMAGE` 和 `WB_GO_IMAGE` 指定基础镜像。Docker 中运行的服务使用 Compose 配置的 `WB_BIND_ADDRESS`、`WB_PORT` 参数，默认监听本机。正式环境需另行配置企业身份、真实数据库迁移和业务数据。
+
+### 由构建机交付预编译 Docker 部署包
+
+在装有 Go 和 Node.js 的构建机运行下面命令，默认为 Linux amd64，ARM64 可设置 `WB_BUILD_ARCH=arm64`。解包后的测试环境仍由 Docker Compose 启动。目标机应提前具备 `postgres:16-alpine` 镜像。
+
+```sh
+./deploy/package.sh /absolute/path/workbench.tar.gz
+```
+
+在目标目录解包，执行 `./deploy/init-demo-env.sh`，再执行 `docker compose up -d --build --wait`。脚本初始化仅针对新的数据库卷。
+
+## 47 服务器试运行
+
+工作台位于 SSH `47` 的 `/opt/enterprise-workbench`，Compose 项目为 `enterprise-workbench-pilot`。应用以回环端口 `18147` 发布，数据库仅在专用容器网络内访问。验收使用合成数据，正式 SMB 和旧业务系统的数据留在各自来源中。
+
+浏览器直接打开 `https://47.120.33.111/workbench/`。47 的公网 HTTPS 入口通过 Caddy 转发至应用的回环端口，路径前缀由代理移除。
+
+管理员可执行以下命令读取 A 部门第一名演示成员的访问码，再通过内部渠道交给试用人员。
+
+```sh
+ssh 47 "sed -n 's/^WB_DEMO_TEAM_A_TOKEN=//p' /opt/enterprise-workbench/.env"
+```
+
+同部门第二个访问码的键为 `WB_DEMO_TEAM_A_SECOND_TOKEN`，另一个部门的键为 `WB_DEMO_TEAM_B_TOKEN`。访问码由服务器为本次试运行随机生成。
+
+已部署的测试数据库升级时，先备份数据库，再按顺序执行尚未应用的 `migrations/0003_chat.sql` 、`migrations/0004_directory.sql` 、`migrations/0005_file_center.sql` 和 `migrations/0006_file_documents.sql`。新建 Compose 数据库会按顺序初始化全部迁移。
+
+## 本地运行
+
+需要 Go 1.24、Node.js 22 或兼容版本，以及 PostgreSQL 16 的独立空数据库。运行以下命令前设置 `WB_DATABASE_URL` 和三个互不相同且不少于 16 字符的演示访问码环境变量。
+
+```sh
+(cd web && npm ci && npm run build)
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0001_case_trace.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0002_pilot.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0003_chat.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0004_directory.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0005_file_center.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0006_file_documents.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f testdata/case_trace_seed.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f testdata/pilot_seed.sql
+WB_DEMO_PORT=18147 go run ./cmd/workbench
+```
+
+启动后执行 `python3 deploy/verify.py` 做只读检查。使用 `--write` 会留下可辨认的合成验收记录。使用 `WB_TEST_DATABASE_URL="$WB_DATABASE_URL" go test ./...` 运行案件追溯测试。
+
+
+
+## 版本管理
+
+开发流程见[版本管理](docs/DEVELOPMENT.md#版本管理)。本机可用 `./scripts/verify-local.sh` 执行 Go 检查和独立容器验收。
+
+## Windows SMB 挂载
+
+在部署主机上按部门挂载已授权的 Windows 共享目录，并将对应目录绑定到工作台容器。后端按认证用户的部门选择映射。前端显示外部存储名称与相对目录，Windows 地址、共享凭证和主机挂载路径由部署配置管理。
+
+使用 `deploy/compose.smb.example.yaml` 作为只读挂载示例。A 部门读取 `WB_SMB_TEAM_A_PATH`，B 部门读取 `WB_SMB_TEAM_B_PATH`。如需允许上传和新建目录，同时配置对应的 `WB_SMB_TEAM_A_WRITE=1` 或 `WB_SMB_TEAM_B_WRITE=1`，并授权服务用户写入指定挂载点。默认只读。工作台原生目录支持批量移动、复制、回收和恢复，SMB 外部目录支持浏览、下载及启用后写入。
+
+
+### PDF 在线预览
+
+工作台原生 PDF 支持缩略图、分页缩放、内部授权、独立的下载和打印控制、带工号与 UTC 时间的页内水印，以及保留历史的版本恢复。测试环境每份 PDF 限 5 MB、40 页、10 个版本。带水印的下载与打印使用逐页渲染的 PDF。SMB 文件的访问遵循挂载授权。
+
+公网测试环境通过 Caddy 反向代理。使用 `WB_TRUSTED_PROXY_IP` 指定应用所见的代理连接 IP，应用仅接受该代理附加的来源地址。旧审计记录可能没有来源地址。

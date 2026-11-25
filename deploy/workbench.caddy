@@ -1,0 +1,5 @@
+# Import inside the existing HTTPS site block.
+redir /workbench /workbench/ 308
+handle_path /workbench/* {
+    reverse_proxy 127.0.0.1:18147
+}

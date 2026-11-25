@@ -1,0 +1,11 @@
+services:
+  app:
+    environment:
+      WB_SMB_TEAM_A_PATH: /mnt/workbench/team-a
+    volumes:
+      - type: bind
+        source: ${WB_SMB_TEAM_A_MOUNT:?set the mounted directory authorized for team A}
+        target: /mnt/workbench/team-a
+        read_only: true
+        bind:
+          create_host_path: false

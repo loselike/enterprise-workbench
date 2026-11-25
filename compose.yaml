@@ -1,0 +1,63 @@
+name: enterprise-workbench-demo
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: workbench
+      POSTGRES_USER: workbench
+      POSTGRES_PASSWORD: ${WB_DB_PASSWORD:?Generate .env with deploy/init-demo-env.sh}
+      TZ: Asia/Shanghai
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./migrations/0001_case_trace.sql:/docker-entrypoint-initdb.d/01-case-schema.sql:ro
+      - ./migrations/0002_pilot.sql:/docker-entrypoint-initdb.d/02-pilot-schema.sql:ro
+      - ./migrations/0003_chat.sql:/docker-entrypoint-initdb.d/03-chat-schema.sql:ro
+      - ./migrations/0004_directory.sql:/docker-entrypoint-initdb.d/04-directory-schema.sql:ro
+      - ./migrations/0005_file_center.sql:/docker-entrypoint-initdb.d/05-file-center-schema.sql:ro
+      - ./migrations/0006_file_documents.sql:/docker-entrypoint-initdb.d/06-file-documents-schema.sql:ro
+      - ./testdata/case_trace_seed.sql:/docker-entrypoint-initdb.d/07-case-fixtures.sql:ro
+      - ./testdata/pilot_seed.sql:/docker-entrypoint-initdb.d/08-pilot-fixtures.sql:ro
+    networks: [database]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "workbench", "-d", "workbench"]
+      interval: 4s
+      timeout: 3s
+      retries: 15
+    logging:
+      options: {max-size: "5m", max-file: "3"}
+
+  app:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: ${WB_NODE_IMAGE:-node:22-alpine}
+        GO_IMAGE: ${WB_GO_IMAGE:-golang:1.24-alpine}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:size=24m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      WB_DATABASE_URL: postgres://workbench:${WB_DB_PASSWORD:?Generate .env with deploy/init-demo-env.sh}@db:5432/workbench?sslmode=disable
+      WB_TRUSTED_PROXY_IP: ${WB_TRUSTED_PROXY_IP:-}
+      WB_DEMO_TEAM_A_TOKEN: ${WB_DEMO_TEAM_A_TOKEN:?Generate .env with deploy/init-demo-env.sh}
+      WB_DEMO_TEAM_A_SECOND_TOKEN: ${WB_DEMO_TEAM_A_SECOND_TOKEN:?Generate .env with deploy/init-demo-env.sh}
+      WB_DEMO_TEAM_B_TOKEN: ${WB_DEMO_TEAM_B_TOKEN:?Generate .env with deploy/init-demo-env.sh}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [database, frontend]
+    ports:
+      - "${WB_BIND_ADDRESS:-127.0.0.1}:${WB_PORT:-18147}:8080"
+    logging:
+      options: {max-size: "5m", max-file: "3"}
+
+networks:
+  database:
+    internal: true
+  frontend:
+
+volumes:
+  postgres:

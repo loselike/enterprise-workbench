@@ -1,0 +1,203 @@
+"""Read-only deployment probes. The optional protocol run uses disposable pilot records."""
+import io
+import json
+import os
+import sys
+import uuid
+from zipfile import ZIP_DEFLATED, ZipFile
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+base = os.getenv("WB_TEST_BASE", "http://127.0.0.1:18147")
+token_a = os.environ["WB_DEMO_TEAM_A_TOKEN"]
+token_a2 = os.environ["WB_DEMO_TEAM_A_SECOND_TOKEN"]
+token_b = os.environ["WB_DEMO_TEAM_B_TOKEN"]
+
+
+def request(path, token=None, payload=None, expected=200, extra_headers=None, method=None):
+    headers = {"Authorization": "Bearer " + token} if token else {}
+    headers.update(extra_headers or {})
+    if isinstance(payload, dict):
+        headers["Content-Type"] = "application/json"
+        payload = json.dumps(payload).encode()
+    try:
+        response = urlopen(Request(base + path, data=payload, headers=headers, method=method), timeout=6)
+    except HTTPError as exc:
+        response = exc
+    with response:
+        assert response.status == expected, (path, response.status, expected, response.read())
+        data = response.read()
+        return json.loads(data) if response.headers.get_content_type() == "application/json" else data
+
+
+assert "企业综合协同工作台".encode() in request("/")
+assert request("/healthz") == {"status": "ok"}
+assert request("/api/me", token_a)["department"] == "team-a"
+assert request("/api/me", token_a2)["department"] == "team-a"
+for path in ("/api/messages", "/api/files", "/api/cases", "/api/cases/case-a/trace", "/api/performance"):
+    request(path, expected=401)
+assert request("/api/cases/case-a/trace", token_a)["batch"]["sourceBatchCode"] == "DEMO-BATCH-A"
+request("/api/cases/case-a/trace", token_b, expected=404)
+assert request("/api/cases?q=DEMO-SERIAL-A", token_a)[0]["id"] == "case-a"
+assert request("/api/cases?q=DEMO-SERIAL-A", token_b) == []
+recovery = request("/api/performance?month=2026-10&sort=recovery", token_a)
+weight = request("/api/performance?month=2026-10&sort=weight", token_a)
+assert recovery["rows"][0]["agent"] == "DEMO-AGENT-1"
+assert weight["rows"][0]["agent"] == "DEMO-AGENT-2"
+assert recovery["totals"]["recoveredCents"] == 570000
+assert [row["kind"] for row in recovery["imports"]] == ["委案", "还款"]
+assert request("/api/performance?month=2026-10&sort=weight&page=2", token_a)["rows"] == []
+assert request("/api/performance?month=2026-10&sort=weight", token_b)["rows"][0]["agent"] == "DEMO-AGENT-3"
+assert request("/api/cases/imports/template", token_a).startswith(b"PK")
+assert [row["key"] for row in request("/api/chat", token_a)] == ["department", "direct", "system"]
+assert [row["key"] for row in request("/api/chat", token_b)] == ["department", "system"]
+assert request("/api/chat/direct", token_a)["rows"] is not None
+request("/api/chat/direct", token_b, expected=404)
+assert all(row["sender"] == "工作台" for row in request("/api/chat/system", token_a)["rows"])
+directory = request("/api/directory", token_a)
+assert directory["canManage"] and len(directory["people"]) >= 3
+assert not request("/api/directory", token_a2)["canManage"]
+
+
+
+center = "/api/file-center"
+assert isinstance(request(center + "?view=department", token_a), list)
+assert isinstance(request(center + "?view=department", token_b), list)
+smb = request(center + "/smb", token_a)
+assert "configured" in smb and "items" in smb
+if os.getenv("WB_TEST_SMB_FIXTURE"):
+    assert smb["configured"] and smb["writable"]
+    assert [entry["name"] for entry in smb["items"]] == ["probe.txt"]
+    assert request(center + "/smb/content?path=probe.txt", token_a) == b"fixture smb-a"
+    request(center + "/smb/content?path=outside-link/probe.txt", token_a, expected=404)
+    request(center + "/smb/content?path=../smb-outside/probe.txt", token_a, expected=400)
+    assert not request(center + "/smb", token_b)["configured"]
+    request(center + "/smb/content?path=probe.txt", token_b, expected=404)
+    if "--write" in sys.argv:
+        request(center + "/smb?name=case-fixture&kind=folder", token_a, b"", 201)
+        request(center + "/smb?path=case-fixture&name=uploaded.txt", token_a, b"new smb", 201)
+        assert request(center + "/smb/content?path=case-fixture/uploaded.txt", token_a) == b"new smb"
+        assert request(center + "/smb/activity?path=case-fixture/uploaded.txt", token_a)
+    print("通过：SMB 映射、目录隔离、越界阻断、文件收发与审计")
+print("通过：页面入口、数据库健康、四模块鉴权、案件追溯、跨部门隔离、业绩双排序和分页合计")
+
+if "--write" in sys.argv:
+    sample = "验收 " + uuid.uuid4().hex[:8]
+    message = request("/api/messages", token_a, {"body": sample}, 201)
+    assert any(row["id"] == message["id"] for row in request("/api/messages", token_a2))
+    assert all(row["body"] != sample for row in request("/api/messages", token_b))
+    created = request("/api/files?name=demo-check.txt", token_a, sample.encode(), 201)
+    assert request("/api/files/" + created["id"], token_a2) == sample.encode()
+    request("/api/files/" + created["id"], token_b, expected=404)
+    template = request("/api/cases/imports/template", token_a)
+    serial = "DEMO-SERIAL-CHECK-" + uuid.uuid4().hex[:8].upper()
+    output = io.BytesIO()
+    with ZipFile(io.BytesIO(template)) as source, ZipFile(output, "w", ZIP_DEFLATED) as target:
+        for name in source.namelist():
+            data = source.read(name)
+            if name == "xl/sharedStrings.xml":
+                data = data.replace(b"DEMO-SERIAL-IMPORT-1", serial.encode())
+                data = data.replace(b"DEMO-CASE-IMPORT-1", serial.replace("SERIAL", "CASE").encode())
+            target.writestr(name, data)
+    book = output.getvalue()
+    preview = request("/api/cases/imports/preview", token_a, book)
+    assert len(preview) == 1 and preview[0]["serial"] == serial and not preview[0].get("error"), preview
+    result = request("/api/cases/imports", token_a, book, 201)
+    assert result["count"] == 1
+    request("/api/cases/imports", token_a, book, 409)
+    case = request("/api/cases?q=" + serial, token_a)[0]
+    assert case["batch"] == result["batch"]
+    url = "/api/cases/" + case["id"]
+    request(url + "/assignments", token_b, {"assignee": "DEMO-AGENT-3"}, 404)
+    task = request(url + "/assignments", token_a, {"assignee": "DEMO-AGENT-2"}, 201)
+    trace = request(url + "/trace", token_a)
+    assert trace["case"]["currentAssignee"] == "DEMO-AGENT-2"
+    assert trace["assignments"][0]["sourceTaskId"] == task["taskId"]
+    request(url + "/assignments", token_a, {"assignee": "DEMO-AGENT-2"}, 409)
+    boundary = "verify-" + uuid.uuid4().hex
+    private = "私聊隔离验收 " + uuid.uuid4().hex
+    payload = (
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"body\"\r\n\r\n{private}\r\n"
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"mention\"\r\n\r\n演示员工 A2\r\n"
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"test.txt\"\r\n"
+        f"Content-Type: text/plain\r\n\r\nprivate file\r\n--{boundary}--\r\n"
+    ).encode()
+    form_headers = {"Content-Type": "multipart/form-data; boundary=" + boundary}
+    chat = request("/api/chat/direct", token_a, payload, 201, form_headers)
+    attachment = "/api/chat/direct/attachments/" + str(chat["id"])
+    request(attachment, token_b, expected=404)
+    request("/api/chat/department/attachments/" + str(chat["id"]), token_a, expected=404)
+    assert request(attachment, token_a2) == b"private file"
+    assert all(row["body"] != private for row in request("/api/messages", token_a))
+    summary = next(row for row in request("/api/chat", token_a2) if row["key"] == "direct")
+    assert summary["mentions"] > 0 and summary["unread"] > 0
+    request("/api/chat/direct/read", token_a2, {"through": chat["id"]})
+    assert next(row for row in request("/api/chat/direct", token_a)["rows"] if row["id"] == chat["id"])["readBy"] == 1
+    request("/api/chat/system", token_a, payload, 403, form_headers)
+    def post_chat(path, token, content, expected=201, reply_to=None):
+        form = f"--{boundary}\r\nContent-Disposition: form-data; name=\"body\"\r\n\r\n{content}\r\n"
+        if reply_to is not None:
+            form += f"--{boundary}\r\nContent-Disposition: form-data; name=\"replyTo\"\r\n\r\n{reply_to}\r\n"
+        return request(path, token, (form + f"--{boundary}--\r\n").encode(), expected, form_headers)
+
+    post_chat("/api/chat/direct", token_a2, "未经授权主动发起", 403)
+    post_chat("/api/chat/direct", token_a2, "引用不存在", 400, 99999999)
+    inbound = post_chat("/api/chat/direct", token_a2, "仅回复验收", reply_to=chat["id"])
+    assert inbound["replyTo"] == chat["id"]
+    request("/api/directory/people/permissions", token_a2, {"targets": ["E001"], "mask": 15}, expected=403, method="PUT")
+    request("/api/directory/people/permissions", token_a, {"targets": ["E002", "E003"], "mask": 0}, method="PUT")
+    post_chat("/api/chat/direct", token_a2, "禁止回复验收", 403, chat["id"])
+    request("/api/directory/people/permissions", token_a, {"targets": ["E002", "E003"], "inherit": True}, method="PUT")
+    post_chat("/api/chat/peer-E003", token_a, "跨部门默认拒绝", 403)
+    cross_rule = {"kind": "specified", "enabled": True, "mask": 11, "from": "team-a", "to": "team-b"}
+    request("/api/directory/rules/specified", token_a, cross_rule, method="PUT")
+    cross = post_chat("/api/chat/peer-E003", token_a, "指定部门通信")
+    post_chat("/api/chat/peer-E001", token_b, "跨部门只允许回复", reply_to=cross["id"])
+    post_chat("/api/chat/peer-E001", token_b, "跨部门发起被拒绝", 403)
+    assert not any(row["id"] == cross["id"] for row in request("/api/chat/peer-E003", token_a2)["rows"])
+    request("/api/directory/rules/specified", token_a, method="DELETE")
+    post_chat("/api/chat/peer-E003", token_a, "规则删除后拒绝", 403)
+    request("/api/directory/rules/specified", token_a, {**cross_rule, "enabled": False, "mask": 3}, method="PUT")
+    print("通过：发起和回复独立校验、管理权限、跨部门双向语义、权限继承及规则删除")
+
+    print("通过：私聊附件隔离、@ 提醒、未读与已读回执、系统通知只读")
+    print("通过：部门消息收发、共享文件字节一致、XLSX 预览提交去重、分案写入和审计链")
+
+    folder = request(center + "/folders", token_a, {"view":"department","parent":"","name":"验证目录"}, 201)["id"]
+    subfolder = request(center + "/folders", token_a, {"view":"department","parent":folder,"name":"验证子目录"}, 201)["id"]
+    cent_file = request(center + "/upload?view=department&parent=" + folder + "&name=case-center.txt", token_a, b"file center", 201)["id"]
+    request(center + "/upload?view=department&parent=" + folder + "&name=case-center.txt", token_a, b"duplicate", 409)
+    request(center + "?view=department&parent=" + folder, token_b, expected=404)
+    assert request(center + "/" + cent_file + "/content", token_a2) == b"file center"
+    request(center + "/" + cent_file + "/content", token_b, expected=404)
+    request(center + "/" + cent_file + "/favorite", token_a, {"favorite":True}, method="PUT")
+    assert cent_file in {row["id"] for row in request(center + "?view=favorites", token_a)}
+    assert cent_file in {row["id"] for row in request(center + "?view=recent", token_a2)}
+    bundle = request(center + "/download", token_a, {"ids": [cent_file, created["id"]]})
+    with ZipFile(io.BytesIO(bundle)) as archive:
+        assert archive.read("case-center.txt") == b"file center"
+        assert archive.read("demo-check.txt") == sample.encode()
+    request(center + "/actions", token_a, {"action":"move","ids":[folder],"parent":subfolder}, 400)
+    request(center + "/actions", token_a, {"action":"move","ids":[cent_file],"parent":subfolder})
+    item = request(center + "/" + cent_file, token_a)
+    assert item["location"] == ["验证目录", "验证子目录"]
+    request(center + "/actions", token_a, {"action":"copy","ids":[cent_file],"parent":folder})
+    assert any(row["name"] == "case-center.txt" for row in request(center + "?view=department&parent=" + folder, token_a))
+    request(center + "/actions", token_a2, {"action":"trash","ids":[cent_file],"parent":""}, 403)
+    request(center + "/actions", token_a, {"action":"trash","ids":[folder],"parent":""})
+    assert folder in {row["id"] for row in request(center + "?view=trash", token_a)}
+    request(center + "/" + cent_file + "/content", token_a, expected=404)
+    request(center + "/actions", token_a, {"action":"restore","ids":[folder],"parent":""})
+    assert request(center + "/" + cent_file + "/content", token_a) == b"file center"
+    personal = request(center + "/upload?view=personal&name=private-center.txt", token_a, b"private", 201)["id"]
+    request(center + "/" + personal + "/content", token_a2, expected=404)
+    request(center + "/" + personal + "/shares", token_a, {"members":["E002"]}, method="PUT")
+    request(center + "/" + personal + "/shares", token_a, {"members":["E003"]}, expected=403, method="PUT")
+    assert request(center + "/" + personal + "/content", token_a2) == b"private"
+    request(center + "/" + personal + "/content", token_b, expected=404)
+    assert personal in {row["id"] for row in request(center + "?view=shared", token_a)}
+    assert personal in {row["id"] for row in request(center + "?view=received", token_a2)}
+    request(center + "/" + personal + "/shares", token_a, {"members":[]}, method="PUT")
+    request(center + "/" + personal + "/content", token_a2, expected=404)
+    assert any(event["action"]=="file_move" for event in request(center + "/" + cent_file, token_a)["activity"])
+    print("通过：文件夹、上传下载、收藏、访问记录、批量下载、移动复制、回收恢复和按部门授权")

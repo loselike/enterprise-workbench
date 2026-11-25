@@ -1,0 +1,53 @@
+# 企业综合协同工作台开发规范
+
+前端位于 `web/src`，Go 服务位于 `cmd/workbench` 和 `internal`，数据初始化与测试样本分别位于 `migrations` 和 `testdata`。首页和四个模块遵循同一份 [UI 规范](UI.md)。
+
+## 架构基准
+
+《企业综合协同工作台_落地建设方案_实施版.docx》第 3、4 章定义技术架构和模块归属，附录 C 定义 CCDS、CPMS 的行为基线和放行条件。工作台独立维护代码、数据库、部署配置和业务模型。CCDS、CPMS 和腾讯通提供规则核验与迁移依据。
+
+- 前端使用 React、TypeScript、Vite，组件基准为 Ant Design 和项目设计令牌。应用入口、共享组件、通用能力分别归入 `src/app`、`src/shared`、`src/features`。四个业务域归入 `src/modules/im`、`src/modules/files`、`src/modules/cases`、`src/modules/performance`。
+- 后端使用 Go、Chi 和 PostgreSQL。按方案划分 `auth`、`organization`、`permission`、`im`、`files`、`cases`、`imports`、`performance`、`audit` 和 `outbox`。身份、组织、权限、审计和可靠事件作为四个业务模块共用的能力。
+- HTTP 处理负责解析参数、调用业务逻辑及返回结果。业务逻辑负责规则和事务，查询通过 pgx + sqlc 收敛到对应数据域。跨模块调用使用归属模块提供的入口。案件模块负责归属和分案历史，业绩模块负责回款核算与结算。
+- 通讯先持久化消息和 Outbox，再由 Worker 推送到 Centrifugo。Redis 用于缓存和实时分发。文件本体由后端通过 SMB Adapter 访问，PostgreSQL 维护元数据、权限和审计。
+- 保持一套登录、导航、权限、审计和 UI 组件。沿用有效实现，只在职责可明确命名、调用方受益时拆分或抽取。代码层次以业务边界为准。
+
+## 试运行与目标架构
+
+| 项目 | 当前 47 测试版 | 实施版要求 |
+| --- | --- | --- |
+| 代码组织 | Go 的试运行实现主要集中在 `internal/pilot`，前端以 `web/src` 同层文件为主 | 按业务域收敛，新功能落在归属模块，触及现有业务时做对应范围的归位 |
+| 数据访问 | 既有处理器使用参数化 pgx SQL，PDF 版本写入使用 sqlc | SQL 归属业务模块，使用 sqlc 生成类型化查询 |
+| 界面组件 | 项目令牌及共享自建组件 | 基于 Ant Design 和项目令牌建设统一组件 |
+| 通讯 | PostgreSQL 持久化，浏览器轮询 | Outbox、Worker、Centrifugo、Redis |
+| 文件本体 | 合成测试文件存放在 PostgreSQL，后台提供 SMB 映射入口 | 实际 Windows SMB 保存文件，数据库保存元数据和权限 |
+| 身份与部署 | 演示访问码，47 单机 Compose 测试入口 | 正式身份与服务端授权，按方案部署在客户内网并优先复用现有入口设施 |
+
+## 修改范围
+
+- 前端统一使用设计令牌和共享交互组件。每个入口应打开已接通的流程。数据不完整时，根据接口状态显示加载、错误或空态。
+- 查询和写入沿用后端部门鉴权。数据库查询使用参数绑定。涉及更新归属和写入审计的操作在同一事务内完成。
+- 加表或变更结构提交独立迁移文件。数据库初始化脚本针对首次建库。已部署数据库的结构变更要走显式迁移，并先在干净的测试实例验证。
+- 访问码、数据库密码和真实案件等敏感数据只通过批准的环境配置和数据源传递。测试样本使用合成数据。
+
+## 构建与验收
+
+```sh
+(cd web && npm ci && npm run build)
+gofmt -l cmd internal
+go vet ./...
+go test ./...
+```
+
+PDF 版本数据访问定义位于 `internal/files/store/queries`，修改 SQL 后运行 `sqlc generate`（v1.30.0）。
+
+`gofmt -l` 应无输出。设置 `WB_TEST_DATABASE_URL` 指向已初始化的独立测试数据库后，Go 集成测试覆盖真实 PostgreSQL 查询。容器运行后可以加载测试环境变量，执行 `python3 deploy/verify.py`；写入验收在独立的合成数据实例运行。
+
+发布前检查两个部门的访问隔离、首页及四模块主流程、空态、长字段和桌面视口。应用镜像以非 root 用户运行，Compose 限制临时文件和日志体积，并等待数据库与应用健康。外部入口走 HTTPS 反向代理。
+
+## 版本管理
+
+- 私有远端为 [loselike/enterprise-workbench](https://github.com/loselike/enterprise-workbench)。`main` 保存已验收的源码基线。每项变更从最新 `main` 建立独立的 `codex/<任务名>` 分支，可用 Git worktree 隔离并发开发。
+- 变更通过 PR 汇入 `main`。提交前运行 `git diff --check` 和 `./scripts/verify-local.sh`，把结果记到 PR 中。验收脚本会启动独立的容器和测试数据库，并执行四个模块的接口回归。对改动模块补充定向验证。
+- 经授权部署时记录源码提交、版本标签、部署包 SHA-256 和目标环境。发布后分别核验健康和业务流程，以部署记录定位可回退的版本。
+- 仓库保存源码、迁移、部署配置模板和合成测试数据。凭证、业务原始文件、采集资料和测试产物留在各自的存储位置。

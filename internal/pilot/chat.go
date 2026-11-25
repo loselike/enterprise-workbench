@@ -1,0 +1,384 @@
+package pilot
+
+import (
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+
+	"workbench.local/workbench/internal/cases"
+)
+
+type chatThread struct {
+	Key      string           `json:"key"`
+	Kind     string           `json:"kind"`
+	Title    string           `json:"title"`
+	Members  []cases.Identity `json:"members"`
+	Last     string           `json:"last"`
+	LastAt   *time.Time       `json:"lastAt"`
+	Unread   int              `json:"unread"`
+	Mentions int              `json:"mentions"`
+	CanStart bool             `json:"canStart"`
+	CanReply bool             `json:"canReply"`
+	storage  string
+	sqlKey   string
+	peer     string
+}
+
+func directThread(me, peer directoryPerson) chatThread {
+	first, second := me.Code, peer.Code
+	if first > second {
+		first, second = second, first
+	}
+	key := "peer-" + peer.Code
+	storage := "direct:" + first + ":" + second
+	if first == "E001" && second == "E002" {
+		key, storage = "direct", "direct:team-a"
+	}
+	return chatThread{Key: key, Kind: "direct", Title: peer.Name, peer: peer.Code, storage: storage, sqlKey: "direct",
+		Members: []cases.Identity{{Name: me.Name, Department: me.Department}, {Name: peer.Name, Department: peer.Department}}}
+}
+
+func availableThreads(policies policySet, user cases.Identity, showRestricted bool) []chatThread {
+	me, ok := policies.byName(user.Name)
+	if !ok {
+		return nil
+	}
+	members := cases.DemoMembers(user.Department)
+	out := []chatThread{{Key: "department", Kind: "group", Title: "部门会话", Members: members, storage: user.Department, sqlKey: "department", CanStart: true, CanReply: true}}
+	for _, person := range policies.people {
+		if person.Code == me.Code {
+			continue
+		}
+		mask, _ := policies.effective(me, person)
+		if mask == 0 && me.Department != person.Department && !showRestricted {
+			continue
+		}
+		thread := directThread(me, person)
+		thread.CanStart = mask&canStart != 0
+		thread.CanReply = mask&canReply != 0
+		out = append(out, thread)
+	}
+	return append(out, chatThread{Key: "system", Kind: "system", Title: "系统通知", Members: []cases.Identity{}, storage: user.Department, sqlKey: "system"})
+}
+
+func (s service) requestedThread(w http.ResponseWriter, req *http.Request, user cases.Identity) (chatThread, bool) {
+	policies, err := loadPolicies(req.Context(), s.db)
+	if err != nil {
+		unavailable(w, "find chat thread")
+		return chatThread{}, false
+	}
+	key := chi.URLParam(req, "thread")
+	for _, thread := range availableThreads(policies, user, true) {
+		if thread.Key == key {
+			return thread, true
+		}
+	}
+	failure(w, http.StatusNotFound, "会话不存在")
+	return chatThread{}, false
+}
+
+var errInvalidReply = errors.New("invalid reply target")
+
+const chatThreadFilter = `
+    m.department = $1
+    AND m.thread_key = CASE WHEN $2 = 'system' THEN 'department' ELSE $2 END
+    AND ($2 <> 'system' OR m.sender = '工作台')`
+
+func (s service) chatThreads(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	policies, err := loadPolicies(req.Context(), s.db)
+	if err != nil {
+		unavailable(w, "list chat policies")
+		return
+	}
+	threads := availableThreads(policies, user, false)
+	statement := `
+	    SELECT COALESCE((SELECT CASE WHEN m.body = '' THEN '[附件]' ELSE m.body END
+	        FROM pilot_message m WHERE ` + chatThreadFilter + ` ORDER BY m.id DESC LIMIT 1), ''),
+	    (SELECT m.created_at FROM pilot_message m WHERE ` + chatThreadFilter + ` ORDER BY m.id DESC LIMIT 1),
+	    count(*), count(*) FILTER (WHERE $3 = ANY(m.mentions))
+	    FROM pilot_message m WHERE ` + chatThreadFilter + ` AND m.sender <> $3
+	    AND m.id > COALESCE((SELECT r.through_id FROM pilot_chat_read r
+	        WHERE r.department = $1 AND r.thread_key = $2 AND r.member = $3), 0)`
+	for i := range threads {
+		t := &threads[i]
+		err := s.db.QueryRow(req.Context(), statement, t.storage, t.sqlKey, user.Name).
+			Scan(&t.Last, &t.LastAt, &t.Unread, &t.Mentions)
+		if err != nil {
+			unavailable(w, "list chat threads")
+			return
+		}
+	}
+	reply(w, http.StatusOK, threads)
+}
+
+type chatMessage struct {
+	ID        int64     `json:"id"`
+	Sender    string    `json:"sender"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"createdAt"`
+	Mentions  []string  `json:"mentions"`
+	ReadBy    int       `json:"readBy"`
+	FileName  string    `json:"fileName"`
+	MediaType string    `json:"mediaType"`
+	FileSize  int       `json:"fileSize"`
+	ReplyTo   *int64    `json:"replyTo"`
+	ReplyText string    `json:"replyText"`
+}
+
+func (s service) chatMessages(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	thread, ok := s.requestedThread(w, req, user)
+	if !ok {
+		return
+	}
+	var before int64
+	if raw := req.URL.Query().Get("before"); raw != "" {
+		key, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || key < 1 {
+			failure(w, http.StatusBadRequest, "聊天记录游标无效")
+			return
+		}
+		before = key
+	}
+	query := `
+	    SELECT m.id, m.sender, m.body, m.created_at, m.mentions,
+	        (SELECT count(*) FROM pilot_chat_read r WHERE r.department = $1 AND r.thread_key = $2
+	            AND r.member <> m.sender AND r.through_id >= m.id),
+	        COALESCE(a.name,''), COALESCE(a.media_type,''), COALESCE(octet_length(a.contents),0),
+	        m.reply_to, COALESCE(CASE WHEN previous.body='' THEN '[附件]' ELSE left(previous.body,120) END,'')
+	    FROM pilot_message m LEFT JOIN pilot_chat_attachment a ON a.message_id = m.id
+        LEFT JOIN pilot_message previous ON previous.id=m.reply_to
+	    WHERE ` + chatThreadFilter + ` AND ($3::bigint = 0 OR m.id < $3::bigint)
+	    ORDER BY m.id DESC LIMIT 51`
+	rows, err := s.db.Query(req.Context(), query, thread.storage, thread.sqlKey, before)
+	if err != nil {
+		unavailable(w, "list chat messages")
+		return
+	}
+	messages, err := pgx.CollectRows(rows, pgx.RowToStructByPos[chatMessage])
+	if err != nil {
+		unavailable(w, "decode chat messages")
+		return
+	}
+	more := len(messages) > 50
+	if more {
+		messages = messages[:50]
+	}
+	slices.Reverse(messages)
+	reply(w, http.StatusOK, map[string]any{"rows": messages, "more": more})
+}
+
+func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	thread, ok := s.requestedThread(w, req, user)
+	if !ok {
+		return
+	}
+	if thread.Kind == "system" {
+		failure(w, http.StatusForbidden, "系统通知为只读会话")
+		return
+	}
+	req.Body = http.MaxBytesReader(w, req.Body, fileLimit+(64<<10))
+	if err := req.ParseMultipartForm(fileLimit + (64 << 10)); err != nil {
+		failure(w, http.StatusBadRequest, "请检查消息，附件上限为 5 MB")
+		return
+	}
+	defer req.MultipartForm.RemoveAll()
+	body := strings.TrimSpace(req.FormValue("body"))
+	var replyTo *int64
+	if raw := req.FormValue("replyTo"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id < 1 {
+			failure(w, http.StatusBadRequest, "回复引用无效")
+			return
+		}
+		replyTo = &id
+	}
+	if !utf8.ValidString(body) || utf8.RuneCountInString(body) > 1000 || strings.ContainsRune(body, 0) {
+		failure(w, http.StatusBadRequest, "消息最多 1000 个字符")
+		return
+	}
+	mentions := make([]string, 0, len(thread.Members))
+	for _, member := range req.MultipartForm.Value["mention"] {
+		if member == user.Name || !slices.ContainsFunc(thread.Members, func(candidate cases.Identity) bool { return member == candidate.Name }) {
+			failure(w, http.StatusBadRequest, "请选择当前会话中的其他成员")
+			return
+		}
+		if !slices.Contains(mentions, member) {
+			mentions = append(mentions, member)
+		}
+	}
+	file, header, err := req.FormFile("file")
+	var contents []byte
+	var name, media string
+	switch {
+	case err == nil:
+		defer file.Close()
+		name = header.Filename
+		contents, err = io.ReadAll(io.LimitReader(file, fileLimit+1))
+		if err != nil || !validFilename(name) || len(contents) == 0 || len(contents) > fileLimit {
+			failure(w, http.StatusBadRequest, "请检查附件名称或文件大小")
+			return
+		}
+		media = http.DetectContentType(contents)
+	case !errors.Is(err, http.ErrMissingFile):
+		failure(w, http.StatusBadRequest, "附件读取失败")
+		return
+	}
+	if body == "" && len(contents) == 0 && len(mentions) == 0 {
+		failure(w, http.StatusBadRequest, "请填写消息或选择附件")
+		return
+	}
+	if body == "" && len(mentions) > 0 {
+		body = "@" + strings.Join(mentions, " @")
+	}
+	result := chatMessage{Sender: user.Name, Body: body, Mentions: mentions, FileName: name, MediaType: media, FileSize: len(contents), ReplyTo: replyTo}
+	ctx := req.Context()
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared($1)", policyLock); err != nil {
+			return err
+		}
+		if replyTo != nil {
+			var sender string
+			err := tx.QueryRow(ctx, `SELECT sender,CASE WHEN body='' THEN '[附件]' ELSE left(body,120) END
+			    FROM pilot_message WHERE id=$1 AND department=$2 AND thread_key=$3`, *replyTo, thread.storage, thread.sqlKey).
+				Scan(&sender, &result.ReplyText)
+			if errors.Is(err, pgx.ErrNoRows) || sender == user.Name {
+				return errInvalidReply
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if thread.Kind == "direct" {
+			policies, err := loadPolicies(ctx, tx)
+			if err != nil {
+				return err
+			}
+			me, ok := policies.byName(user.Name)
+			peer, found := policies.byCode(thread.peer)
+			if !ok || !found {
+				return errCommunicationForbidden
+			}
+			mask, _ := policies.effective(me, peer)
+			permission := canStart
+			if replyTo != nil {
+				permission = canReply
+			}
+			if mask&permission == 0 {
+				return errCommunicationForbidden
+			}
+		}
+		if len(contents) != 0 {
+			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(18148001)"); err != nil {
+				return err
+			}
+			var count int
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM pilot_chat_attachment").Scan(&count); err != nil {
+				return err
+			}
+			if count >= 100 {
+				return errQuota
+			}
+		}
+		if err := tx.QueryRow(ctx, `
+		    INSERT INTO pilot_message (department, thread_key, sender, body, mentions, reply_to) VALUES ($1,$2,$3,$4,$5,$6)
+		    RETURNING id, created_at`, thread.storage, thread.sqlKey, user.Name, body, mentions, replyTo).
+			Scan(&result.ID, &result.CreatedAt); err != nil {
+			return err
+		}
+		if len(contents) != 0 {
+			if _, err := tx.Exec(ctx, "INSERT INTO pilot_chat_attachment VALUES ($1,$2,$3,$4)",
+				result.ID, name, media, contents); err != nil {
+				return err
+			}
+			return audit(ctx, tx, user, "chat_attachment_send", strconv.FormatInt(result.ID, 10))
+		}
+		return nil
+	})
+	switch {
+	case errors.Is(err, errCommunicationForbidden):
+		if replyTo != nil {
+			failure(w, http.StatusForbidden, "当前规则不允许回复此会话")
+		} else {
+			failure(w, http.StatusForbidden, "当前规则不允许主动发起，请选择对方的已有消息回复")
+		}
+	case errors.Is(err, errInvalidReply):
+		failure(w, http.StatusBadRequest, "只能回复本会话中其他成员的已有消息")
+	case errors.Is(err, errQuota):
+		failure(w, http.StatusConflict, "试运行会话附件已达到容量上限")
+	case err != nil:
+		unavailable(w, "send chat message")
+	default:
+		reply(w, http.StatusCreated, result)
+	}
+}
+
+func (s service) readChat(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	thread, ok := s.requestedThread(w, req, user)
+	if !ok {
+		return
+	}
+	var input struct {
+		Through int64 `json:"through"`
+	}
+	if !readJSON(w, req, &input) {
+		return
+	}
+	query := `INSERT INTO pilot_chat_read (department, thread_key, member, through_id)
+	    SELECT $1, $2, $3, m.id FROM pilot_message m WHERE ` + chatThreadFilter + ` AND m.id = $4
+	    ON CONFLICT (department, thread_key, member) DO UPDATE
+	    SET through_id = GREATEST(pilot_chat_read.through_id, EXCLUDED.through_id)`
+	result, err := s.db.Exec(req.Context(), query, thread.storage, thread.sqlKey, user.Name, input.Through)
+	switch {
+	case err != nil:
+		unavailable(w, "mark chat read")
+	case result.RowsAffected() == 0:
+		failure(w, http.StatusNotFound, "消息不存在")
+	default:
+		reply(w, http.StatusOK, map[string]bool{"ok": true})
+	}
+}
+
+func (s service) chatAttachment(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	thread, ok := s.requestedThread(w, req, user)
+	if !ok {
+		return
+	}
+	id, parseErr := strconv.ParseInt(chi.URLParam(req, "messageID"), 10, 64)
+	if parseErr != nil {
+		failure(w, http.StatusNotFound, "附件不存在")
+		return
+	}
+	var name, media string
+	var contents []byte
+	ctx := req.Context()
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		query := `SELECT a.name, a.media_type, a.contents FROM pilot_message m
+		    JOIN pilot_chat_attachment a ON a.message_id = m.id WHERE ` + chatThreadFilter + ` AND m.id = $3`
+		if err := tx.QueryRow(ctx, query, thread.storage, thread.sqlKey, id).Scan(&name, &media, &contents); err != nil {
+			return err
+		}
+		return audit(ctx, tx, user, "chat_attachment_read", strconv.FormatInt(id, 10))
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		failure(w, http.StatusNotFound, "附件不存在")
+	case err != nil:
+		unavailable(w, "read chat attachment")
+	default:
+		if !slices.Contains([]string{"image/png", "image/jpeg", "image/gif", "image/webp"}, media) {
+			media = "application/octet-stream"
+		}
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+		w.Header().Set("Content-Type", media)
+		_, _ = w.Write(contents)
+	}
+}

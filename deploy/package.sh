@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 1 ]; then
+    echo "usage: $0 /absolute/output/release.tar.gz" >&2
+    exit 2
+fi
+
+output=$1
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+(cd web && npm ci && npm run build)
+mkdir -p "$stage/init"
+env CGO_ENABLED=0 GOOS=linux GOARCH="${WB_BUILD_ARCH:-amd64}" go build -trimpath -o "$stage/workbench" ./cmd/workbench
+cp -R web/dist "$stage/public"
+cp deploy/Dockerfile deploy/compose.yaml deploy/.dockerignore .env.example "$stage/"
+mkdir -p "$stage/deploy"
+cp deploy/init-demo-env.sh deploy/verify.py "$stage/deploy/"
+cp migrations/0001_case_trace.sql "$stage/init/01-case-schema.sql"
+cp migrations/0002_pilot.sql "$stage/init/02-pilot-schema.sql"
+cp migrations/0003_chat.sql "$stage/init/03-chat-schema.sql"
+cp migrations/0004_directory.sql "$stage/init/04-directory-schema.sql"
+cp migrations/0005_file_center.sql "$stage/init/05-file-center-schema.sql"
+cp migrations/0006_file_documents.sql "$stage/init/06-file-documents-schema.sql"
+cp testdata/case_trace_seed.sql "$stage/init/07-case-fixture.sql"
+cp testdata/pilot_seed.sql "$stage/init/08-pilot-fixture.sql"
+COPYFILE_DISABLE=1 tar -czf "$output" -C "$stage" .

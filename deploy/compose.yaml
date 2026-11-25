@@ -1,0 +1,61 @@
+name: enterprise-workbench-pilot
+services:
+  db:
+    image: postgres:16-alpine
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: workbench
+      POSTGRES_USER: workbench
+      POSTGRES_PASSWORD: ${WB_DB_PASSWORD:?required}
+      TZ: Asia/Shanghai
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./init:/docker-entrypoint-initdb.d:ro
+    networks: [database]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "workbench", "-d", "workbench"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+    logging:
+      options: {max-size: "5m", max-file: "3"}
+
+  app:
+    build: .
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/app/workbench", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      start_period: 4s
+      retries: 3
+    read_only: true
+    tmpfs:
+      - /tmp:size=24m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      WB_CONTAINER: "1"
+      WB_DATABASE_URL: postgres://workbench:${WB_DB_PASSWORD:?required}@db:5432/workbench?sslmode=disable
+      WB_TRUSTED_PROXY_IP: ${WB_TRUSTED_PROXY_IP:-}
+      WB_DEMO_TEAM_A_TOKEN: ${WB_DEMO_TEAM_A_TOKEN:?required}
+      WB_DEMO_TEAM_A_SECOND_TOKEN: ${WB_DEMO_TEAM_A_SECOND_TOKEN:?required}
+      WB_DEMO_TEAM_B_TOKEN: ${WB_DEMO_TEAM_B_TOKEN:?required}
+      WB_WEB_DIR: /app/public
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [database, frontend]
+    ports:
+      - "${WB_BIND_ADDRESS:-127.0.0.1}:${WB_PORT:-18147}:8080"
+    logging:
+      options: {max-size: "5m", max-file: "3"}
+
+networks:
+  database:
+    internal: true
+  frontend:
+
+volumes:
+  postgres:

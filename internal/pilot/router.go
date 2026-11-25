@@ -1,0 +1,125 @@
+package pilot
+
+import (
+	"encoding/json"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"workbench.local/workbench/internal/cases"
+)
+
+type service struct {
+	db *pgxpool.Pool
+}
+
+type action func(http.ResponseWriter, *http.Request, cases.Identity)
+
+func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS) http.Handler {
+	s := service{db: db}
+	r := chi.NewRouter()
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+			w.Header().Set("Cache-Control", "no-store")
+			next.ServeHTTP(w, req)
+		})
+	})
+	auth := func(handler action) http.HandlerFunc {
+		return func(w http.ResponseWriter, req *http.Request) {
+			user, ok := access.Authenticate(req.Header.Get("Authorization"))
+			if !ok {
+				w.Header().Set("WWW-Authenticate", "Bearer")
+				failure(w, http.StatusUnauthorized, "请使用有效的试运行访问码")
+				return
+			}
+			handler(w, withAuditIP(req), user)
+		}
+	}
+	legacy := cases.NewRouter(db, access)
+	r.Get("/healthz", legacy.ServeHTTP)
+	r.Get("/api/cases/{caseID}/trace", legacy.ServeHTTP)
+	r.Get("/api/me", auth(func(w http.ResponseWriter, _ *http.Request, user cases.Identity) {
+		reply(w, http.StatusOK, user)
+	}))
+	r.Get("/api/messages", auth(s.messages))
+	r.Post("/api/messages", auth(s.sendMessage))
+	r.Get("/api/directory", auth(s.directory))
+	r.Post("/api/directory/presence", auth(s.presence))
+	r.Put("/api/directory/people/permissions", auth(s.setPersonCommunication))
+	r.Put("/api/directory/rules/{kind}", auth(s.saveCommunicationRule))
+	r.Delete("/api/directory/rules/{kind}", auth(s.deleteCommunicationRule))
+	r.Get("/api/chat", auth(s.chatThreads))
+	r.Get("/api/chat/{thread}", auth(s.chatMessages))
+	r.Post("/api/chat/{thread}", auth(s.postChat))
+	r.Post("/api/chat/{thread}/read", auth(s.readChat))
+	r.Get("/api/chat/{thread}/attachments/{messageID}", auth(s.chatAttachment))
+	r.Get("/api/file-center", auth(s.fileCenterList))
+	r.Post("/api/file-center/upload", auth(s.fileCenterUpload))
+	r.Post("/api/file-center/folders", auth(s.fileCenterFolder))
+	r.Post("/api/file-center/download", auth(s.bulkFileContent))
+	r.Get("/api/file-center/smb", auth(s.smbList))
+	r.Get("/api/file-center/smb/content", auth(s.smbDownload))
+	r.Get("/api/file-center/smb/activity", auth(s.smbActivity))
+	r.Post("/api/file-center/smb", auth(s.smbCreate))
+	r.Post("/api/file-center/actions", auth(s.fileCenterAction))
+	r.Get("/api/file-center/{id}", auth(s.fileCenterDetail))
+	r.Get("/api/file-center/{id}/content", auth(s.fileCenterContent))
+	r.Get("/api/file-center/{id}/pdf", auth(s.filePDFInfo))
+	r.Get("/api/file-center/{id}/pdf/page", auth(s.filePDFPage))
+	r.Get("/api/file-center/{id}/print", auth(s.filePDFPrint))
+	r.Put("/api/file-center/{id}/permissions", auth(s.saveFilePermissions))
+	r.Get("/api/file-center/{id}/versions", auth(s.fileVersions))
+	r.Post("/api/file-center/{id}/versions", auth(s.uploadFileVersion))
+	r.Post("/api/file-center/{id}/versions/{version}/restore", auth(s.restoreFileVersion))
+
+	r.Put("/api/file-center/{id}/favorite", auth(s.fileCenterFavorite))
+	r.Put("/api/file-center/{id}/shares", auth(s.fileCenterShares))
+	r.Get("/api/files", auth(s.files))
+	r.Post("/api/files", auth(s.uploadFile))
+	r.Get("/api/files/{id}", auth(s.downloadFile))
+	r.Get("/api/cases", auth(s.listCases))
+	r.Post("/api/cases/{caseID}/assignments", auth(s.assign))
+	r.Get("/api/cases/imports/template", auth(s.caseTemplate))
+	r.Post("/api/cases/imports/preview", auth(s.previewCases))
+	r.Post("/api/cases/imports", auth(s.importCases))
+	r.Get("/api/performance", auth(s.performance))
+
+	static := http.FileServer(http.FS(web))
+	r.Get("/", static.ServeHTTP)
+	r.Get("/assets/*", static.ServeHTTP)
+	return r
+}
+
+func reply(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		log.Print("pilot response could not be written")
+	}
+}
+
+func failure(w http.ResponseWriter, status int, message string) {
+	reply(w, status, map[string]string{"error": message})
+}
+
+func unavailable(w http.ResponseWriter, operation string) {
+	log.Printf("pilot operation failed: %s", operation)
+	failure(w, http.StatusServiceUnavailable, "服务暂时无法完成此操作")
+}
+
+func readJSON(w http.ResponseWriter, req *http.Request, dst any) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, req.Body, 8<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil || decoder.Decode(new(any)) != io.EOF {
+		failure(w, http.StatusBadRequest, "请检查提交内容")
+		return false
+	}
+	return true
+}

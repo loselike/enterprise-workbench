@@ -1,0 +1,303 @@
+package pilot
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+
+	"workbench.local/workbench/internal/cases"
+)
+
+const (
+	canStart   = 1
+	canReply   = 2
+	policyLock = 18149001
+)
+
+type directoryPerson struct {
+	Code       string `json:"code"`
+	Name       string `json:"name"`
+	Department string `json:"department"`
+	Job        string `json:"job"`
+	Extension  string `json:"extension"`
+	Supervisor bool   `json:"supervisor"`
+	Admin      bool   `json:"admin"`
+	Online     bool   `json:"online"`
+}
+
+type communicationRule struct {
+	Kind    string `json:"kind"`
+	Enabled bool   `json:"enabled"`
+	Mask    int    `json:"mask"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+}
+
+type personPolicy struct {
+	First  string
+	Second string
+	Mask   int
+}
+
+type policyReader interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+type policySet struct {
+	people    []directoryPerson
+	rules     []communicationRule
+	overrides []personPolicy
+}
+
+func loadPolicies(ctx context.Context, db policyReader) (policySet, error) {
+	var result policySet
+	rows, err := db.Query(ctx, `SELECT code,name,department,job,extension,supervisor,communication_admin,
+	    COALESCE(last_seen > now() - interval '90 seconds', false) FROM pilot_directory_person ORDER BY code`)
+	if err != nil {
+		return result, err
+	}
+	result.people, err = pgx.CollectRows(rows, pgx.RowToStructByPos[directoryPerson])
+	if err != nil {
+		return result, err
+	}
+	rows, err = db.Query(ctx, "SELECT kind, enabled, mask, from_department, to_department FROM pilot_communication_rule ORDER BY kind")
+	if err != nil {
+		return result, err
+	}
+	result.rules, err = pgx.CollectRows(rows, pgx.RowToStructByPos[communicationRule])
+	if err != nil {
+		return result, err
+	}
+	rows, err = db.Query(ctx, "SELECT first_code, second_code, mask FROM pilot_person_communication")
+	if err != nil {
+		return result, err
+	}
+	result.overrides, err = pgx.CollectRows(rows, pgx.RowToStructByPos[personPolicy])
+	return result, err
+}
+
+func (p policySet) byName(name string) (directoryPerson, bool) {
+	i := slices.IndexFunc(p.people, func(person directoryPerson) bool { return person.Name == name })
+	if i < 0 {
+		return directoryPerson{}, false
+	}
+	return p.people[i], true
+}
+
+func (p policySet) byCode(code string) (directoryPerson, bool) {
+	i := slices.IndexFunc(p.people, func(person directoryPerson) bool { return person.Code == code })
+	if i < 0 {
+		return directoryPerson{}, false
+	}
+	return p.people[i], true
+}
+
+func reverseMask(mask int) int { return (mask&3)<<2 | (mask >> 2) }
+
+func (p policySet) effective(from, to directoryPerson) (int, string) {
+	for _, override := range p.overrides {
+		if override.First == from.Code && override.Second == to.Code {
+			return override.Mask, "人员设置"
+		}
+		if override.First == to.Code && override.Second == from.Code {
+			return reverseMask(override.Mask), "人员设置"
+		}
+	}
+	for _, rule := range p.rules {
+		if rule.Kind != "specified" || !rule.Enabled {
+			continue
+		}
+		if rule.From == from.Department && rule.To == to.Department {
+			return rule.Mask, "指定部门通信"
+		}
+		if rule.From == to.Department && rule.To == from.Department {
+			return reverseMask(rule.Mask), "指定部门通信"
+		}
+	}
+	if from.Department != to.Department {
+		return 0, "默认禁止"
+	}
+	for _, rule := range p.rules {
+		if rule.Kind != "lead" || !rule.Enabled || from.Supervisor == to.Supervisor {
+			continue
+		}
+		if from.Supervisor {
+			return rule.Mask, "上级单向通知"
+		}
+		return reverseMask(rule.Mask), "上级单向通知"
+	}
+	for _, rule := range p.rules {
+		if rule.Kind == "same" && rule.Enabled {
+			return rule.Mask, "部门双向通信"
+		}
+	}
+	return 0, "默认禁止"
+}
+
+func (s service) directory(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	policies, err := loadPolicies(req.Context(), s.db)
+	if err != nil {
+		unavailable(w, "list directory")
+		return
+	}
+	me, ok := policies.byName(user.Name)
+	if !ok {
+		failure(w, http.StatusForbidden, "目录账户未登记")
+		return
+	}
+	type member struct {
+		directoryPerson
+		Mask         int    `json:"mask"`
+		PolicySource string `json:"policySource"`
+		ChatKey      string `json:"chatKey"`
+	}
+	list := make([]member, 0, len(policies.people))
+	for _, person := range policies.people {
+		mask, source := policies.effective(me, person)
+		entry := member{directoryPerson: person, Mask: mask, PolicySource: source}
+		if me.Code != person.Code {
+			entry.ChatKey = directThread(me, person).Key
+		}
+		list = append(list, entry)
+	}
+	reply(w, http.StatusOK, map[string]any{"self": me.Code, "canManage": me.Admin, "people": list, "rules": policies.rules})
+}
+
+func (s service) presence(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	_, err := s.db.Exec(req.Context(), "UPDATE pilot_directory_person SET last_seen = now() WHERE name = $1", user.Name)
+	if err != nil {
+		unavailable(w, "update presence")
+		return
+	}
+	reply(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+var errCommunicationForbidden = errors.New("communication forbidden")
+var errInvalidDirectoryTarget = errors.New("invalid directory target")
+
+func (s service) changeCommunication(w http.ResponseWriter, req *http.Request, user cases.Identity, operation func(context.Context, pgx.Tx, directoryPerson) error) {
+	ctx := req.Context()
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", policyLock); err != nil {
+			return err
+		}
+		var actor directoryPerson
+		if err := tx.QueryRow(ctx, "SELECT code, communication_admin FROM pilot_directory_person WHERE name=$1", user.Name).Scan(&actor.Code, &actor.Admin); err != nil {
+			return err
+		}
+		if !actor.Admin {
+			return errCommunicationForbidden
+		}
+		return operation(ctx, tx, actor)
+	})
+	switch {
+	case errors.Is(err, errCommunicationForbidden), errors.Is(err, pgx.ErrNoRows):
+		failure(w, http.StatusForbidden, "需要通信管理权限")
+	case errors.Is(err, errInvalidDirectoryTarget):
+		failure(w, http.StatusBadRequest, "请选择存在的其他员工")
+	case err != nil:
+		unavailable(w, "save communication policy")
+	default:
+		reply(w, http.StatusOK, map[string]bool{"ok": true})
+	}
+}
+
+func (s service) setPersonCommunication(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	var input struct {
+		Targets []string `json:"targets"`
+		Mask    *int     `json:"mask"`
+		Inherit bool     `json:"inherit"`
+	}
+	if !readJSON(w, req, &input) {
+		return
+	}
+	if len(input.Targets) == 0 || len(input.Targets) > 50 || (input.Mask == nil) != input.Inherit || (input.Mask != nil && (*input.Mask < 0 || *input.Mask > 15)) {
+		failure(w, http.StatusBadRequest, "请选择员工和有效的权限设置")
+		return
+	}
+	s.changeCommunication(w, req, user, func(ctx context.Context, tx pgx.Tx, actor directoryPerson) error {
+		for _, target := range input.Targets {
+			if target == actor.Code {
+				return errInvalidDirectoryTarget
+			}
+			var exists bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM pilot_directory_person WHERE code=$1)", target).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				return errInvalidDirectoryTarget
+			}
+			first, second := actor.Code, target
+			if strings.Compare(first, second) > 0 {
+				first, second = second, first
+			}
+			if input.Mask == nil {
+				if _, err := tx.Exec(ctx, "DELETE FROM pilot_person_communication WHERE first_code=$1 AND second_code=$2", first, second); err != nil {
+					return err
+				}
+				continue
+			}
+			mask := *input.Mask
+			if first != actor.Code {
+				mask = reverseMask(mask)
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO pilot_person_communication VALUES ($1,$2,$3)
+			      ON CONFLICT (first_code,second_code) DO UPDATE SET mask=EXCLUDED.mask`, first, second, mask); err != nil {
+				return err
+			}
+		}
+		return audit(ctx, tx, user, "communication_person_policy", strings.Join(input.Targets, ","))
+	})
+}
+
+func validRule(rule communicationRule) bool {
+	if rule.Mask < 0 || rule.Mask > 15 {
+		return false
+	}
+	switch rule.Kind {
+	case "same":
+		return rule.From == "" && rule.To == "" && (rule.Mask&3) == (rule.Mask>>2)
+	case "lead":
+		return rule.From == "" && rule.To == ""
+	case "specified":
+		return slices.Contains([]string{"team-a", "team-b"}, rule.From) &&
+			slices.Contains([]string{"team-a", "team-b"}, rule.To) && rule.From != rule.To
+	default:
+		return false
+	}
+}
+
+func (s service) saveCommunicationRule(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	var rule communicationRule
+	if !readJSON(w, req, &rule) {
+		return
+	}
+	rule.Kind = chi.URLParam(req, "kind")
+	if !validRule(rule) {
+		failure(w, http.StatusBadRequest, "规则范围或权限设置无效")
+		return
+	}
+	s.changeCommunication(w, req, user, func(ctx context.Context, tx pgx.Tx, _ directoryPerson) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO pilot_communication_rule VALUES ($1,$2,$3,$4,$5)
+		    ON CONFLICT (kind) DO UPDATE SET enabled=EXCLUDED.enabled, mask=EXCLUDED.mask,
+		    from_department=EXCLUDED.from_department,to_department=EXCLUDED.to_department`, rule.Kind, rule.Enabled, rule.Mask, rule.From, rule.To); err != nil {
+			return err
+		}
+		return audit(ctx, tx, user, "communication_rule_save", rule.Kind)
+	})
+}
+
+func (s service) deleteCommunicationRule(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	kind := chi.URLParam(req, "kind")
+	s.changeCommunication(w, req, user, func(ctx context.Context, tx pgx.Tx, _ directoryPerson) error {
+		if _, err := tx.Exec(ctx, "DELETE FROM pilot_communication_rule WHERE kind=$1", kind); err != nil {
+			return err
+		}
+		return audit(ctx, tx, user, "communication_rule_delete", kind)
+	})
+}
