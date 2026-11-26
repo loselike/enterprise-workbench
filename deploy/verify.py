@@ -6,6 +6,7 @@ import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
+from xml.etree import ElementTree
 from zipfile import ZIP_DEFLATED, ZipFile
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -47,6 +48,20 @@ def fixture_workbook(template, rows):
         for name in source.namelist():
             target.writestr(name, sheet.encode() if name == "xl/worksheets/sheet1.xml" else source.read(name))
     return output.getvalue()
+
+
+def worksheet_values(workbook):
+    namespace = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with ZipFile(io.BytesIO(workbook)) as source:
+        shared = ElementTree.fromstring(source.read("xl/sharedStrings.xml"))
+        strings = ["".join(text.text or "" for text in item.findall(".//s:t", namespace)) for item in shared]
+        sheet = ElementTree.fromstring(source.read("xl/worksheets/sheet1.xml"))
+        return [
+            [strings[int(cell.findtext("s:v", namespaces=namespace))]
+             if cell.get("t") == "s" else cell.findtext("s:v", namespaces=namespace)
+             for cell in row]
+            for row in sheet.findall("s:sheetData/s:row", namespace)
+        ]
 
 
 assert "企业综合协同工作台".encode() in request("/")
@@ -118,6 +133,15 @@ access = request(weight_rules, token_a)
 assert access["canManage"]
 assert not request(weight_rules, token_a2)["canManage"]
 assert not request(weight_rules, token_b)["canManage"]
+settlements = "/api/performance/settlements"
+settlement_month = "?month=2026-10"
+payroll = settlements + "/payroll"
+request(settlements + settlement_month, expected=401)
+request(settlements + settlement_month, token_a2, expected=403)
+request(settlements + settlement_month, token_b, expected=403)
+request(settlements + "?month=2026-13", token_a, expected=400)
+request(payroll + settlement_month, token_a2, expected=403)
+request(payroll + settlement_month + "&q=DEMO-AGENT-1", token_a, expected=400)
 assert request("/api/cases/imports/template", token_a).startswith(b"PK")
 imports = "/api/cases/import-center"
 jobs = imports + "/jobs"
@@ -227,6 +251,52 @@ if "--write" in sys.argv:
     assert request(commission_url, token_a2)["versions"][0]["settings"]["commission"] == commission
     assert request(overview + october_overview, token_a) == monthly
     print("通过：权重与佣金规则、草稿权限、并发版本、日期生效、历史值及现有报表")
+    request(settlements, token_b, {"month": "2026-10"}, 403)
+    request(settlements, token_a, {"month": "2025-12"}, 409)
+    assert "batch" not in request(settlements + "?month=2025-12", token_a)
+    unbatched = request(settlements + settlement_month, token_a)
+    assert unbatched["sourceCount"] == 2 and "batch" not in unbatched
+    with ThreadPoolExecutor() as pool:
+        created_batches = list(pool.map(
+            lambda _: request(settlements, token_a, {"month": "2026-10"}, (201, 409)), range(2)))
+    assert sum("id" in item for item in created_batches) == 1
+    batch_id = next(item["id"] for item in created_batches if "id" in item)
+    settlement = settlements + "/" + batch_id
+    adjustment = settlement + "/adjustments"
+    request(payroll + settlement_month, token_a, expected=409)
+    filtered = request(settlements + settlement_month + "&q=AGENT-2", token_a)
+    assert filtered["batch"]["id"] == batch_id and filtered["batch"]["revision"] == 1
+    assert [item["agent"] for item in filtered["items"]] == ["DEMO-AGENT-2"]
+    assert filtered["totals"]["lineCount"] == 2 and filtered["totals"]["commissionCents"] == 17000
+    change = {"agent": "DEMO-AGENT-1", "deltaCents": -375, "reason": "演示差异核对", "revision": 1}
+    request(adjustment, token_a2, change, 403)
+    request(adjustment, token_a, {**change, "reason": ""}, 400)
+    request(adjustment, token_a, {**change, "agent": "DEMO-AGENT-3"}, 404)
+    with ThreadPoolExecutor() as pool:
+        adjusted = list(pool.map(lambda _: request(adjustment, token_a, change, (201, 409)), range(2)))
+    assert sum(item.get("revision") == 2 for item in adjusted) == 1
+    reviewed = request(settlements + settlement_month, token_a)
+    assert reviewed["totals"]["adjustmentCents"] == -375 and reviewed["totals"]["finalCents"] == 16625
+    assert reviewed["items"][0]["finalCents"] == 12125
+    changes = request(adjustment + "?agent=DEMO-AGENT-1", token_a)["items"]
+    assert len(changes) == 1 and changes[0]["reason"] == "演示差异核对" and changes[0]["actor"] == "演示员工 A1"
+    request(adjustment + "?agent=DEMO-AGENT-1", token_b, expected=403)
+    request(settlement + "/lock", token_a, {"revision": 1}, 409)
+    request(settlement + "/lock", token_a, {"revision": 2})
+    request(settlement + "/lock", token_a, {"revision": 2}, 409)
+    request(adjustment, token_a, {**change, "revision": 3}, 409)
+    final = request(settlements + settlement_month, token_a)
+    assert final["batch"]["lockedBy"] == "演示员工 A1" and final["batch"]["lockedAt"]
+    assert final["totals"] == reviewed["totals"]
+    assert request(adjustment + "?agent=DEMO-AGENT-1", token_a)["items"] == changes
+    request(payroll + "?month=2025-12", token_a, expected=404)
+    workbook = worksheet_values(request(payroll + settlement_month, token_a))
+    assert workbook[0][4:8] == ["回收比例", "佣金快照金额", "调整合计", "试运行结算佣金"]
+    assert [row[:2] for row in workbook[1:]] == [["2026-10", "DEMO-AGENT-1"], ["2026-10", "DEMO-AGENT-2"]]
+    assert [float(workbook[1][index]) for index in range(4, 8)] == [0.15, 125, -3.75, 121.25]
+    assert all(row[-1] == batch_id for row in workbook[1:])
+    assert request(overview + october_overview, token_a) == monthly
+    print("通过：佣金结算快照、差异调整、并发保护、锁定、权限与整月 XLSX 工资表")
     sample = "验收 " + uuid.uuid4().hex[:8]
     message = request("/api/messages", token_a, {"body": sample}, 201)
     assert any(row["id"] == message["id"] for row in request("/api/messages", token_a2))

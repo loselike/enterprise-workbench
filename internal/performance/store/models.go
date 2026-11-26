@@ -31,3 +31,14 @@ type PerformanceRuleVersion struct {
 	PublishedAt pgtype.Timestamptz
 	PublishedBy pgtype.Text
 }
+
+type PerformanceSettlement struct {
+	ID         string
+	Department string
+	DataMonth  pgtype.Date
+	Revision   int32
+	CreatedAt  pgtype.Timestamptz
+	CreatedBy  string
+	LockedAt   pgtype.Timestamptz
+	LockedBy   pgtype.Text
+}
