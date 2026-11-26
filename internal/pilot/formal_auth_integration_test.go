@@ -38,8 +38,8 @@ func TestFormalAuthentication(t *testing.T) {
 		code      = "test-formal-employee"
 		employee  = "合成登记员工"
 		username  = "test.workbench.auth"
-		temporary = "test-temporary-password"
-		permanent = "test-rotated-password"
+		temporary = "test-temporary-password1"
+		permanent = "chat12!x"
 	)
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -178,6 +178,7 @@ func TestFormalAuthentication(t *testing.T) {
 	exec("UPDATE workbench_password SET changed_at=now()-interval '25 hours' WHERE account_code=$1", code)
 	expect(request("GET", "/api/me", "", nil, cookie), 401)
 	exec("UPDATE workbench_password SET changed_at=now() WHERE account_code=$1", code)
+	expect(request("POST", "/api/me/password", origin, map[string]string{"current": temporary, "next": "abc12345"}, cookie), 400)
 	change := map[string]string{"current": temporary, "next": permanent}
 	expect(request("POST", "/api/me/password", "https://other.test", change, cookie), 403)
 	expect(request("POST", "/api/me/password", origin, change, cookie), 200)

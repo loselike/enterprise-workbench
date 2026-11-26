@@ -40,7 +40,7 @@ func newFormalAuth(origin string, key []byte) (*formalAuth, error) {
 	if _, err := rand.Read(value); err != nil {
 		return nil, err
 	}
-	dummy, err := identity.HashPassword(base64.RawURLEncoding.EncodeToString(value))
+	dummy, err := identity.HashPassword("Aa1!" + base64.RawURLEncoding.EncodeToString(value))
 	if err != nil {
 		return nil, err
 	}

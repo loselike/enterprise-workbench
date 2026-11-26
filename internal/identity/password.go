@@ -35,9 +35,35 @@ func Username(value string) string {
 	return value
 }
 
+func validPassword(value string) bool {
+	if count := utf8.RuneCountInString(value); count < 8 || count > 128 || !utf8.ValidString(value) {
+		return false
+	}
+	var uppercase, lowercase, digit, symbol bool
+	for _, char := range value {
+		switch {
+		case unicode.IsUpper(char):
+			uppercase = true
+		case unicode.IsLower(char):
+			lowercase = true
+		case unicode.IsDigit(char):
+			digit = true
+		case unicode.IsPunct(char) || unicode.IsSymbol(char):
+			symbol = true
+		}
+	}
+	classes := 0
+	for _, present := range [...]bool{uppercase, lowercase, digit, symbol} {
+		if present {
+			classes++
+		}
+	}
+	return classes >= 3
+}
+
 func HashPassword(value string) (Password, error) {
-	if count := utf8.RuneCountInString(value); count < 15 || count > 128 || !utf8.ValidString(value) {
-		return Password{}, errors.New("密码须为 15 至 128 个字符")
+	if !validPassword(value) {
+		return Password{}, errors.New("密码须为 8 至 128 个字符，并包含大写字母、小写字母、数字、符号中的至少三类")
 	}
 	salt := make([]byte, SaltSize)
 	if _, err := rand.Read(salt); err != nil {
