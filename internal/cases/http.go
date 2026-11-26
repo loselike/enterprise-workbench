@@ -78,20 +78,25 @@ func NewRouter(db *pgxpool.Pool, access DemoAccess) http.Handler {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication_required"})
 			return
 		}
-		ctx, cancel := context.WithTimeout(req.Context(), 2*time.Second)
-		defer cancel()
-		trace, err := readTrace(ctx, db, chi.URLParam(req, "caseID"), identity.Department)
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "case_not_found"})
-		case err != nil:
-			log.Print("case trace query failed")
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "case_trace_unavailable"})
-		default:
-			writeJSON(w, http.StatusOK, trace)
-		}
+		ServeTrace(db, w, req, identity)
 	})
 	return r
+}
+
+// ServeTrace returns the case history for an authenticated identity.
+func ServeTrace(db *pgxpool.Pool, w http.ResponseWriter, req *http.Request, identity Identity) {
+	ctx, cancel := context.WithTimeout(req.Context(), 2*time.Second)
+	defer cancel()
+	trace, err := readTrace(ctx, db, chi.URLParam(req, "caseID"), identity.Department)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "case_not_found"})
+	case err != nil:
+		log.Print("case trace query failed")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "case_trace_unavailable"})
+	default:
+		writeJSON(w, http.StatusOK, trace)
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, data any) {

@@ -34,16 +34,17 @@ func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS) http.Handle
 	auth := func(handler action) http.HandlerFunc { return s.authorized(access, handler) }
 	legacy := cases.NewRouter(db, access)
 	r.Get("/healthz", legacy.ServeHTTP)
-	r.Get("/api/cases/{caseID}/trace", auth(func(w http.ResponseWriter, req *http.Request, _ cases.Identity) {
-		legacy.ServeHTTP(w, req)
+	r.Get("/api/cases/{caseID}/trace", auth(func(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+		cases.ServeTrace(db, w, req, user)
 	}))
 	r.Post("/api/login", s.signIn(access))
+	r.Post("/api/logout", s.signOut)
 	r.Get("/api/admin/users", auth(s.listAdminAccounts))
 	r.Put("/api/admin/users/{code}", auth(s.updateAdminAccount))
 	r.Get("/api/admin/operation-logs", auth(s.operationAudit))
 	r.Get("/api/admin/login-logs", auth(s.loginAudit))
-	r.Get("/api/me", auth(func(w http.ResponseWriter, _ *http.Request, user cases.Identity) {
-		reply(w, http.StatusOK, user)
+	r.Get("/api/me", auth(func(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+		replyIdentity(w, user, accountAccess(req.Context()))
 	}))
 	r.Get("/api/messages", auth(s.messages))
 	r.Post("/api/messages", auth(s.sendMessage))

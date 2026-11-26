@@ -4,17 +4,23 @@ export type Client = {
   download: (path: string, filename: string) => Promise<void>;
 };
 
-export function createClient(token: string, onUnauthorized?: () => void): Client {
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+export function createClient(token?: string, onUnauthorized?: () => void): Client {
   async function request(path: string, init?: RequestInit) {
     const headers = new Headers(init?.headers);
-    headers.set('Authorization', 'Bearer ' + token);
+    if (token) headers.set('Authorization', 'Bearer ' + token);
     const url = new URL('api' + path, window.location.href);
     const response = await fetch(url, { ...init, headers });
     if (!response.ok) {
       if (response.status === 401) onUnauthorized?.();
       const body = await response.json().catch(() => null);
       const reason = body?.error;
-      throw new Error(typeof reason === 'string' && !reason.includes('_') ? reason : '请求失败，请重试');
+      throw new ApiError(typeof reason === 'string' && !reason.includes('_') ? reason : '请求失败，请重试', response.status);
     }
     return response;
   }

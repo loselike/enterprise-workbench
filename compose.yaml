@@ -24,6 +24,7 @@ services:
       - ./migrations/0009_performance_rules.sql:/docker-entrypoint-initdb.d/11-performance-rule-schema.sql:ro
       - ./migrations/0010_performance_settlement.sql:/docker-entrypoint-initdb.d/12-performance-settlement-schema.sql:ro
       - ./migrations/0011_system_administration.sql:/docker-entrypoint-initdb.d/13-system-administration-schema.sql:ro
+      - ./migrations/0012_browser_session.sql:/docker-entrypoint-initdb.d/14-browser-session-schema.sql:ro
     networks: [database]
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "workbench", "-d", "workbench"]

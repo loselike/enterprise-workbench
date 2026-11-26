@@ -169,6 +169,11 @@ func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, us
 		}); err != nil {
 			return err
 		}
+		if !after.Enabled {
+			if err := q.RevokeAccountSessions(ctx, code); err != nil {
+				return err
+			}
+		}
 		if err := q.RecordAccountChange(ctx, store.RecordAccountChangeParams{
 			Department: user.Department, Actor: user.Name, Target: code, ClientIp: sourceIP(ctx), Summary: changes,
 		}); err != nil {

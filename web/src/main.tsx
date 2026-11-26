@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import { Bell, BriefcaseBusiness, ChartNoAxesColumnIncreasing, ChevronDown, ChevronRight, FolderOpen, House, Layers3,
   LogOut, MessageSquare, Search, Settings } from 'lucide-react';
-import { createClient, errorText, type Client } from './api';
+import { ApiError, createClient, errorText, type Client } from './api';
 import { WorkspaceSearch, WorkspaceUpdates } from './workspace-tools';
 import { Empty, Notice } from './ui';
 import './styles.css';
@@ -15,6 +15,12 @@ const Performance = lazy(() => import('./performance'));
 const Administration = lazy(() => import('./modules/admin/admin'));
 
 type Identity = { department: string; name: string; systemAdmin: boolean; auditReader: boolean };
+type Session = { client: Client; identity: Identity };
+
+function sessionClient(onUnauthorized: (client: Client) => void) {
+  const client = createClient(undefined, () => onUnauthorized(client));
+  return client;
+}
 export const navigation = [
   { key: 'messages', title: '即时通讯', icon: MessageSquare },
   { key: 'files', title: '文件共享', icon: FolderOpen },
@@ -33,9 +39,26 @@ export function departmentName(department: string) {
 }
 
 function App() {
-  const [session, setSession] = useState<{ client: Client; identity: Identity } | null>(null);
+  const [session, setSession] = useState<Session | null>();
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
+  const [restoreFailed, setRestoreFailed] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState('');
   const [destination, setDestination] = useState<AppDestination & { revision?: number }>({ module: 'home' });
   const [dialog, setDialog] = useState<'search' | 'updates' | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const client = sessionClient(rejected => setSession(current => current?.client === rejected ? null : current));
+    void client.json<Identity>('/me', { signal: controller.signal }).then(identity => {
+      if (!controller.signal.aborted) setSession({ client, identity });
+    }).catch(cause => {
+      if (controller.signal.aborted) return;
+      if (cause instanceof ApiError && cause.status === 401) setSession(null);
+      else setRestoreFailed(true);
+    });
+    return () => controller.abort();
+  }, [restoreAttempt]);
 
   useEffect(() => {
     if (!session) return;
@@ -53,11 +76,32 @@ function App() {
     };
   }, [session]);
 
+  if (session === undefined) return <main>
+    {restoreFailed ? <Empty>
+      <p>暂时无法确认登录状态。</p>
+      <button className="button primary" onClick={() => {
+        setRestoreFailed(false);
+        setRestoreAttempt(attempt => attempt + 1);
+      }}>重试</button>
+    </Empty> : <Empty loading>正在确认登录状态…</Empty>}
+  </main>;
   if (!session) return <Login onLogin={next => {
-    setDestination({ module: 'home' }); setDialog(null); setSession(next);
+    setDestination({ module: 'home' }); setDialog(null); setSignOutError(''); setSession(next);
   }} onUnauthorized={rejected => setSession(current => current?.client === rejected ? null : current)} />;
 
   const { identity, client } = session;
+  async function signOut() {
+    setSigningOut(true);
+    setSignOutError('');
+    try {
+      await client.json('/logout', { method: 'POST' });
+      setSession(current => current?.client === client ? null : current);
+    } catch (cause) {
+      setSignOutError(errorText(cause));
+    } finally {
+      setSigningOut(false);
+    }
+  }
   const module = destination.module;
   const title = module === 'home' ? '首页工作台' : module === 'files' ? '文件中心' : module === 'admin' ? '系统管理' : navigation.find(item => item.key === module)?.title;
   const department = departmentName(identity.department);
@@ -107,11 +151,10 @@ function App() {
               <ChevronDown size={14} aria-hidden="true" />
             </summary>
             <div className="profile-menu"><strong>{identity.name}</strong><small>{department}</small>
-              <button className="button" onClick={() => {
-                setDialog(null);
-                setDestination({ module: 'home' });
-                setSession(null);
-              }}><LogOut size={15} />退出登录</button>
+              {signOutError && <Notice>{signOutError}</Notice>}
+              <button className="button" disabled={signingOut} onClick={() => void signOut()}>
+                <LogOut size={15} />{signingOut ? '正在退出…' : '退出登录'}
+              </button>
             </div>
           </details>
         </div>
@@ -134,7 +177,7 @@ function App() {
 }
 
 function Login({ onLogin, onUnauthorized }: {
-  onLogin: (session: { client: Client; identity: Identity }) => void; onUnauthorized: (client: Client) => void;
+  onLogin: (session: Session) => void; onUnauthorized: (client: Client) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -143,11 +186,18 @@ function Login({ onLogin, onUnauthorized }: {
     event.preventDefault();
     const token = String(new FormData(event.currentTarget).get('token') ?? '').trim();
     if (!token) return;
-    const client = createClient(token, () => onUnauthorized(client));
     setError('');
     setBusy(true);
     try {
-      onLogin({ client, identity: await client.json<Identity>('/login', { method: 'POST' }) });
+      await createClient(token).json('/login', { method: 'POST' });
+      const client = sessionClient(onUnauthorized);
+      const identity = await client.json<Identity>('/me').catch(cause => {
+        if (cause instanceof ApiError && cause.status === 401) {
+          throw new Error('浏览器无法保存登录状态，请通过 HTTPS 入口访问并允许 Cookie。');
+        }
+        throw cause;
+      });
+      onLogin({ client, identity });
     } catch (cause) {
       setError(errorText(cause));
       setBusy(false);
