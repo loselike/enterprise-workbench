@@ -17,22 +17,24 @@ import (
 )
 
 type chatThread struct {
-	Key        string           `json:"key"`
-	Kind       string           `json:"kind"`
-	Title      string           `json:"title"`
-	RosterOnly bool             `json:"rosterOnly,omitempty"`
-	Imported   bool             `json:"imported,omitempty"`
-	Members    []cases.Identity `json:"members"`
-	Contact    *chatContact     `json:"contact,omitempty"`
-	Last       string           `json:"last"`
-	LastAt     *time.Time       `json:"lastAt"`
-	Unread     int              `json:"unread"`
-	Mentions   int              `json:"mentions"`
-	CanStart   bool             `json:"canStart"`
-	CanReply   bool             `json:"canReply"`
-	storage    string
-	sqlKey     string
-	peer       string
+	Key             string           `json:"key"`
+	Kind            string           `json:"kind"`
+	Title           string           `json:"title"`
+	RosterOnly      bool             `json:"rosterOnly,omitempty"`
+	Imported        bool             `json:"imported,omitempty"`
+	CrossDepartment bool             `json:"crossDepartment,omitempty"`
+	Members         []cases.Identity `json:"members"`
+	Contact         *chatContact     `json:"contact,omitempty"`
+	Last            string           `json:"last"`
+	LastAt          *time.Time       `json:"lastAt"`
+	Unread          int              `json:"unread"`
+	Mentions        int              `json:"mentions"`
+	CanStart        bool             `json:"canStart"`
+	CanReply        bool             `json:"canReply"`
+	storage         string
+	sqlKey          string
+	peer            string
+	visibleAfter    int64
 }
 
 type chatContact struct {
@@ -122,7 +124,8 @@ var errInvalidReply = errors.New("invalid reply target")
 const chatThreadFilter = `
     m.department = $1
     AND m.thread_key = CASE WHEN $2 = 'system' THEN 'department' ELSE $2 END
-    AND ($2 <> 'system' OR m.sender = '工作台')`
+    AND ($2 <> 'system' OR m.sender = '工作台')
+    AND m.id > $3::bigint`
 
 func (s service) chatThreads(w http.ResponseWriter, req *http.Request, user cases.Identity) {
 	policies, err := loadPolicies(req.Context(), s.db)
@@ -149,16 +152,16 @@ func (s service) chatThreads(w http.ResponseWriter, req *http.Request, user case
 	    SELECT COALESCE((SELECT CASE WHEN m.body = '' THEN '[附件]' ELSE m.body END
 	        FROM pilot_message m WHERE ` + chatThreadFilter + ` ORDER BY m.id DESC LIMIT 1), ''),
 	    (SELECT m.created_at FROM pilot_message m WHERE ` + chatThreadFilter + ` ORDER BY m.id DESC LIMIT 1),
-	    count(*), count(*) FILTER (WHERE $3 = ANY(m.mentions))
-	    FROM pilot_message m WHERE ` + chatThreadFilter + ` AND m.sender <> $3
+	    count(*), count(*) FILTER (WHERE $4 = ANY(m.mentions))
+	    FROM pilot_message m WHERE ` + chatThreadFilter + ` AND m.sender <> $4
 	    AND m.id > COALESCE((SELECT r.through_id FROM pilot_chat_read r
-	        WHERE r.department = $1 AND r.thread_key = $2 AND r.member = $3), 0)`
+	        WHERE r.department = $1 AND r.thread_key = $2 AND r.member = $4), 0)`
 	for i := range threads {
 		t := &threads[i]
 		if t.RosterOnly {
 			continue
 		}
-		err := s.db.QueryRow(req.Context(), statement, t.storage, t.sqlKey, user.Name).
+		err := s.db.QueryRow(req.Context(), statement, t.storage, t.sqlKey, t.visibleAfter, user.Name).
 			Scan(&t.Last, &t.LastAt, &t.Unread, &t.Mentions)
 		if err != nil {
 			unavailable(w, "list chat threads")
@@ -201,12 +204,12 @@ func (s service) chatMessages(w http.ResponseWriter, req *http.Request, user cas
 	        (SELECT count(*) FROM pilot_chat_read r WHERE r.department = $1 AND r.thread_key = $2
 	            AND r.member <> m.sender AND r.through_id >= m.id),
 	        COALESCE(a.name,''), COALESCE(a.media_type,''), COALESCE(octet_length(a.contents),0),
-	        m.reply_to, COALESCE(CASE WHEN previous.body='' THEN '[附件]' ELSE left(previous.body,120) END,'')
+	        previous.id, COALESCE(CASE WHEN previous.body='' THEN '[附件]' ELSE left(previous.body,120) END,'')
 	    FROM pilot_message m LEFT JOIN pilot_chat_attachment a ON a.message_id = m.id
-        LEFT JOIN pilot_message previous ON previous.id=m.reply_to
-	    WHERE ` + chatThreadFilter + ` AND ($3::bigint = 0 OR m.id < $3::bigint)
+        LEFT JOIN pilot_message previous ON previous.id=m.reply_to AND previous.id > $3::bigint
+	    WHERE ` + chatThreadFilter + ` AND ($4::bigint = 0 OR m.id < $4::bigint)
 	    ORDER BY m.id DESC LIMIT 51`
-	rows, err := s.db.Query(req.Context(), query, thread.storage, thread.sqlKey, before)
+	rows, err := s.db.Query(req.Context(), query, thread.storage, thread.sqlKey, thread.visibleAfter, before)
 	if err != nil {
 		unavailable(w, "list chat messages")
 		return
@@ -293,10 +296,28 @@ func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.I
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared($1)", policyLock); err != nil {
 			return err
 		}
+		if thread.sqlKey == "group" {
+			cutoff, err := lockGroupMembership(ctx, tx, thread.Key)
+			if err != nil {
+				return err
+			}
+			thread.visibleAfter = cutoff
+			if len(mentions) != 0 {
+				var count int
+				if err := tx.QueryRow(ctx, `SELECT count(*) FROM workbench_chat_group_member
+				    WHERE group_id=$1::uuid AND formal=$2 AND name=ANY($3::text[])`,
+					strings.TrimPrefix(thread.Key, "group-"), formalIdentity(ctx), mentions).Scan(&count); err != nil {
+					return err
+				}
+				if count != len(mentions) {
+					return errInvalidGroupMember
+				}
+			}
+		}
 		if replyTo != nil {
 			var sender string
 			err := tx.QueryRow(ctx, `SELECT sender,CASE WHEN body='' THEN '[附件]' ELSE left(body,120) END
-			    FROM pilot_message WHERE id=$1 AND department=$2 AND thread_key=$3`, *replyTo, thread.storage, thread.sqlKey).
+			    FROM pilot_message WHERE id=$1 AND department=$2 AND thread_key=$3 AND id > $4`, *replyTo, thread.storage, thread.sqlKey, thread.visibleAfter).
 				Scan(&sender, &result.ReplyText)
 			if errors.Is(err, pgx.ErrNoRows) || sender == user.Name {
 				return errInvalidReply
@@ -358,6 +379,10 @@ func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.I
 		} else {
 			failure(w, http.StatusForbidden, "当前规则不允许主动发起，请选择对方的已有消息回复")
 		}
+	case errors.Is(err, pgx.ErrNoRows):
+		failure(w, http.StatusNotFound, "会话不存在")
+	case errors.Is(err, errInvalidGroupMember):
+		failure(w, http.StatusBadRequest, "请选择当前会话中的其他成员")
 	case errors.Is(err, errInvalidReply):
 		failure(w, http.StatusBadRequest, "只能回复本会话中其他成员的已有消息")
 	case errors.Is(err, errQuota):
@@ -381,10 +406,10 @@ func (s service) readChat(w http.ResponseWriter, req *http.Request, user cases.I
 		return
 	}
 	query := `INSERT INTO pilot_chat_read (department, thread_key, member, through_id)
-	    SELECT $1, $2, $3, m.id FROM pilot_message m WHERE ` + chatThreadFilter + ` AND m.id = $4
+	    SELECT $1, $2, $4, m.id FROM pilot_message m WHERE ` + chatThreadFilter + ` AND m.id = $5
 	    ON CONFLICT (department, thread_key, member) DO UPDATE
 	    SET through_id = GREATEST(pilot_chat_read.through_id, EXCLUDED.through_id)`
-	result, err := s.db.Exec(req.Context(), query, thread.storage, thread.sqlKey, user.Name, input.Through)
+	result, err := s.db.Exec(req.Context(), query, thread.storage, thread.sqlKey, thread.visibleAfter, user.Name, input.Through)
 	switch {
 	case err != nil:
 		unavailable(w, "mark chat read")

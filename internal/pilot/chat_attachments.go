@@ -57,13 +57,20 @@ func (s service) serveChatAttachment(w http.ResponseWriter, req *http.Request, u
 		if err != nil {
 			return err
 		}
+		if thread.sqlKey == "group" {
+			cutoff, err := lockGroupMembership(ctx, tx, thread.Key)
+			if err != nil {
+				return err
+			}
+			thread.visibleAfter = cutoff
+		}
 		if (viewing && !access.Preview) || (!viewing && !access.Download) {
 			return errCommunicationForbidden
 		}
 		attachment.memberCode, attachment.watermark = code, access.Watermark
 		query := `SELECT a.name, a.media_type, a.contents FROM pilot_message m
-		    JOIN pilot_chat_attachment a ON a.message_id=m.id WHERE ` + chatThreadFilter + ` AND m.id=$3`
-		if err := tx.QueryRow(ctx, query, thread.storage, thread.sqlKey, id).
+		    JOIN pilot_chat_attachment a ON a.message_id=m.id WHERE ` + chatThreadFilter + ` AND m.id=$4`
+		if err := tx.QueryRow(ctx, query, thread.storage, thread.sqlKey, thread.visibleAfter, id).
 			Scan(&attachment.name, &attachment.media, &attachment.contents); err != nil {
 			return err
 		}
@@ -108,6 +115,15 @@ func (s service) serveChatAttachment(w http.ResponseWriter, req *http.Request, u
 			_, current, err := activeChatAccess(ctx, tx, user)
 			if err != nil {
 				return err
+			}
+			if thread.sqlKey == "group" {
+				cutoff, err := lockGroupMembership(ctx, tx, thread.Key)
+				if err != nil {
+					return err
+				}
+				if id <= cutoff {
+					return pgx.ErrNoRows
+				}
 			}
 			if !current.Preview || current.Watermark != attachment.watermark {
 				return errCommunicationForbidden

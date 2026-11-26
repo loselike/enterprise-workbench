@@ -25,6 +25,7 @@ LEFT JOIN LATERAL (
 ) category ON true
 WHERE m.department = sqlc.arg(scope)::text
   AND m.thread_key = sqlc.arg(thread)::text
+  AND m.id > sqlc.arg(visible_after)::bigint
   AND (NOT sqlc.arg(only_system)::boolean OR m.sender = '工作台')
   AND (sqlc.arg(before_id)::bigint = 0 OR m.id < sqlc.arg(before_id)::bigint)
   AND (NOT sqlc.arg(files_only)::boolean OR a.message_id IS NOT NULL)
@@ -42,11 +43,13 @@ LIMIT 21;
 WITH neighbors AS (
     (SELECT id FROM pilot_message
      WHERE department = sqlc.arg(scope)::text AND thread_key = sqlc.arg(thread)::text
+       AND id > sqlc.arg(visible_after)::bigint
        AND (NOT sqlc.arg(only_system)::boolean OR sender = '工作台') AND id <= sqlc.arg(anchor_id)::bigint
      ORDER BY id DESC LIMIT 26)
     UNION ALL
     (SELECT id FROM pilot_message
      WHERE department = sqlc.arg(scope)::text AND thread_key = sqlc.arg(thread)::text
+       AND id > sqlc.arg(visible_after)::bigint
        AND (NOT sqlc.arg(only_system)::boolean OR sender = '工作台') AND id > sqlc.arg(anchor_id)::bigint
      ORDER BY id ASC LIMIT 24)
 )
@@ -57,9 +60,9 @@ SELECT m.id, m.sender, m.body, m.created_at, m.mentions,
        coalesce(a.name, '')::text AS file_name,
        coalesce(a.media_type, '')::text AS media_type,
        coalesce(octet_length(a.contents), 0)::integer AS file_size,
-       m.reply_to, coalesce(CASE WHEN previous.body = '' THEN '[附件]' ELSE left(previous.body, 120) END, '')::text AS reply_text
+       previous.id AS reply_to, coalesce(CASE WHEN previous.body = '' THEN '[附件]' ELSE left(previous.body, 120) END, '')::text AS reply_text
 FROM neighbors n
 JOIN pilot_message m ON m.id = n.id
 LEFT JOIN pilot_chat_attachment a ON a.message_id = m.id
-LEFT JOIN pilot_message previous ON previous.id = m.reply_to
+LEFT JOIN pilot_message previous ON previous.id = m.reply_to AND previous.id > sqlc.arg(visible_after)::bigint
 ORDER BY m.id;

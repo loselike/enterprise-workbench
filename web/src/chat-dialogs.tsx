@@ -4,8 +4,8 @@ import { type Client, errorText, postJSON } from './api';
 import { departmentName, useDirectory } from './directory-data';
 import { Empty, Modal, Notice, SearchInput, collator } from './ui';
 
-type Candidate = { code: string; name: string; job: string };
-const matchesPerson = (keyword: string, ...parts: string[]) =>
+export type Candidate = { code: string; name: string; department: string; job: string };
+export const matchesPerson = (keyword: string, ...parts: string[]) =>
   keyword.trim().toLowerCase().split(/\s+/).every(term => parts.some(part => part.toLowerCase().includes(term)));
 
 export function StartPrivateChat({ client, close, open }: {
@@ -41,13 +41,37 @@ export function StartPrivateChat({ client, close, open }: {
   </Modal>;
 }
 
-export function CreateChatGroup({ client, close, created }: {
-  client: Client; close: () => void; created: (thread: string) => void;
+export function ChatMemberPicker({ candidates, crossDepartment, members, change, limit, busy, hideLoading }: {
+  candidates?: Candidate[]; crossDepartment: boolean; members: string[]; change: (codes: string[]) => void;
+  limit: number; busy: boolean; hideLoading?: boolean;
+}) {
+  const [keyword, setKeyword] = useState('');
+  const visible = candidates?.filter(person => matchesPerson(keyword, person.name, person.code, departmentName(person.department), person.job));
+  return <>
+    <SearchInput label={crossDepartment ? '搜索员工' : '搜索同部门成员'} placeholder="搜索姓名、工号、部门或岗位"
+      value={keyword} onChange={setKeyword} />
+    <fieldset className="chat-group-members" disabled={busy}>
+      <legend>{crossDepartment ? '选择员工' : '选择同部门成员'}</legend>
+      {!candidates && !hideLoading && <Empty loading>正在读取可选员工…</Empty>}
+      {candidates?.length === 0 && <Empty>暂无可邀请的员工</Empty>}
+      {candidates && candidates.length > 0 && visible?.length === 0 && <Empty>没有找到匹配的员工</Empty>}
+      {visible?.map(person => <label key={person.code}><input type="checkbox" checked={members.includes(person.code)}
+        disabled={members.length >= limit && !members.includes(person.code)}
+        onChange={event => change(event.target.checked ? [...members, person.code] : members.filter(code => code !== person.code))} />
+        <span className="avatar message-avatar" aria-hidden="true">{person.name.slice(-2)}</span>
+        <span className="chat-picker-identity"><strong>{person.name}</strong><small>
+          {[departmentName(person.department), person.code, person.job].filter(Boolean).join(' · ')}
+        </small></span>
+      </label>)}
+    </fieldset>
+  </>;
+}
+
+export function CreateChatGroup({ client, crossDepartment, close, created }: {
+  client: Client; crossDepartment: boolean; close: () => void; created: (thread: string) => void;
 }) {
   const [candidates, setCandidates] = useState<Candidate[]>();
   const [title, setTitle] = useState('');
-  const [keyword, setKeyword] = useState('');
-  const visible = candidates?.filter(person => matchesPerson(keyword, person.name, person.code, person.job));
   const [members, setMembers] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -75,23 +99,12 @@ export function CreateChatGroup({ client, close, created }: {
     }
   }
 
-  return <Modal title="创建同部门群聊" close={() => { if (!busy) close(); }}>
+  return <Modal title={crossDepartment ? "创建群聊" : "创建同部门群聊"} close={() => { if (!busy) close(); }}>
     <form className="modal-form chat-picker" onSubmit={submit}>
       <label className="field">群名称<input maxLength={60} required value={title} disabled={busy}
         onChange={event => setTitle(event.target.value)} /></label>
-      <SearchInput label="搜索同部门成员" placeholder="搜索姓名、工号或岗位" value={keyword} onChange={setKeyword} />
-      <fieldset className="chat-group-members" disabled={busy}>
-        <legend>选择同部门成员</legend>
-        {!candidates && !error && <Empty loading>正在读取同部门员工…</Empty>}
-        {candidates?.length === 0 && <Empty>暂无可邀请的同部门员工</Empty>}
-        {candidates && candidates.length > 0 && visible?.length === 0 && <Empty>没有找到匹配的员工</Empty>}
-        {visible?.map(person => <label key={person.code}><input type="checkbox" checked={members.includes(person.code)}
-          disabled={members.length >= 49 && !members.includes(person.code)}
-          onChange={event => setMembers(current => event.target.checked ? [...current, person.code] : current.filter(code => code !== person.code))} />
-          <span className="avatar message-avatar" aria-hidden="true">{person.name.slice(-2)}</span>
-          <span className="chat-picker-identity"><strong>{person.name}</strong><small>{[person.code, person.job].filter(Boolean).join(' · ')}</small></span>
-        </label>)}
-      </fieldset>
+      <ChatMemberPicker candidates={candidates} crossDepartment={crossDepartment} members={members}
+        change={setMembers} limit={49} busy={busy} hideLoading={Boolean(error)} />
       {error && <Notice>{error}</Notice>}
       <div className="chat-group-footer">
         <p className="muted" role="status">已选 {members.length} / 49 人</p>

@@ -5,11 +5,12 @@ import { type Client, errorText, postJSON } from './api';
 import { departmentName, type ChatAccess } from './directory-data';
 import { ChatAttachmentPreview, CreateChatGroup, StartPrivateChat } from './chat-dialogs';
 import { ChatHistory, chatFileSize } from './chat-history';
+import { ChatGroupDetails } from './chat-group-details';
 import { Empty, Notice, SearchInput, Tabs } from './ui';
 import type { Message } from './workspace-tools';
 
 type Member = { name: string; department: string };
-type Thread = { key: string; kind: 'group' | 'direct' | 'system'; title: string; members: Member[]; imported?: boolean; rosterOnly?: boolean;
+type Thread = { key: string; kind: 'group' | 'direct' | 'system'; title: string; members: Member[]; imported?: boolean; crossDepartment?: boolean; rosterOnly?: boolean;
   contact?: { department: string; job: string; extension: string; online: boolean };
   last: string; lastAt: string | null; unread: number; mentions: number; canStart: boolean; canReply: boolean };
 type ChatMessage = Message & { mentions: string[]; readBy: number; fileName: string; mediaType: string; fileSize: number; replyTo: number | null; replyText: string };
@@ -166,7 +167,7 @@ export default function Messaging({ client, identity, department, target, initia
               <button type="button" disabled={!access?.createGroup} onClick={() => startConversation('group')}>
                 <UsersRound size={16} />创建群聊
               </button>
-              {!access?.createGroup && <small>{access ? '请联系通信管理员开通同部门建群权限' : '正在确认建群权限…'}</small>}
+              {!access?.createGroup && <small>{access ? '请联系通信管理员开通建群权限' : '正在确认建群权限…'}</small>}
             </div>
           </details>
         </div>
@@ -211,7 +212,7 @@ export default function Messaging({ client, identity, department, target, initia
       <Empty loading={!threads && !error}>{!threads && !error ? '正在读取会话…' : '请从左侧选择会话'}</Empty>
     </div>}
     {newConversation === 'private' && <StartPrivateChat client={client} close={() => setNewConversation(undefined)} open={selectNewThread} />}
-    {newConversation === 'group' && <CreateChatGroup client={client} close={() => setNewConversation(undefined)} created={selectNewThread} />}
+    {newConversation === 'group' && <CreateChatGroup client={client} crossDepartment={Boolean(access?.crossDepartment)} close={() => setNewConversation(undefined)} created={selectNewThread} />}
   </section>;
 }
 
@@ -259,7 +260,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
   const contact = thread.contact;
   const peerDepartment = contact ? departmentName(contact.department) : department;
   const subtitle = thread.kind === 'system' ? '来自工作台 · 只读'
-    : thread.kind === 'group' ? (thread.imported ? '跨部门群' : department) + ' · ' + thread.members.length + ' 位成员'
+    : thread.kind === 'group' ? (thread.crossDepartment || thread.imported ? '跨部门群' : department) + ' · ' + thread.members.length + ' 位成员'
       : contact ? (contact.online ? '在线' : '离线') + ' · ' + peerDepartment : peerDepartment;
   useEffect(() => {
     if (thread.rosterOnly) return;
@@ -485,7 +486,8 @@ function Conversation({ client, thread, identity, department, target, showDetail
           <div><dt>在线状态</dt><dd><span className={'presence-dot' + (contact.online ? ' online' : '')} />{contact.online ? '在线' : '离线'}</dd></div>
           {contact.extension && <div><dt>联系方式</dt><dd>分机 {contact.extension}</dd></div>}
         </dl>}
-        {thread.kind === 'group' && <section className="chat-context-section">
+        {thread.kind === 'group' && thread.key !== 'department' && <ChatGroupDetails client={client} path={path} refreshThreads={refresh} />}
+        {thread.key === 'department' && <section className="chat-context-section">
           <h3>会话成员（{thread.members.length}）</h3><ul className="chat-people">
           {thread.members.map(member => <li key={member.name}><span className="avatar message-avatar" aria-hidden="true">{member.name.slice(-2)}</span>
             <span className="chat-person-name" title={member.name}>{member.name}</span>

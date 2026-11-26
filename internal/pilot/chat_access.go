@@ -11,26 +11,27 @@ import (
 )
 
 type chatAccess struct {
-	Preview     bool `json:"preview"`
-	Download    bool `json:"download"`
-	Watermark   bool `json:"watermark"`
-	CreateGroup bool `json:"createGroup"`
+	Preview         bool `json:"preview"`
+	Download        bool `json:"download"`
+	Watermark       bool `json:"watermark"`
+	CreateGroup     bool `json:"createGroup"`
+	CrossDepartment bool `json:"crossDepartment,omitempty"`
 }
 
 func activeChatAccess(ctx context.Context, tx pgx.Tx, user cases.Identity) (string, chatAccess, error) {
 	var code string
 	var access chatAccess
-	err := tx.QueryRow(ctx, `SELECT code,chat_preview,chat_download,chat_watermark,chat_create_group
+	err := tx.QueryRow(ctx, `SELECT code,chat_preview,chat_download,chat_watermark,chat_create_group,chat_cross_department
 	    FROM pilot_directory_person WHERE department=$1 AND name=$2 AND account_enabled FOR SHARE`,
-		user.Department, user.Name).Scan(&code, &access.Preview, &access.Download, &access.Watermark, &access.CreateGroup)
+		user.Department, user.Name).Scan(&code, &access.Preview, &access.Download, &access.Watermark, &access.CreateGroup, &access.CrossDepartment)
 	return code, access, err
 }
 
 func (s service) ownChatAccess(w http.ResponseWriter, req *http.Request, user cases.Identity) {
 	var access chatAccess
-	err := s.db.QueryRow(req.Context(), `SELECT chat_preview,chat_download,chat_watermark,chat_create_group
+	err := s.db.QueryRow(req.Context(), `SELECT chat_preview,chat_download,chat_watermark,chat_create_group,chat_cross_department
 	    FROM pilot_directory_person WHERE department=$1 AND name=$2 AND account_enabled`,
-		user.Department, user.Name).Scan(&access.Preview, &access.Download, &access.Watermark, &access.CreateGroup)
+		user.Department, user.Name).Scan(&access.Preview, &access.Download, &access.Watermark, &access.CreateGroup, &access.CrossDepartment)
 	switch err {
 	case nil:
 		reply(w, http.StatusOK, access)

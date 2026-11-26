@@ -3,7 +3,7 @@ import { type Client, errorText } from './api';
 
 export type RuleKind = 'same' | 'lead' | 'specified';
 export type Rule = { kind: RuleKind; enabled: boolean; mask: number; from: string; to: string };
-export type ChatAccess = { preview: boolean; download: boolean; watermark: boolean; createGroup: boolean };
+export type ChatAccess = { preview: boolean; download: boolean; watermark: boolean; createGroup: boolean; crossDepartment?: boolean };
 export type Employee = { code: string; name: string; department: string; job: string; extension: string; online: boolean;
   mask: number; policySource: string; chatKey: string; chatAccess?: ChatAccess };
 export type DirectoryState = { self: string; canManage: boolean; people: Employee[]; rules: Rule[] };

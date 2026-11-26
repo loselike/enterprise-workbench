@@ -14,13 +14,15 @@ import (
 const messageContext = `-- name: MessageContext :many
 WITH neighbors AS (
     (SELECT id FROM pilot_message
-     WHERE department = $2::text AND thread_key = $3::text
-       AND (NOT $4::boolean OR sender = '工作台') AND id <= $5::bigint
+     WHERE department = $3::text AND thread_key = $4::text
+       AND id > $2::bigint
+       AND (NOT $5::boolean OR sender = '工作台') AND id <= $6::bigint
      ORDER BY id DESC LIMIT 26)
     UNION ALL
     (SELECT id FROM pilot_message
-     WHERE department = $2::text AND thread_key = $3::text
-       AND (NOT $4::boolean OR sender = '工作台') AND id > $5::bigint
+     WHERE department = $3::text AND thread_key = $4::text
+       AND id > $2::bigint
+       AND (NOT $5::boolean OR sender = '工作台') AND id > $6::bigint
      ORDER BY id ASC LIMIT 24)
 )
 SELECT m.id, m.sender, m.body, m.created_at, m.mentions,
@@ -30,20 +32,21 @@ SELECT m.id, m.sender, m.body, m.created_at, m.mentions,
        coalesce(a.name, '')::text AS file_name,
        coalesce(a.media_type, '')::text AS media_type,
        coalesce(octet_length(a.contents), 0)::integer AS file_size,
-       m.reply_to, coalesce(CASE WHEN previous.body = '' THEN '[附件]' ELSE left(previous.body, 120) END, '')::text AS reply_text
+       previous.id AS reply_to, coalesce(CASE WHEN previous.body = '' THEN '[附件]' ELSE left(previous.body, 120) END, '')::text AS reply_text
 FROM neighbors n
 JOIN pilot_message m ON m.id = n.id
 LEFT JOIN pilot_chat_attachment a ON a.message_id = m.id
-LEFT JOIN pilot_message previous ON previous.id = m.reply_to
+LEFT JOIN pilot_message previous ON previous.id = m.reply_to AND previous.id > $2::bigint
 ORDER BY m.id
 `
 
 type MessageContextParams struct {
-	ReadKey    string
-	Scope      string
-	Thread     string
-	OnlySystem bool
-	AnchorID   int64
+	ReadKey      string
+	VisibleAfter int64
+	Scope        string
+	Thread       string
+	OnlySystem   bool
+	AnchorID     int64
 }
 
 type MessageContextRow struct {
@@ -63,6 +66,7 @@ type MessageContextRow struct {
 func (q *Queries) MessageContext(ctx context.Context, arg MessageContextParams) ([]MessageContextRow, error) {
 	rows, err := q.db.Query(ctx, messageContext,
 		arg.ReadKey,
+		arg.VisibleAfter,
 		arg.Scope,
 		arg.Thread,
 		arg.OnlySystem,
@@ -125,14 +129,15 @@ LEFT JOIN LATERAL (
 ) category ON true
 WHERE m.department = $2::text
   AND m.thread_key = $3::text
-  AND (NOT $4::boolean OR m.sender = '工作台')
-  AND ($5::bigint = 0 OR m.id < $5::bigint)
-  AND (NOT $6::boolean OR a.message_id IS NOT NULL)
-  AND ($7::text = '' OR category.kind = $7::text)
+  AND m.id > $4::bigint
+  AND (NOT $5::boolean OR m.sender = '工作台')
+  AND ($6::bigint = 0 OR m.id < $6::bigint)
+  AND (NOT $7::boolean OR a.message_id IS NOT NULL)
+  AND ($8::text = '' OR category.kind = $8::text)
   AND ($1::text = ''
        OR strpos(lower(m.sender), lower($1::text)) > 0
        OR strpos(lower(coalesce(a.name, '')), lower($1::text)) > 0
-       OR (NOT $6::boolean
+       OR (NOT $7::boolean
            AND (strpos(lower(m.body), lower($1::text)) > 0
                 OR strpos(lower(array_to_string(m.mentions, ' ')), lower($1::text)) > 0)))
 ORDER BY m.id DESC
@@ -140,13 +145,14 @@ LIMIT 21
 `
 
 type SearchHistoryParams struct {
-	Keyword    string
-	Scope      string
-	Thread     string
-	OnlySystem bool
-	BeforeID   int64
-	FilesOnly  bool
-	FileKind   string
+	Keyword      string
+	Scope        string
+	Thread       string
+	VisibleAfter int64
+	OnlySystem   bool
+	BeforeID     int64
+	FilesOnly    bool
+	FileKind     string
 }
 
 type SearchHistoryRow struct {
@@ -164,6 +170,7 @@ func (q *Queries) SearchHistory(ctx context.Context, arg SearchHistoryParams) ([
 		arg.Keyword,
 		arg.Scope,
 		arg.Thread,
+		arg.VisibleAfter,
 		arg.OnlySystem,
 		arg.BeforeID,
 		arg.FilesOnly,

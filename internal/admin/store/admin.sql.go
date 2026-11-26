@@ -214,7 +214,7 @@ func (q *Queries) ListLoginAudit(ctx context.Context, arg ListLoginAuditParams) 
 
 const listManagedAccounts = `-- name: ListManagedAccounts :many
 SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
-       p.performance_rule_admin, p.performance_settlement_admin, p.system_admin, p.audit_reader,
+       p.performance_rule_admin, p.performance_settlement_admin, p.system_admin, p.audit_reader, p.chat_cross_department,
        COALESCE(w.username, r.source_login, '') AS login,
        COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials
 FROM pilot_directory_person p
@@ -260,6 +260,7 @@ type ListManagedAccountsRow struct {
 	PerformanceSettlementAdmin bool
 	SystemAdmin                bool
 	AuditReader                bool
+	ChatCrossDepartment        bool
 	Login                      string
 	NeedsCredentials           bool
 }
@@ -292,6 +293,7 @@ func (q *Queries) ListManagedAccounts(ctx context.Context, arg ListManagedAccoun
 			&i.PerformanceSettlementAdmin,
 			&i.SystemAdmin,
 			&i.AuditReader,
+			&i.ChatCrossDepartment,
 			&i.Login,
 			&i.NeedsCredentials,
 		); err != nil {
@@ -405,7 +407,7 @@ func (q *Queries) ListOperationAudit(ctx context.Context, arg ListOperationAudit
 
 const lockManagedAccount = `-- name: LockManagedAccount :one
 SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
-       p.performance_rule_admin, p.performance_settlement_admin, p.system_admin, p.audit_reader,
+       p.performance_rule_admin, p.performance_settlement_admin, p.system_admin, p.audit_reader, p.chat_cross_department,
        COALESCE(w.username, r.source_login, '') AS login,
        COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials
 FROM pilot_directory_person p
@@ -435,6 +437,7 @@ type LockManagedAccountRow struct {
 	PerformanceSettlementAdmin bool
 	SystemAdmin                bool
 	AuditReader                bool
+	ChatCrossDepartment        bool
 	Login                      string
 	NeedsCredentials           bool
 }
@@ -454,6 +457,7 @@ func (q *Queries) LockManagedAccount(ctx context.Context, arg LockManagedAccount
 		&i.PerformanceSettlementAdmin,
 		&i.SystemAdmin,
 		&i.AuditReader,
+		&i.ChatCrossDepartment,
 		&i.Login,
 		&i.NeedsCredentials,
 	)
@@ -539,6 +543,21 @@ ON CONFLICT (created_at) WHERE department = '' DO NOTHING
 
 func (q *Queries) RecordUnknownLogin(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, recordUnknownLogin)
+	return err
+}
+
+const setCrossDepartmentChat = `-- name: SetCrossDepartmentChat :exec
+UPDATE pilot_directory_person SET chat_cross_department=$1
+WHERE code=$2
+`
+
+type SetCrossDepartmentChatParams struct {
+	Allowed bool
+	Code    string
+}
+
+func (q *Queries) SetCrossDepartmentChat(ctx context.Context, arg SetCrossDepartmentChatParams) error {
+	_, err := q.db.Exec(ctx, setCrossDepartmentChat, arg.Allowed, arg.Code)
 	return err
 }
 

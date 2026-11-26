@@ -271,3 +271,16 @@
 .rule-history ol { list-style: none; padding: 0; margin-top: 10px; }
 .rule-history li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
 .rule-history li > small { flex-basis: 100%; }
+
+.group-tools, .group-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 7px; flex-wrap: wrap; }
+.group-tools { padding-block: 4px; }
+.group-section-heading h3 { display: flex; align-items: center; gap: 5px; margin: 0; }
+.group-section-heading { margin-bottom: 8px; }
+.group-announcement { background: var(--canvas); border: 1px solid var(--line); border-radius: 8px; padding: 9px; }
+.group-announcement p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.group-announcement small { display: block; margin-top: 6px; }
+.group-member-list li { display: flex; align-items: center; gap: 9px; padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.group-member-list button, .group-member-list .pill { white-space: nowrap; }
+.group-remove { color: #a1293b; }
+.group-confirm { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 8px; background: #fff2d9; border-radius: 7px; }
+.group-confirm span { flex: 1; }
