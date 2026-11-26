@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, ChevronRight, ClipboardList, Coins,
+import { ArrowRight, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, ChevronDown, ChevronRight, ClipboardList, Coins,
   FileClock, FileText, FileUp, FolderOpen, Layers3, Megaphone, MessageSquare, Upload, UserRound, Wallet } from 'lucide-react';
 import { displayTime, errorText, money, type Client } from './api';
 import type { Destination } from './main';
@@ -76,21 +76,41 @@ export default function Home({ client, name, department, month, onMonth, navigat
   }
 
   return <div className="dashboard">
-    <section className="dashboard-welcome" aria-labelledby="home-welcome">
-      <div>
-        <p className="dashboard-date"><CalendarDays size={15} aria-hidden="true" />{calendar.format(new Date())}</p>
-        <h2 id="home-welcome">你好，{name}</h2>
-        <p className="dashboard-department">{department}</p>
-      </div>
+    <section className="dashboard-welcome surface" aria-labelledby="home-welcome">
+      <h2 id="home-welcome">你好，{name}</h2>
+      <p className="dashboard-date"><CalendarDays size={15} aria-hidden="true" />{calendar.format(new Date())}</p>
+      <p className="dashboard-department">{department}</p>
+      <label className="inline-field dashboard-month push-end">业绩数据月
+        <input type="month" min="1900-01" max="9999-12" value={month} onChange={event => onMonth(event.target.value)} />
+      </label>
     </section>
 
+    <div className="dashboard-columns">
+      <TaskPanel pending={pending} navigate={open} />
+      <section className="surface dashboard-panel" aria-labelledby="home-shortcuts">
+        <header className="section-header"><h2 id="home-shortcuts">快捷操作</h2>
+          <details className="dashboard-module-menu push-end">
+            <summary className="button">全部模块<ChevronDown size={14} aria-hidden="true" /></summary>
+            <nav aria-label="四大业务模块快捷入口" className="dashboard-modules">
+              {modules.map(({ title, description, icon: Icon, color, destination }) => <button className="dashboard-module" key={title} onClick={() => open(destination)}>
+                <span className={'dashboard-icon ' + color}><Icon size={17} aria-hidden="true" /></span>
+                <span className="dashboard-action-copy"><strong>{title}</strong><small>{description}</small></span>
+                <ChevronRight size={15} className="dashboard-arrow" aria-hidden="true" />
+              </button>)}
+            </nav>
+          </details>
+        </header>
+        <div className="dashboard-actions">
+          {shortcuts.map(({ title, icon: Icon, color, destination }) => <button key={title} onClick={() => open(destination)}>
+            <span className={'dashboard-icon ' + color}><Icon size={17} aria-hidden="true" /></span>
+            <span>{title}</span>
+          </button>)}
+        </div>
+      </section>
+    </div>
+
     <section className="surface dashboard-panel dashboard-overview" aria-labelledby="home-overview">
-      <header className="section-header">
-        <h2 id="home-overview">业务概览</h2>
-        <label className="inline-field dashboard-month push-end">业绩数据月
-          <input type="month" min="1900-01" max="9999-12" value={month} onChange={event => onMonth(event.target.value)} />
-        </label>
-      </header>
+      <header className="section-header"><h2 id="home-overview">业务概览</h2></header>
       <div className="dashboard-stats">
         <Metric icon={BriefcaseBusiness} label="案件总数" color="blue" value={cases.data?.total} error={cases.error}
           scope="当前部门" choose={() => open({ module: 'cases' })} />
@@ -107,29 +127,7 @@ export default function Home({ client, name, department, month, onMonth, navigat
       </div>}
     </section>
 
-    <nav aria-label="四大业务模块快捷入口" className="dashboard-modules">
-      {modules.map(({ title, description, icon: Icon, color, destination }) => <button className="surface dashboard-module" key={title} onClick={() => open(destination)}>
-        <span className={'dashboard-icon ' + color}><Icon size={20} aria-hidden="true" /></span>
-        <span className="dashboard-action-copy"><strong>{title}</strong><small>{description}</small></span>
-        <ChevronRight size={16} className="dashboard-arrow" aria-hidden="true" />
-      </button>)}
-    </nav>
-
-    <div className="dashboard-columns">
-      <div className="dashboard-stack">
-        <TaskPanel pending={pending} navigate={open} />
-        <section className="surface dashboard-panel" aria-labelledby="home-shortcuts">
-          <header className="section-header"><h2 id="home-shortcuts">快捷操作</h2></header>
-          <div className="dashboard-actions">
-            {shortcuts.map(({ title, icon: Icon, color, destination }) => <button key={title} onClick={() => open(destination)}>
-              <span className={'dashboard-icon ' + color}><Icon size={17} aria-hidden="true" /></span>
-              <span>{title}</span>
-            </button>)}
-          </div>
-        </section>
-      </div>
-      <ActivityPanel client={client} navigate={open} />
-    </div>
+    <ActivityPanel client={client} navigate={open} />
   </div>;
 }
 

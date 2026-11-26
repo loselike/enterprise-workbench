@@ -1,4 +1,4 @@
-.case-details .detail-body { gap: 14px; }
+.case-detail-content .detail-body { gap: 14px; }
 .case-identity {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -18,20 +18,10 @@
 .case-history-event { min-width: 0; overflow-wrap: anywhere; }
 .case-history-event p { display: block; }
 .case-history-event p svg { vertical-align: -2px; }
-.case-details .assignment-form { margin-top: 2px; }
-@media (min-width: 761px) {
-  .record-workspace.with-details { grid-template-columns: minmax(0, 1fr) clamp(290px, 31vw, 400px); }
-  .record-workspace.with-details .case-results { min-width: 650px; table-layout: fixed; }
-  .with-details .case-results th:nth-child(1), .with-details .case-results th:nth-child(2) { width: 20%; }
-  .with-details .case-results th:nth-child(3) { width: 16%; }
-  .with-details .case-results th:nth-child(5) { width: 14%; }
-  .with-details .case-results th:nth-child(7) { width: 9%; }
-  .with-details .case-results .case-reference, .with-details .case-results .cell-long {
-    display: block; width: 100%; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
+.case-detail-content .assignment-form { margin-top: 2px; }
+@media (min-width: 1400px) {
+  .record-workspace:has(> .case-details) { grid-template-columns: minmax(0, 1fr) clamp(290px, 31vw, 400px); }
   .case-details { position: sticky; top: 0; align-self: start; max-height: 100dvh; overflow: auto; }
   .case-details .detail-header { position: sticky; top: 0; z-index: 2; background: #fcfdff; }
 }
-@media (max-width: 760px) {
-  .record-workspace .case-details { grid-row: 1; border-top: 0; border-bottom: 1px solid var(--border); }
-}
+#case-detail.modal-side { width: min(410px, calc(100vw - 20px)); }

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { ChevronRight, FileText, MessageSquare, BriefcaseBusiness } from 'lucide-react';
 import { displayTime, errorText, type Client } from './api';
 import { Empty, Modal, Notice, SearchInput } from './ui';
@@ -8,11 +8,15 @@ export type Message = { id: number; sender: string; body: string; createdAt: str
 export type SharedFile = { id: string; name: string; uploader: string; size: number; createdAt: string };
 export type CaseRow = { id: string; sourceId: string; serial: string; batch: string; assignee: string | null };
 
-type Result = { title: string; description: string; target: Destination & { module: Exclude<Destination['module'], 'home'> } };
-const icons = { messages: MessageSquare, files: FileText, cases: BriefcaseBusiness, performance: BriefcaseBusiness };
-const groups = { cases: '案件', files: '文件', messages: '近期消息', performance: '业绩' };
+const groups = ['cases', 'files', 'messages'] as const;
+type SearchGroup = typeof groups[number];
+type Result = { title: string; description: string; target: Destination & { module: SearchGroup } };
+const icons = { messages: MessageSquare, files: FileText, cases: BriefcaseBusiness };
+const groupNames = { cases: '案件', files: '文件', messages: '近期消息' };
 
-function Results({ results, navigate }: { results: Result[]; navigate: (target: Destination) => void }) {
+function Results({ results, navigate, grouped = false }: {
+  results: Result[]; navigate: (target: Destination) => void; grouped?: boolean;
+}) {
   return <ul className="search-results">
     {results.map(({ title, description, target }) => {
       const Icon = icons[target.module];
@@ -20,7 +24,7 @@ function Results({ results, navigate }: { results: Result[]; navigate: (target: 
         <button onClick={() => navigate(target)}>
           <span className="result-icon"><Icon size={17} aria-hidden="true" /></span>
           <span className="result-copy"><strong>{title}</strong><small>{description}</small></span>
-          <span className="result-type">{groups[target.module]}</span><ChevronRight size={16} aria-hidden="true" />
+          {!grouped && <span className="result-type">{groupNames[target.module]}</span>}<ChevronRight size={16} aria-hidden="true" />
         </button>
       </li>;
     })}
@@ -34,6 +38,7 @@ export function WorkspaceSearch({ client, close, navigate }: {
   const [request, setRequest] = useState<{ query: string } | null>(null);
   const [results, setResults] = useState<Result[] | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
+  const resultsArea = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!request) return;
     const controller = new AbortController();
@@ -72,15 +77,39 @@ export function WorkspaceSearch({ client, close, navigate }: {
     setRequest({ query: query.trim() });
   }
 
-  return <Modal title="全局搜索" close={close}>
-    <form className="toolbar modal-toolbar" onSubmit={submit}>
-      <SearchInput label="全局搜索关键词" value={query} onChange={setQuery} placeholder="案件 ID、批次、文件名或消息" autoFocus />
-      <button className="button primary" disabled={!query.trim()}>搜索</button>
-    </form>
-    {errors.length > 0 && <Notice>{errors.join('、')}搜索暂不可用。</Notice>}
-    {request && results === null && <Empty loading>正在搜索…</Empty>}
-    {results?.length === 0 && errors.length < 3 && <Empty>当前部门未找到相关记录</Empty>}
-    {results && results.length > 0 && <Results results={results} navigate={navigate} />}
+  function moveResult(event: KeyboardEvent<HTMLDivElement>) {
+    if ((event.key !== 'ArrowDown' && event.key !== 'ArrowUp') || event.nativeEvent.isComposing ||
+        event.nativeEvent.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const buttons = Array.from(resultsArea.current?.querySelectorAll<HTMLButtonElement>('.search-results button') ?? []);
+    const from = buttons.indexOf(event.target as HTMLButtonElement);
+    if (!buttons.length || (from < 0 && !(event.target instanceof HTMLInputElement))) return;
+    event.preventDefault();
+    const next = from < 0 ? (event.key === 'ArrowDown' ? 0 : buttons.length - 1)
+      : (from + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[next].focus();
+  }
+
+  return <Modal title="全局搜索" close={close} initialFocus='input[type="search"]'>
+    <div className="operator-search" onKeyDown={moveResult}>
+      <form className="toolbar modal-toolbar" onSubmit={submit}>
+        <SearchInput label="全局搜索关键词" value={query} onChange={setQuery} placeholder="案件 ID、批次、文件名或消息" />
+        <button className="button primary" disabled={!query.trim()}>搜索</button>
+      </form>
+      {!request && <p className="search-instructions">搜索当前可访问的案件、文件和近期部门消息。</p>}
+      {errors.length > 0 && <Notice>{errors.join('、')}搜索暂不可用。</Notice>}
+      {request && results === null && <Empty loading>正在搜索…</Empty>}
+      {results?.length === 0 && errors.length < 3 && <Empty>未找到匹配结果，试试更短的关键词。</Empty>}
+      {results && results.length > 0 && <div ref={resultsArea}>
+        <p className="search-instructions" role="status">找到 {results.length} 项 · ↑ ↓ 选择 · Enter 打开</p>
+        {groups.map(group => {
+          const items = results.filter(result => result.target.module === group);
+          return items.length > 0 && <section className="search-group" key={group} aria-label={groupNames[group]}>
+            <h3>{groupNames[group]} <span className="muted">{items.length}</span></h3>
+            <Results results={items} navigate={navigate} grouped />
+          </section>;
+        })}
+      </div>}
+    </div>
   </Modal>;
 }
 

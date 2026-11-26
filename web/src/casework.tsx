@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Layers3 } from 'lucide-react';
 import { type Client, errorText } from './api';
 import { collator, Empty, Notice, PageControls, SearchInput, SortHeading, Tabs, useRows } from './ui';
-import type { WorkbenchView } from './main';
+import { workspaceHref, type Destination } from './workspace-location';
 import type { CaseRow } from './workspace-tools';
-import CaseList from './modules/cases/case-list';
+import CaseList, { type CaseListState } from './modules/cases/case-list';
 import CaseDetail from './modules/cases/case-detail';
 import AssignmentWorkspace from './modules/cases/assignment-workspace';
 
@@ -13,52 +13,67 @@ import ImportCenter from './modules/cases/import-center';
 const tabs = [{ id: 'cases', text: '案件列表' }, { id: 'assignment', text: '分案管理' }, { id: 'batches', text: '委案批次' }, { id: 'import', text: '导入中心' }] as const;
 type Tab = typeof tabs[number]['id'];
 
-export default function Casework({ client, department, target, initialView }: {
-  client: Client; department: string; target?: string; initialView?: WorkbenchView;
+const destinations = {
+  cases: undefined, assignment: 'cases-assignment', batches: 'cases-batches', import: 'cases-import',
+} as const;
+
+export default function Casework({ client, department, location, active, navigate }: {
+  client: Client; department: string; location: Omit<Destination, 'module'> & { entry?: string };
+  active: boolean; navigate: (destination: Destination) => void;
 }) {
-  const [tab, setTab] = useState<Tab>(initialView === 'cases-import' ? 'import' : initialView === 'cases-batches' ? 'batches' : 'cases');
-  const [selected, setSelected] = useState(target);
-  const detailTrigger = useRef<HTMLButtonElement | undefined>(undefined);
+  const tab: Tab = location.view === 'cases-import' ? 'import' : location.view === 'cases-batches' ? 'batches'
+    : location.view === 'cases-assignment' ? 'assignment' : 'cases';
+  const route = location.entry ?? workspaceHref({ module: 'cases', view: location.view });
+  const [selection, setSelection] = useState<{ route: string; item?: string }>();
+  const selected = selection?.route === route ? selection.item : location.item;
+  const detailOrigin = useRef<{ route: string; item: string; trigger: HTMLButtonElement; scrollLeft?: number } | undefined>(undefined);
   const workspace = useRef<HTMLElement>(null);
+  const listStates = useRef(new Map<string, CaseListState>());
   const [revision, setRevision] = useState(0);
-  const [entry, setEntry] = useState(() => ({ key: 0, batch: '', unassigned: initialView === 'cases-unassigned' }));
+  const unassigned = location.view === 'cases-unassigned';
+  const currentListKey = location.caseBatch || unassigned ? route : 'all';
 
   function selectCase(id?: string, trigger?: HTMLButtonElement) {
-    detailTrigger.current = trigger;
-    setSelected(id);
+    detailOrigin.current = id && trigger
+      ? { route, item: id, trigger, scrollLeft: trigger.closest('.table-scroll')?.scrollLeft } : undefined;
+    setSelection({ route, item: id });
   }
 
   function closeDetail() {
-    setSelected(undefined);
-    const trigger = detailTrigger.current;
-    if (trigger?.isConnected) trigger.focus();
-    else workspace.current?.querySelector<HTMLInputElement>('.record-list input[type=search]')?.focus();
+    setSelection({ route });
+    const origin = detailOrigin.current;
+    const trigger = origin?.route === route && origin.item === selected ? origin.trigger : undefined;
+    const table = trigger?.closest('.table-scroll');
+    const left = origin?.scrollLeft;
+    requestAnimationFrame(() => {
+      if (table && left !== undefined) table.scrollLeft = left;
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      else workspace.current?.querySelector<HTMLInputElement>('.record-list input[type=search]')?.focus({ preventScroll: true });
+    });
   }
 
-  function openBatch(batch: string) {
-    setEntry(previous => ({ key: previous.key + 1, batch, unassigned: false }));
-    setSelected(undefined);
-    setTab('cases');
+  function openBatch(id: string) {
+    navigate({ module: 'cases', caseBatch: id });
   }
 
   return <section ref={workspace} className="surface" aria-label="案件工作区">
-    <div className="module-tabs"><Tabs label="案件管理视图" items={tabs} value={tab} onChange={setTab} /></div>
+    <div className="module-tabs"><Tabs label="案件管理视图" items={tabs} value={tab} onChange={next => {
+      if (next !== tab) navigate({ module: 'cases', view: destinations[next] });
+    }} /></div>
     <div hidden={tab !== 'cases'}>
-      <div className={'record-workspace' + (selected ? ' with-details' : '')}>
-        <CaseList key={entry.key} client={client} selected={selected} select={selectCase} revision={revision}
-          initialBatch={entry.batch} unassigned={entry.unassigned} active={tab === 'cases'} />
-        {tab === 'cases' && selected && <CaseDetail key={selected} id={selected} client={client} department={department} revision={revision}
-          close={closeDetail} onAssignment={() => setRevision(value => value + 1)} />}
+      <div className="record-workspace">
+        <CaseList key={currentListKey} client={client} selected={selected} select={selectCase}
+          initialBatch={location.caseBatch ?? ''}
+          unassigned={unassigned} active={active && tab === 'cases'} revision={revision}
+          remembered={listStates.current.get(currentListKey)} remember={state => listStates.current.set(currentListKey, state)} />
+        {active && tab === 'cases' && selected && <CaseDetail key={selected} id={selected} client={client} department={department}
+          revision={revision} close={closeDetail} onAssignment={() => setRevision(value => value + 1)} />}
       </div>
     </div>
-    {tab === 'assignment' && <AssignmentWorkspace client={client} revision={revision} changed={() => setRevision(value => value + 1)}
-      openCase={id => { selectCase(id); setTab('cases'); }} />}
-    {tab === 'batches' && <Batches client={client} openBatch={openBatch} />}
-    {tab === 'import' && <ImportCenter client={client} openBatch={openBatch} onImported={() => {
-      setEntry(previous => ({ key: previous.key + 1, batch: '', unassigned: false }));
-      setSelected(undefined);
-      setRevision(value => value + 1);
-    }} />}
+    {active && tab === 'assignment' && <AssignmentWorkspace client={client} revision={revision} changed={() => setRevision(value => value + 1)}
+      openCase={id => navigate({ module: 'cases', item: id })} />}
+    {active && tab === 'batches' && <Batches client={client} openBatch={openBatch} />}
+    {active && tab === 'import' && <ImportCenter client={client} openBatch={openBatch} onImported={() => setRevision(value => value + 1)} />}
   </section>;
 }
 
