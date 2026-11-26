@@ -153,6 +153,63 @@ func TestRTXGroups(t *testing.T) {
 		return result
 	}
 	const chat = "/api/chat"
+	func() {
+		const localGroupTitle = "测试部内部成员"
+		const demoCode = "RTX-DEMO-CANDIDATE"
+		const demoName = "同部门演示成员"
+		localPeerName := call("GET", "/api/directory", "", nil, cookies[2], 200)
+		if !strings.Contains(localPeerName.Body.String(), "跨群成员甲") {
+			t.Fatal("same-department colleague missing from the formal directory")
+		}
+		exec("INSERT INTO pilot_directory_person(code,name,department,job,extension) VALUES ($1,$2,$3,'','')", demoCode, demoName, deptA)
+		defer exec("DELETE FROM pilot_directory_person WHERE code=$1", demoCode)
+		call("GET", chat+"/group-candidates", "", nil, cookies[0], 403)
+		exec("UPDATE pilot_directory_person SET chat_create_group=true WHERE code=$1", codes[0])
+		candidates := call("GET", chat+"/group-candidates", "", nil, cookies[0], 200)
+		var eligible []struct{ Code string }
+		if err := json.Unmarshal(candidates.Body.Bytes(), &eligible); err != nil || len(eligible) != 1 || eligible[0].Code != codes[2] {
+			t.Fatal("only enabled, same-department formal accounts should appear in group candidates")
+		}
+		rejected := []byte(fmt.Sprintf(`{"title":%q,"members":[%q,%q]}`, localGroupTitle, codes[2], demoCode))
+		call("POST", chat+"/groups", "application/json", rejected, cookies[0], 400)
+		valid := []byte(fmt.Sprintf(`{"title":%q,"members":[%q]}`, localGroupTitle, codes[2]))
+		created := call("POST", chat+"/groups", "application/json", valid, cookies[0], 201)
+		var local struct{ Key string }
+		if err := json.Unmarshal(created.Body.Bytes(), &local); err != nil || !strings.HasPrefix(local.Key, "group-") {
+			t.Fatal("missing new group key")
+		}
+		defer func() {
+			id := strings.TrimPrefix(local.Key, "group-")
+			exec("DELETE FROM pilot_message WHERE department=$1", "group:"+id)
+			exec("DELETE FROM pilot_chat_group WHERE id=$1::uuid", id)
+			exec("DELETE FROM pilot_message WHERE department=$1", "direct:"+codes[0]+":"+codes[2])
+		}()
+		message := func(path, body string, cookie *http.Cookie) {
+			t.Helper()
+			var content bytes.Buffer
+			form := multipart.NewWriter(&content)
+			if err := form.WriteField("body", body); err != nil {
+				t.Fatal(err)
+			}
+			if err := form.Close(); err != nil {
+				t.Fatal(err)
+			}
+			call("POST", path, form.FormDataContentType(), content.Bytes(), cookie, 201)
+		}
+		directA, directB := chat+"/peer-"+codes[2], chat+"/peer-"+codes[0]
+		message(directA, "正式私聊发出", cookies[0])
+		message(directB, "正式私聊收到", cookies[2])
+		if received := call("GET", directA, "", nil, cookies[0], 200); !strings.Contains(received.Body.String(), "正式私聊收到") {
+			t.Fatal("formal private message did not arrive")
+		}
+		group := chat + "/" + local.Key
+		message(group, "正式自建群消息", cookies[0])
+		message(group, "正式自建群回复", cookies[2])
+		if received := call("GET", group, "", nil, cookies[2], 200); !strings.Contains(received.Body.String(), "正式自建群消息") {
+			t.Fatal("formal group message did not arrive at the invited account")
+		}
+		call("GET", group, "", nil, cookies[1], 404)
+	}()
 	groupPath := chat + "/group-" + id
 	list := call("GET", chat, "", nil, cookies[0], 200)
 	var threads []struct {

@@ -1,22 +1,60 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ChevronLeft, ChevronRight, UsersRound, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, MessageSquare, UsersRound, ZoomIn, ZoomOut } from 'lucide-react';
 import { type Client, errorText, postJSON } from './api';
-import { Empty, Modal, Notice } from './ui';
+import { departmentName, useDirectory } from './directory-data';
+import { Empty, Modal, Notice, SearchInput, collator } from './ui';
 
 type Candidate = { code: string; name: string; job: string };
+const matchesPerson = (keyword: string, ...parts: string[]) =>
+  keyword.trim().toLowerCase().split(/\s+/).every(term => parts.some(part => part.toLowerCase().includes(term)));
+
+export function StartPrivateChat({ client, close, open }: {
+  client: Client; close: () => void; open: (thread: string) => void;
+}) {
+  const { data, error, reload } = useDirectory(client);
+  const [keyword, setKeyword] = useState('');
+  const contacts = data?.people.filter(person => person.chatKey &&
+    matchesPerson(keyword, person.name, person.code, departmentName(person.department), person.extension))
+    .sort((a, b) => Number(Boolean(b.mask & 1)) - Number(Boolean(a.mask & 1)) || collator.compare(a.name, b.name));
+  return <Modal title="发起私聊" close={close}>
+    <div className="modal-form chat-picker">
+      <SearchInput label="搜索私聊联系人" placeholder="搜索姓名、工号、部门或分机" value={keyword} onChange={setKeyword} autoFocus />
+      {error && <Notice>{error} <button className="text-button" type="button" onClick={reload}>重试</button></Notice>}
+      {!contacts && !error && <Empty loading>正在读取联系人…</Empty>}
+      {contacts?.length === 0 && <Empty>{keyword.trim() ? '没有找到匹配的联系人' : '暂无可选联系人'}</Empty>}
+      {contacts && contacts.length > 0 && <ul className="chat-picker-list" aria-label="私聊联系人">
+        {contacts.map(person => {
+          const canStart = Boolean(person.mask & 1);
+          const communication = canStart ? '发消息' : (person.mask & 2) ? '仅可回复' : person.mask ? '仅可接收' : '通信受限';
+          return <li key={person.code}>
+            <button type="button" className="chat-picker-person" disabled={!person.mask} onClick={() => open(person.chatKey)}>
+              <span className="avatar message-avatar" aria-hidden="true">{person.name.slice(-2)}</span>
+              <span className="chat-picker-identity"><strong>{person.name}</strong><small>
+                {[departmentName(person.department), person.code, person.extension && '分机 ' + person.extension].filter(Boolean).join(' · ')}
+              </small></span>
+              <span className={canStart ? 'chat-picker-action' : 'muted'}>{canStart && <MessageSquare size={15} />}{communication}</span>
+            </button>
+          </li>;
+        })}
+      </ul>}
+    </div>
+  </Modal>;
+}
 
 export function CreateChatGroup({ client, close, created }: {
   client: Client; close: () => void; created: (thread: string) => void;
 }) {
   const [candidates, setCandidates] = useState<Candidate[]>();
   const [title, setTitle] = useState('');
+  const [keyword, setKeyword] = useState('');
+  const visible = candidates?.filter(person => matchesPerson(keyword, person.name, person.code, person.job));
   const [members, setMembers] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
     const request = new AbortController();
-    void client.json<Candidate[]>('/chat/group-candidates', { signal: request.signal }).then(setCandidates).catch(cause => {
+    void client.json<Candidate[]>('/chat/group-candidates', { signal: request.signal }).then(rows => { if (!request.signal.aborted) setCandidates(rows ?? []); }).catch(cause => {
       if (!request.signal.aborted) setError(errorText(cause));
     });
     return () => request.abort();
@@ -38,24 +76,30 @@ export function CreateChatGroup({ client, close, created }: {
   }
 
   return <Modal title="创建同部门群聊" close={() => { if (!busy) close(); }}>
-    <form className="modal-form" onSubmit={submit}>
+    <form className="modal-form chat-picker" onSubmit={submit}>
       <label className="field">群名称<input maxLength={60} required value={title} disabled={busy}
         onChange={event => setTitle(event.target.value)} /></label>
+      <SearchInput label="搜索同部门成员" placeholder="搜索姓名、工号或岗位" value={keyword} onChange={setKeyword} />
       <fieldset className="chat-group-members" disabled={busy}>
         <legend>选择同部门成员</legend>
         {!candidates && !error && <Empty loading>正在读取同部门员工…</Empty>}
         {candidates?.length === 0 && <Empty>暂无可邀请的同部门员工</Empty>}
-        {candidates?.map(person => <label key={person.code}><input type="checkbox" checked={members.includes(person.code)}
+        {candidates && candidates.length > 0 && visible?.length === 0 && <Empty>没有找到匹配的员工</Empty>}
+        {visible?.map(person => <label key={person.code}><input type="checkbox" checked={members.includes(person.code)}
           disabled={members.length >= 49 && !members.includes(person.code)}
           onChange={event => setMembers(current => event.target.checked ? [...current, person.code] : current.filter(code => code !== person.code))} />
-          <span>{person.name}</span><small>{person.code} · {person.job}</small>
+          <span className="avatar message-avatar" aria-hidden="true">{person.name.slice(-2)}</span>
+          <span className="chat-picker-identity"><strong>{person.name}</strong><small>{[person.code, person.job].filter(Boolean).join(' · ')}</small></span>
         </label>)}
       </fieldset>
       {error && <Notice>{error}</Notice>}
-      <div className="detail-actions"><button className="button" type="button" disabled={busy} onClick={close}>取消</button>
+      <div className="chat-group-footer">
+        <p className="muted" role="status">已选 {members.length} / 49 人</p>
+        <div className="detail-actions"><button className="button" type="button" disabled={busy} onClick={close}>取消</button>
         <button className="button primary" disabled={busy || !title.trim() || !members.length}>
           <UsersRound size={16} />{busy ? '创建中…' : '创建群聊'}
         </button></div>
+      </div>
     </form>
   </Modal>;
 }

@@ -18,7 +18,7 @@ export default function CommunicationWorkspace({ client, identity, department, t
     <div className="surface communication-nav communication-main-nav"><Tabs items={sections} value={section} onChange={setSection} label="即时通讯视图" /></div>
     <Suspense fallback={<Empty loading>正在加载即时通讯…</Empty>}>
       {section === 'chat' && <Messaging client={client} identity={identity} department={department} target={thread ? undefined : target}
-        initialThread={thread} onContacts={() => setSection('directory')} onThreadChange={setThread} />}
+        initialThread={thread} onThreadChange={setThread} />}
       {section === 'directory' && <Directory client={client} onChat={key => { setThread(key); setSection('chat'); }} />}
       {section === 'rules' && <Rules client={client} auditReader={auditReader} />}
     </Suspense>

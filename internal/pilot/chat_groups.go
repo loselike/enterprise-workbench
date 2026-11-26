@@ -88,9 +88,10 @@ func (s service) createChatGroup(w http.ResponseWriter, req *http.Request, user 
 			return err
 		}
 		result, err := tx.Exec(ctx, `INSERT INTO pilot_chat_group_member (group_id,person_code)
-		    SELECT $1,code FROM pilot_directory_person WHERE code=ANY($2::text[]) AND department=$3 AND account_enabled
-		    ORDER BY code FOR SHARE`,
-			id, append(members, code), user.Department)
+		    SELECT $1,p.code FROM pilot_directory_person p WHERE p.code=ANY($2::text[]) AND p.department=$3 AND p.account_enabled
+		    AND (EXISTS (SELECT 1 FROM workbench_password w WHERE w.account_code=p.code)) = $4
+		    ORDER BY p.code FOR SHARE OF p`,
+			id, append(members, code), user.Department, formalIdentity(ctx))
 		if err != nil {
 			return err
 		}
@@ -126,8 +127,10 @@ func (s service) chatGroupCandidates(w http.ResponseWriter, req *http.Request, u
 		if !access.CreateGroup {
 			return errCommunicationForbidden
 		}
-		rows, err := tx.Query(req.Context(), `SELECT code,name,job FROM pilot_directory_person
-		    WHERE department=$1 AND code<>$2 AND account_enabled ORDER BY code`, user.Department, code)
+		rows, err := tx.Query(req.Context(), `SELECT p.code,p.name,p.job FROM pilot_directory_person p
+		    WHERE p.department=$1 AND p.code<>$2 AND p.account_enabled
+		    AND (EXISTS (SELECT 1 FROM workbench_password w WHERE w.account_code=p.code)) = $3
+		    ORDER BY p.code`, user.Department, code, formalIdentity(req.Context()))
 		if err != nil {
 			return err
 		}
