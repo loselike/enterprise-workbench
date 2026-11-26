@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import { Bell, BriefcaseBusiness, ChartNoAxesColumnIncreasing, ChevronDown, ChevronRight, FolderOpen, House, Layers3,
-  LogOut, MessageSquare, Search } from 'lucide-react';
+  LogOut, MessageSquare, Search, Settings } from 'lucide-react';
 import { createClient, errorText, type Client } from './api';
 import { WorkspaceSearch, WorkspaceUpdates } from './workspace-tools';
 import { Empty, Notice } from './ui';
@@ -12,8 +12,9 @@ const Messaging = lazy(() => import('./communication-workspace'));
 const Files = lazy(() => import('./files'));
 const Casework = lazy(() => import('./casework'));
 const Performance = lazy(() => import('./performance'));
+const Administration = lazy(() => import('./modules/admin/admin'));
 
-type Identity = { department: string; name: string };
+type Identity = { department: string; name: string; systemAdmin: boolean; auditReader: boolean };
 export const navigation = [
   { key: 'messages', title: '即时通讯', icon: MessageSquare },
   { key: 'files', title: '文件共享', icon: FolderOpen },
@@ -23,6 +24,7 @@ export const navigation = [
 export type Module = typeof navigation[number]['key'];
 export type WorkbenchView = 'files-upload' | 'cases-import' | 'cases-unassigned' | 'cases-batches' | 'performance-commission' | 'performance-history';
 export type Destination = { module: Module | 'home'; item?: string; view?: WorkbenchView };
+type AppDestination = Omit<Destination, 'module'> & { module: Destination['module'] | 'admin' };
 
 export function departmentName(department: string) {
   if (department === 'team-a') return 'A 部门';
@@ -32,7 +34,7 @@ export function departmentName(department: string) {
 
 function App() {
   const [session, setSession] = useState<{ client: Client; identity: Identity } | null>(null);
-  const [destination, setDestination] = useState<Destination & { revision?: number }>({ module: 'home' });
+  const [destination, setDestination] = useState<AppDestination & { revision?: number }>({ module: 'home' });
   const [dialog, setDialog] = useState<'search' | 'updates' | null>(null);
 
   useEffect(() => {
@@ -51,13 +53,15 @@ function App() {
     };
   }, [session]);
 
-  if (!session) return <Login onLogin={setSession} />;
+  if (!session) return <Login onLogin={next => {
+    setDestination({ module: 'home' }); setDialog(null); setSession(next);
+  }} onUnauthorized={rejected => setSession(current => current?.client === rejected ? null : current)} />;
 
   const { identity, client } = session;
   const module = destination.module;
-  const title = module === 'home' ? '首页工作台' : module === 'files' ? '文件中心' : navigation.find(item => item.key === module)?.title;
+  const title = module === 'home' ? '首页工作台' : module === 'files' ? '文件中心' : module === 'admin' ? '系统管理' : navigation.find(item => item.key === module)?.title;
   const department = departmentName(identity.department);
-  const navigate = (next: Destination) => {
+  const navigate = (next: AppDestination) => {
     setDestination(previous => ({ ...next, revision: (previous.revision ?? 0) + 1 }));
     setDialog(null);
   };
@@ -97,6 +101,10 @@ function App() {
               <ChevronDown size={14} aria-hidden="true" />
             </summary>
             <div className="profile-menu"><strong>{identity.name}</strong><small>{department}</small>
+              {(identity.systemAdmin || identity.auditReader) && <button className="button" onClick={event => {
+                event.currentTarget.closest('details')?.removeAttribute('open');
+                navigate({ module: 'admin' });
+              }}><Settings size={15} />系统管理</button>}
               <button className="button" onClick={() => {
                 setDialog(null);
                 setDestination({ module: 'home' });
@@ -114,6 +122,7 @@ function App() {
           {module === 'files' && <Files client={client} department={department} target={destination.item} startUpload={destination.view === 'files-upload'} />}
           {module === 'cases' && <Casework client={client} department={identity.department} target={destination.item} initialView={destination.view} />}
           {module === 'performance' && <Performance client={client} department={department} initialView={destination.view} />}
+          {module === 'admin' && <Administration client={client} department={department} systemAdmin={identity.systemAdmin} auditReader={identity.auditReader} />}
         </Suspense>
       </main>
       {dialog === 'search' && <WorkspaceSearch client={client} close={() => setDialog(null)} navigate={navigate} />}
@@ -122,7 +131,9 @@ function App() {
   );
 }
 
-function Login({ onLogin }: { onLogin: (session: { client: Client; identity: Identity }) => void }) {
+function Login({ onLogin, onUnauthorized }: {
+  onLogin: (session: { client: Client; identity: Identity }) => void; onUnauthorized: (client: Client) => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -130,11 +141,11 @@ function Login({ onLogin }: { onLogin: (session: { client: Client; identity: Ide
     event.preventDefault();
     const token = String(new FormData(event.currentTarget).get('token') ?? '').trim();
     if (!token) return;
-    const client = createClient(token);
+    const client = createClient(token, () => onUnauthorized(client));
     setError('');
     setBusy(true);
     try {
-      onLogin({ client, identity: await client.json<Identity>('/me') });
+      onLogin({ client, identity: await client.json<Identity>('/login', { method: 'POST' }) });
     } catch (cause) {
       setError(errorText(cause));
       setBusy(false);

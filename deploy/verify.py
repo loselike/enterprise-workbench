@@ -68,6 +68,21 @@ assert "企业综合协同工作台".encode() in request("/")
 assert request("/healthz") == {"status": "ok"}
 assert request("/api/me", token_a)["department"] == "team-a"
 assert request("/api/me", token_a2)["department"] == "team-a"
+admin = "/api/admin"
+admin_users = admin + "/users"
+operations = admin + "/operation-logs"
+logins = admin + "/login-logs"
+request(admin_users, expected=401)
+request(admin_users, token_a2, expected=403)
+request(operations, token_a2, expected=403)
+request(logins, token_b, expected=403)
+account_list = request(admin_users, token_a)["items"]
+assert [item["code"] for item in account_list] == ["E001", "E002"]
+assert account_list[0]["systemAdmin"] and account_list[0]["auditReader"] and not account_list[0]["editable"]
+assert account_list[1]["enabled"] and account_list[1]["editable"]
+request(operations + "?from=2026-11-27&to=2026-11-26", token_a, expected=400)
+request(logins + "?result=invalid", token_a, expected=400)
+
 for path in ("/api/messages", "/api/files", "/api/cases", "/api/cases/case-a/trace", "/api/performance"):
     request(path, expected=401)
 assert request("/api/cases/case-a/trace", token_a)["batch"]["sourceBatchCode"] == "DEMO-BATCH-A"
@@ -189,6 +204,49 @@ if os.getenv("WB_TEST_SMB_FIXTURE"):
 print("通过：页面入口、数据库健康、四模块鉴权、案件追溯、跨部门隔离、业绩双排序和分页合计")
 
 if "--write" in sys.argv:
+    sign_in = "/api/login"
+    assert request(sign_in, token_a, {}, method="POST")["systemAdmin"]
+    assert not request(sign_in, token_b, {}, method="POST")["auditReader"]
+    assert request(sign_in, token_a2, {}, method="POST")["department"] == "team-a"
+    request(sign_in, "invalid-pilot-code", {}, 401, method="POST")
+    request(sign_in, "another-invalid-pilot-code", {}, 401, method="POST")
+    current = request(admin_users + "?q=E002&status=enabled", token_a)["items"][0]
+    target = admin_users + "/E002"
+    assign_roles = {"enabled": True, "roles": ["performanceRules"], "revision": current["revision"]}
+    request(target, token_a2, assign_roles, 403, method="PUT")
+    request(admin_users + "/E003", token_a, assign_roles, 404, method="PUT")
+    request(admin_users + "/E001", token_a, assign_roles, 409, method="PUT")
+    request(target, token_a, {**assign_roles, "roles": ["audit"]}, 400, method="PUT")
+    with ThreadPoolExecutor() as pool:
+        updates = list(pool.map(lambda _: request(target, token_a, assign_roles, (200, 409), method="PUT"), range(2)))
+    granted = next(row for row in updates if row.get("code") == "E002")
+    assert granted["roles"] == ["performanceRules"] and granted["revision"] == current["revision"] + 1
+    assert request(weight_rules, token_a2)["canManage"]
+    request(logins, token_a2, expected=403)
+    request(settlements + settlement_month, token_a2, expected=403)
+    disabled = request(target, token_a, {**assign_roles, "enabled": False, "revision": granted["revision"]}, method="PUT")
+    assert not disabled["enabled"]
+    assert request(admin_users + "?status=disabled", token_a)["items"][0]["code"] == "E002"
+    for path in ("/api/me", "/api/chat", "/api/cases/case-a/trace"):
+        request(path, token_a2, expected=401)
+    request(sign_in, token_a2, {}, 401, method="POST")
+    failures = request(logins + "?result=failure&q=A2", token_a)["items"]
+    assert failures[0]["outcome"] == "disabled" and failures[0]["actor"] == "演示员工 A2" and failures[0]["ip"]
+    events = request(logins, token_a)["items"]
+    assert any(event["outcome"] == "success" and event["actor"] == "演示员工 A1" for event in events)
+    assert all(event["actor"] != "演示员工 B1" for event in events)
+    anonymous = [event for event in events if event["outcome"] == "unknown"]
+    assert anonymous and all(not event["actor"] and not event["ip"] for event in anonymous)
+    assert len({event["createdAt"] for event in anonymous}) == len(anonymous)
+    audit_items = request(operations + "?q=E002&result=success", token_a)["items"]
+    assert audit_items[0]["action"] == "admin_account_changed" and audit_items[0]["actor"] == "演示员工 A1"
+    assert audit_items[0]["details"] == {"before": {"enabled": True, "roles": ["performanceRules"]},
+                                          "after": {"enabled": False, "roles": ["performanceRules"]}}
+    restored = request(target, token_a, {"enabled": True, "roles": [], "revision": disabled["revision"]}, method="PUT")
+    assert restored["enabled"] and not restored["roles"]
+    assert request("/api/me", token_a2)["department"] == "team-a"
+    assert not request(weight_rules, token_a2)["canManage"]
+    print("通过：账号状态、实时权限、跨部门隔离、并发改动、操作审计和登录审计")
     now = date.fromisoformat(access["today"])
     scheduled = (now + timedelta(days=1)).isoformat()
     yesterday = (now - timedelta(days=1)).isoformat()

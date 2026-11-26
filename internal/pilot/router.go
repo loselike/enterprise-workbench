@@ -31,20 +31,17 @@ func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS) http.Handle
 			next.ServeHTTP(w, req)
 		})
 	})
-	auth := func(handler action) http.HandlerFunc {
-		return func(w http.ResponseWriter, req *http.Request) {
-			user, ok := access.Authenticate(req.Header.Get("Authorization"))
-			if !ok {
-				w.Header().Set("WWW-Authenticate", "Bearer")
-				failure(w, http.StatusUnauthorized, "请使用有效的试运行访问码")
-				return
-			}
-			handler(w, withAuditIP(req), user)
-		}
-	}
+	auth := func(handler action) http.HandlerFunc { return s.authorized(access, handler) }
 	legacy := cases.NewRouter(db, access)
 	r.Get("/healthz", legacy.ServeHTTP)
-	r.Get("/api/cases/{caseID}/trace", legacy.ServeHTTP)
+	r.Get("/api/cases/{caseID}/trace", auth(func(w http.ResponseWriter, req *http.Request, _ cases.Identity) {
+		legacy.ServeHTTP(w, req)
+	}))
+	r.Post("/api/login", s.signIn(access))
+	r.Get("/api/admin/users", auth(s.listAdminAccounts))
+	r.Put("/api/admin/users/{code}", auth(s.updateAdminAccount))
+	r.Get("/api/admin/operation-logs", auth(s.operationAudit))
+	r.Get("/api/admin/login-logs", auth(s.loginAudit))
 	r.Get("/api/me", auth(func(w http.ResponseWriter, _ *http.Request, user cases.Identity) {
 		reply(w, http.StatusOK, user)
 	}))
