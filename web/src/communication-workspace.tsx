@@ -2,8 +2,10 @@ import { lazy, Suspense, useState } from 'react';
 import type { Client } from './api';
 import Messaging from './messaging';
 import { Empty, Tabs } from './ui';
+import './messaging.css';
 
-const Directory = lazy(() => import('./directory'));
+const Directory = lazy(() => import('./directory').then(module => ({ default: module.ContactDirectory })));
+const Rules = lazy(() => import('./communication-rules'));
 const sections = [{ id: 'chat', text: '会话' }, { id: 'directory', text: '企业通讯录' }, { id: 'rules', text: '通信规则' }] as const;
 type Section = typeof sections[number]['id'];
 
@@ -14,9 +16,11 @@ export default function CommunicationWorkspace({ client, identity, department, t
   const [thread, setThread] = useState<string>();
   return <>
     <div className="surface communication-nav"><Tabs items={sections} value={section} onChange={setSection} label="即时通讯视图" /></div>
-    {section === 'chat' ? <Messaging client={client} identity={identity} department={department} target={thread ? undefined : target}
-      initialThread={thread} /> : <Suspense fallback={<Empty loading>正在加载企业通讯录…</Empty>}>
-      <Directory client={client} focusRules={section === 'rules'} onChat={key => { setThread(key); setSection('chat'); }} />
-    </Suspense>}
+    <Suspense fallback={<Empty loading>正在加载即时通讯…</Empty>}>
+      {section === 'chat' && <Messaging client={client} identity={identity} department={department} target={thread ? undefined : target}
+        initialThread={thread} onContacts={() => setSection('directory')} onThreadChange={setThread} />}
+      {section === 'directory' && <Directory client={client} onChat={key => { setThread(key); setSection('chat'); }} />}
+      {section === 'rules' && <Rules client={client} />}
+    </Suspense>
   </>;
 }
