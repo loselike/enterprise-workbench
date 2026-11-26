@@ -1,7 +1,7 @@
 -- name: CanManagePerformanceRules :one
 SELECT EXISTS (
     SELECT 1 FROM pilot_directory_person
-    WHERE department = sqlc.arg(department) AND name = sqlc.arg(actor) AND performance_rule_admin
+    WHERE department = sqlc.arg(department) AND name = sqlc.arg(actor) AND account_enabled AND performance_rule_admin
 )::boolean;
 
 -- name: RuleSharePeople :many

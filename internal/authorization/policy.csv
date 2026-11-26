@@ -1,0 +1,39 @@
+# Facts come from the session and authoritative database queries.
+# Actions are exact matches. Unmatched actions and conditions are denied.
+p, 10, account:manage, system, r.facts.Enabled && r.facts.SystemAdmin, allow
+p, 10, account:roles, roles, r.facts.Enabled && (r.facts.SystemAdmin || r.facts.AuditReader), allow
+p, 10, account:audit, audit, r.facts.Enabled && r.facts.AuditReader, allow
+p, 10, account:rtx_review, reviewer, r.facts.Enabled && r.facts.SystemAdmin && r.facts.Formal && r.facts.ConfiguredReviewer, allow
+p, 10, account:edit_target, editable, r.facts.Enabled && r.facts.SystemAdmin && !r.facts.SameAccount && !r.facts.TargetSystemAdmin, allow
+p, 10, account:grant_cross_department, cross_grant, r.facts.Enabled && r.facts.SystemAdmin && (r.facts.SameAccount || !r.facts.TargetSystemAdmin), allow
+p, 10, department:access, department, r.facts.Enabled && r.facts.Department != '', allow
+p, 10, communication:manage, communication, r.facts.Enabled && r.facts.CommunicationAdmin, allow
+p, 10, communication:inspect_access, access, r.facts.Enabled && (r.facts.SameAccount || (r.facts.CommunicationAdmin && r.facts.Department == r.facts.TargetDepartment)), allow
+p, 10, performance:manage_rules, rule_admin, r.facts.Enabled && r.facts.RuleAdmin, allow
+p, 10, performance:manage_settlements, settlement_admin, r.facts.Enabled && r.facts.SettlementAdmin, allow
+p, 10, chat:create_group, create, r.facts.CreateGroup, allow
+p, 10, chat:create_cross_department_group, create_cross, r.facts.CreateGroup && r.facts.CrossDepartment, allow
+p, 10, chat:preview_attachment, preview, r.facts.Preview, allow
+p, 10, chat:download_attachment, download, r.facts.Download, allow
+p, 10, chat:direct_initiate, initiate, r.facts.Initiate, allow
+p, 10, chat:direct_reply, reply, r.facts.Reply, allow
+p, 10, group:manage_roster, roster, r.facts.Steward || (r.facts.Role != '' && !r.facts.RegisteredRoster), allow
+p, 10, group:configure, configure, r.facts.Steward || r.facts.Role == 'owner', allow
+p, 10, group:edit, edit, r.facts.Steward || r.facts.Role == 'owner' || r.facts.Role == 'admin', allow
+p, 10, group:invite, invite, r.facts.Steward || r.facts.Role == 'owner' || r.facts.Role == 'admin' || (r.facts.Role == 'member' && r.facts.MembersInvite), allow
+p, 10, group:remove, remove, !r.facts.Self && !r.facts.ProtectedSteward && r.facts.TargetRole != 'owner' && (r.facts.Steward || r.facts.Role == 'owner' || (r.facts.Role == 'admin' && r.facts.TargetRole == 'member')), allow
+p, 10, group:assign_role, assign, !r.facts.Self && r.facts.TargetRole != 'owner' && r.facts.TargetActive && (r.facts.Steward || r.facts.Role == 'owner'), allow
+p, 10, group:invite_cross_department, invite_cross, r.facts.CrossDepartment && (r.facts.Steward || r.facts.Role == 'owner' || r.facts.Role == 'admin' || (r.facts.Role == 'member' && r.facts.MembersInvite)), allow
+# Select a communication rule before interpreting its direction and action mask.
+p, 10, direct:rule, person, r.facts.Person, allow
+p, 20, direct:rule, specified, r.facts.Specified, allow
+p, 30, direct:rule, supervisor, r.facts.Supervisor, allow
+p, 40, direct:rule, department, r.facts.SameDepartment, allow
+p, 10, file:preview, preview, r.facts.Level == 'read' || r.facts.Level == 'edit', allow
+p, 10, file:download, download, r.facts.Download && (r.facts.Level == 'read' || r.facts.Level == 'edit'), allow
+p, 10, file:print, print, r.facts.Print && (r.facts.Level == 'read' || r.facts.Level == 'edit'), allow
+p, 10, file:edit, edit, r.facts.Level == 'edit', allow
+p, 10, file:manage_policy, owner, r.facts.Owner && !r.facts.Deleted && (!r.facts.InheritedPolicy || r.facts.PolicyOwner), allow
+p, 10, file:share_personal, share, r.facts.Owner && !r.facts.Deleted && r.facts.Kind == 'file' && r.facts.Space == 'personal' && !r.facts.CustomPolicy, allow
+p, 10, file:manage_entry, manage, r.facts.Owner && r.facts.Deleted == r.facts.Restore, allow
+p, 10, file:bulk_download, bulk, r.facts.Download && !r.facts.Deleted && r.facts.Kind == 'file', allow

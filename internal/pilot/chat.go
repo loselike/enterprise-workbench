@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
+	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 )
 
@@ -380,11 +381,12 @@ func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.I
 				return errCommunicationForbidden
 			}
 			mask, _ := policies.effective(me, peer)
-			permission := canStart
+			permission := authorization.InitiateDirectChat
 			if replyTo != nil {
-				permission = canReply
+				permission = authorization.ReplyToDirectChat
 			}
-			if mask&permission == 0 {
+			facts := authorization.Chat{Initiate: mask&canStart != 0, Reply: mask&canReply != 0}
+			if !facts.Allows(permission) {
 				return errCommunicationForbidden
 			}
 		}

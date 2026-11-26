@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"workbench.local/workbench/internal/admin/store"
+	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 )
 
@@ -34,7 +35,7 @@ type logFilter struct {
 }
 
 func requireAuditReader(w http.ResponseWriter, req *http.Request) bool {
-	if accountAccess(req.Context()).AuditReader {
+	if accountPolicy(accountAccess(req.Context())).Allows(authorization.ReadAudit) {
 		return true
 	}
 	failure(w, http.StatusForbidden, "查看日志需要单独的审计授权")

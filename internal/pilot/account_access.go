@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"workbench.local/workbench/internal/admin/store"
+	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 )
 
@@ -42,9 +43,29 @@ func (s service) replyIdentity(w http.ResponseWriter, user cases.Identity, accou
 	}{user, account.SystemAdmin, account.AuditReader, s.formal != nil, mustChangePassword})
 }
 
+func accountPolicy(account store.AccountAccessRow) authorization.Account {
+	return authorization.Account{
+		Enabled: account.AccountEnabled, SystemAdmin: account.SystemAdmin, AuditReader: account.AuditReader,
+	}
+}
+
 func (s service) canManageRTX(account store.AccountAccessRow) bool {
-	return s.formal != nil && account.AccountEnabled && account.SystemAdmin &&
-		s.rtxReviewerCode != "" && s.rtxReviewerCode == account.Code
+	facts := accountPolicy(account)
+	facts.Formal = s.formal != nil
+	facts.ConfiguredReviewer = s.rtxReviewerCode != "" && s.rtxReviewerCode == account.Code
+	return facts.Allows(authorization.ReviewRTX)
+}
+
+func departmentAccess(handler action) action {
+	return func(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+		facts := accountPolicy(accountAccess(req.Context()))
+		facts.Department = user.Department
+		if !facts.Allows(authorization.AccessDepartment) {
+			failure(w, http.StatusForbidden, "需要有效的部门授权")
+			return
+		}
+		handler(w, req, user)
+	}
 }
 
 func (s service) authorized(access cases.DemoAccess, handler action, allowPasswordChangeSession bool) http.HandlerFunc {

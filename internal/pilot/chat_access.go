@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 )
 
@@ -16,6 +17,12 @@ type chatAccess struct {
 	Watermark       bool `json:"watermark"`
 	CreateGroup     bool `json:"createGroup"`
 	CrossDepartment bool `json:"crossDepartment,omitempty"`
+}
+
+func (c chatAccess) allows(action authorization.ChatAction) bool {
+	return (authorization.Chat{
+		Preview: c.Preview, Download: c.Download, CreateGroup: c.CreateGroup, CrossDepartment: c.CrossDepartment,
+	}).Allows(action)
 }
 
 func activeChatAccess(ctx context.Context, tx pgx.Tx, user cases.Identity) (string, chatAccess, error) {

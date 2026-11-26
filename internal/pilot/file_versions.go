@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 	"workbench.local/workbench/internal/files/pdfdoc"
 	"workbench.local/workbench/internal/files/store"
@@ -109,7 +110,7 @@ func (s service) setPDFVersion(w http.ResponseWriter, req *http.Request, user ca
 		if err != nil {
 			return err
 		}
-		if access.Level != "edit" {
+		if !access.allows(authorization.EditFile) {
 			return errFileScope
 		}
 		var fileID pgtype.UUID

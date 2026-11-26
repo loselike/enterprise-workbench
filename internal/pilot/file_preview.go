@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
+	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 	"workbench.local/workbench/internal/files/pdfdoc"
 )
@@ -38,6 +39,19 @@ func (s service) filePDFPrint(w http.ResponseWriter, req *http.Request, user cas
 	s.serveFileBytes(w, req, user, "print", false)
 }
 
+func documentAction(operation string) authorization.FileAction {
+	switch operation {
+	case "download":
+		return authorization.DownloadFile
+	case "print":
+		return authorization.PrintFile
+	case "info", "page":
+		return authorization.PreviewFile
+	default:
+		return ""
+	}
+}
+
 func readDocument(ctx context.Context, tx pgx.Tx, user cases.Identity, id string, version int, operation string, legacy bool) (documentBytes, error) {
 	var document documentBytes
 	entry, err := pickFile(ctx, tx, user, id)
@@ -51,7 +65,7 @@ func readDocument(ctx context.Context, tx pgx.Tx, user cases.Identity, id string
 	if err != nil {
 		return document, err
 	}
-	if access.Level == "deny" || (operation == "download" && !access.Download) || (operation == "print" && !access.Print) {
+	if !access.allows(documentAction(operation)) {
 		return document, errFileScope
 	}
 	if !isPDFName(entry.Name) && (version != 0 || operation != "download" || access.Watermark) {
@@ -153,8 +167,7 @@ func (s service) serveFileBytes(w http.ResponseWriter, req *http.Request, user c
 			if err := tx.QueryRow(ctx, "SELECT deleted_at IS NULL FROM pilot_file WHERE id=$1::uuid", id).Scan(&active); err != nil {
 				return err
 			}
-			if !active || current.Level == "deny" || (operation == "download" && !current.Download) ||
-				(operation == "print" && !current.Print) || current.Watermark != document.Watermark {
+			if !active || !current.allows(documentAction(operation)) || current.Watermark != document.Watermark {
 				return errFileScope
 			}
 			if !record {

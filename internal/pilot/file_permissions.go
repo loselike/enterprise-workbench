@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
+	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 )
 
@@ -74,6 +75,10 @@ type fileAccess struct {
 	CanManage bool   `json:"canManage"`
 }
 
+func (access fileAccess) allows(action authorization.FileAction) bool {
+	return (authorization.File{Level: access.Level, Download: access.Download, Print: access.Print}).Allows(action)
+}
+
 func loadFileAccess(ctx context.Context, tx pgx.Tx, id string, user cases.Identity) (fileAccess, error) {
 	var result fileAccess
 	err := tx.QueryRow(ctx, `SELECT level, allow_download, allow_print, watermark, COALESCE(policy_id::text,'')
@@ -98,7 +103,9 @@ func readFilePermissions(ctx context.Context, tx pgx.Tx, id string, user cases.I
 		if err := tx.QueryRow(ctx, `SELECT name,uploaded_by=$2 FROM pilot_file WHERE id=$1::uuid`, result.PolicyID, user.Name).Scan(&result.Source, &owner); err != nil {
 			return result, err
 		}
-		result.CanManage = result.CanManage && owner
+		result.CanManage = (authorization.File{
+			Owner: canManage, InheritedPolicy: true, PolicyOwner: owner,
+		}).Allows(authorization.ManageFilePolicy)
 	}
 	if !result.CanManage {
 		return result, nil
@@ -130,20 +137,21 @@ func (s service) saveFilePermissions(w http.ResponseWriter, req *http.Request, u
 		if err != nil {
 			return err
 		}
-		if !entry.CanManage || entry.Deleted {
+		facts := authorization.File{Owner: entry.CanManage, Deleted: entry.Deleted}
+		if !facts.Allows(authorization.ManageFilePolicy) {
 			return errFileScope
 		}
-		// Only an owner of an inherited policy may replace it on a child node.
+		// Resolve the effective ancestor before evaluating whether it may be replaced.
 		access, err := loadFileAccess(ctx, tx, id, user)
 		if err != nil {
 			return err
 		}
 		if owner := access.PolicyID; owner != "" && owner != id {
-			var allowed bool
-			if err := tx.QueryRow(ctx, "SELECT uploaded_by=$2 FROM pilot_file WHERE id=$1::uuid", owner, user.Name).Scan(&allowed); err != nil {
+			facts.InheritedPolicy = true
+			if err := tx.QueryRow(ctx, "SELECT uploaded_by=$2 FROM pilot_file WHERE id=$1::uuid", owner, user.Name).Scan(&facts.PolicyOwner); err != nil {
 				return err
 			}
-			if !allowed {
+			if !facts.Allows(authorization.ManageFilePolicy) {
 				return errFileScope
 			}
 		}

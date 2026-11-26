@@ -14,7 +14,7 @@ import (
 const canManagePerformanceRules = `-- name: CanManagePerformanceRules :one
 SELECT EXISTS (
     SELECT 1 FROM pilot_directory_person
-    WHERE department = $1 AND name = $2 AND performance_rule_admin
+    WHERE department = $1 AND name = $2 AND account_enabled AND performance_rule_admin
 )::boolean
 `
 

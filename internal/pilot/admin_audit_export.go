@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"workbench.local/workbench/internal/admin/store"
+	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 )
 
@@ -47,7 +48,7 @@ func (s service) exportAudit(mode auditMode) action {
 			if err != nil {
 				return err
 			}
-			if !account.AccountEnabled || !account.AuditReader {
+			if !(authorization.Account{Enabled: account.AccountEnabled, AuditReader: account.AuditReader}).Allows(authorization.ReadAudit) {
 				return errAuditExportForbidden
 			}
 			items, err := readAuditEvents(ctx, q, user.Department, mode, filter, auditExportLimit+1)

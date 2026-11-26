@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"slices"
 
+	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 )
 
@@ -32,7 +33,7 @@ func roleDefinition(id string) (adminRole, bool) {
 
 func (s service) listAdminRoles(w http.ResponseWriter, req *http.Request, _ cases.Identity) {
 	account := accountAccess(req.Context())
-	if !account.SystemAdmin && !account.AuditReader {
+	if !accountPolicy(account).Allows(authorization.ReadRoleCatalog) {
 		failure(w, http.StatusForbidden, "查看角色目录需要系统管理或审计授权")
 		return
 	}

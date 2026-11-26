@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 )
 
@@ -54,6 +55,7 @@ type groupManagement struct {
 	imported           bool
 	steward            bool
 	protectedSteward   string
+	policy             authorization.Group
 }
 
 func groupID(thread string) (string, bool) {
@@ -119,22 +121,28 @@ func (s service) loadGroupManagement(ctx context.Context, db groupReader, thread
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return state, err
 	}
-	if !state.steward && (state.Role == "" || strings.HasPrefix(thread, "registered-")) {
+	state.policy = authorization.Group{
+		Role: state.Role, Steward: state.steward, MembersInvite: state.MembersInvite,
+		RegisteredRoster: strings.HasPrefix(thread, "registered-"), CrossDepartment: cross,
+	}
+	if !state.policy.Allows(authorization.ReadGroupManagement) {
 		return state, pgx.ErrNoRows
 	}
 	if state.Role == "" {
 		state.Role = "steward"
 	}
-	state.CanSetPolicy = state.steward || state.Role == "owner"
-	state.CanEdit = state.CanSetPolicy || state.Role == "admin"
-	state.CanInvite = state.CanEdit || state.MembersInvite
-	state.CrossInvite = state.CanInvite && cross
+	state.CanSetPolicy = state.policy.Allows(authorization.ConfigureGroup)
+	state.CanEdit = state.policy.Allows(authorization.EditGroup)
+	state.CanInvite = state.policy.Allows(authorization.InviteGroupMember)
+	state.CrossInvite = state.policy.Allows(authorization.InviteCrossDepartment)
 	return state, nil
 }
 
-func (state groupManagement) canRemove(member groupMember) bool {
-	return member.Code != state.actor && member.Code != state.protectedSteward && member.Role != "owner" &&
-		(state.CanSetPolicy || (state.Role == "admin" && member.Role == "member"))
+func (state groupManagement) memberPolicy(member groupMember) authorization.Group {
+	facts := state.policy
+	facts.Self, facts.ProtectedSteward = member.Code == state.actor, member.Code == state.protectedSteward
+	facts.TargetRole, facts.TargetActive = member.Role, member.Active
+	return facts
 }
 
 func groupManagementError(w http.ResponseWriter, err error) {
@@ -177,8 +185,9 @@ func (s service) getGroupManagement(w http.ResponseWriter, req *http.Request, _ 
 	state.Members, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (groupMember, error) {
 		var member groupMember
 		err := row.Scan(&member.Code, &member.Name, &member.Department, &member.Role, &member.Active)
-		member.CanAssign = state.CanSetPolicy && member.Active && member.Role != "owner" && member.Code != state.actor
-		member.CanRemove = state.canRemove(member)
+		facts := state.memberPolicy(member)
+		member.CanAssign = facts.Allows(authorization.AssignGroupRole)
+		member.CanRemove = facts.Allows(authorization.RemoveGroupMember)
 		return member, err
 	})
 	if err != nil {
@@ -321,8 +330,11 @@ func (s service) changeGroupMembers(w http.ResponseWriter, req *http.Request, us
 			return err
 		}
 		remove := input.Action == "remove"
-		if member.Role == "owner" || member.Code == state.actor ||
-			(remove && !state.canRemove(member)) || (!remove && !member.Active) {
+		permission := authorization.AssignGroupRole
+		if remove {
+			permission = authorization.RemoveGroupMember
+		}
+		if !state.memberPolicy(member).Allows(permission) {
 			return errCommunicationForbidden
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO pilot_chat_group_member_policy(group_id,person_code,is_admin,removed)
