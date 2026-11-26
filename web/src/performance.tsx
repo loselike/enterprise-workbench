@@ -35,9 +35,11 @@ function exportRows(rows: Row[], month: string, commission: boolean) {
     (commission ? '佣金样例' : '业务员比例') + '-' + month + '-当前页.csv');
 }
 
-export default function Performance({ client, department, initialView }: { client: Client; department: string; initialView?: WorkbenchView }) {
+export default function Performance({ client, department, initialView, initialMonth }: {
+  client: Client; department: string; initialView?: WorkbenchView; initialMonth?: string;
+}) {
   const [tab, setTab] = useState<Tab>(initialView === 'performance-commission' ? 'commission' : initialView === 'performance-history' ? 'history' : 'overview');
-  const [month, setMonth] = useState(defaultPerformanceMonth);
+  const [month, setMonth] = useState(initialMonth ?? defaultPerformanceMonth);
   const [sort, setSort] = useState<PerformanceSort>('recovery');
   const [page, setPage] = useState(1);
   const [agent, setAgent] = useState('');

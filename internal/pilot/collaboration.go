@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -23,12 +24,29 @@ type message struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
+func recentLimit(w http.ResponseWriter, req *http.Request) (int, bool) {
+	raw := req.URL.Query().Get("limit")
+	if raw == "" {
+		return 100, true
+	}
+	limit, err := strconv.Atoi(raw)
+	if err != nil || limit < 1 || limit > 100 {
+		failure(w, http.StatusBadRequest, "读取条数必须为 1 至 100")
+		return 0, false
+	}
+	return limit, true
+}
+
 func (s service) messages(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	limit, ok := recentLimit(w, req)
+	if !ok {
+		return
+	}
 	rows, err := s.db.Query(req.Context(), `
 	    SELECT id, sender, CASE WHEN body = '' THEN '[附件]' ELSE body END, created_at FROM (
 	        SELECT id, sender, body, created_at FROM pilot_message
-	        WHERE department = $1 AND thread_key = 'department' ORDER BY id DESC LIMIT 100
-	    ) AS recent ORDER BY id`, user.Department)
+	        WHERE department = $1 AND thread_key = 'department' ORDER BY id DESC LIMIT $2
+	    ) AS recent ORDER BY id`, user.Department, limit)
 	if err != nil {
 		unavailable(w, "list messages")
 		return
@@ -74,10 +92,14 @@ type sharedFile struct {
 }
 
 func (s service) files(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	limit, ok := recentLimit(w, req)
+	if !ok {
+		return
+	}
 	rows, err := s.db.Query(req.Context(), `
 	    SELECT id::text, name, uploaded_by, octet_length(contents), created_at
 	    FROM pilot_file f CROSS JOIN LATERAL pilot_file_access(f.id,$1,$2) access
-	    WHERE department = $1 AND access.level<>'deny' AND space='department' AND kind='file' AND deleted_at IS NULL ORDER BY created_at DESC, id LIMIT 100`, user.Department, user.Name)
+	    WHERE department = $1 AND access.level<>'deny' AND space='department' AND kind='file' AND deleted_at IS NULL ORDER BY created_at DESC, id LIMIT $3`, user.Department, user.Name, limit)
 	if err != nil {
 		unavailable(w, "list files")
 		return
