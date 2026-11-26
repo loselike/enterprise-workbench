@@ -106,6 +106,11 @@ func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS) http.Handle
 	r.Post("/api/cases/import-center/jobs/{jobID}/retry", auth(s.retryImportRows))
 	r.Get("/api/performance", auth(s.performance))
 	r.Get("/api/performance/overview", auth(s.performanceOverview))
+	r.Get("/api/performance/rules", auth(s.listPerformanceRules))
+	r.Get("/api/performance/rules/{ruleID}", auth(s.performanceRuleDetail))
+	r.Post("/api/performance/rules", auth(s.createPerformanceRule))
+	r.Put("/api/performance/rules/{ruleID}/draft", auth(s.savePerformanceRuleDraft))
+	r.Post("/api/performance/rules/{ruleID}/publish", auth(s.publishPerformanceRule))
 
 	static := http.FileServer(http.FS(web))
 	r.Get("/", static.ServeHTTP)
