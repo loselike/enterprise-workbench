@@ -37,6 +37,30 @@ export function departmentName(department: string) {
   return department;
 }
 
+function DepartmentNotifications({ client, showCount, open, onOpen }: {
+  client: Client; showCount: boolean; open: boolean; onOpen: () => void;
+}) {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!showCount || open) return;
+    const controller = new AbortController();
+    client.json<{ key: string; unread: number }[]>('/chat', { signal: controller.signal })
+      .then(rows => {
+        if (!controller.signal.aborted) setCount(rows.find(row => row.key === 'department')?.unread ?? 0);
+      })
+      .catch(() => { if (!controller.signal.aborted) setCount(0); });
+    return () => controller.abort();
+  }, [client, showCount, open]);
+  return <button type="button" className="icon-button department-notifications" aria-label="部门消息通知" title="部门消息通知"
+    aria-describedby={showCount && count > 0 ? 'department-notification-count' : undefined} onClick={onOpen}>
+    <Bell size={19} aria-hidden="true" />
+    {showCount && count > 0 && <>
+      <span className="notification-count" aria-hidden="true">{count > 99 ? '99+' : count}</span>
+      <span id="department-notification-count" className="sr-only">{count} 条未读部门消息</span>
+    </>}
+  </button>;
+}
+
 function App() {
   const [session, setSession] = useState<Session | null>();
   const [restoreAttempt, setRestoreAttempt] = useState(0);
@@ -166,7 +190,7 @@ function App() {
   };
 
   return (
-    <div className="workspace">
+    <div className={module === 'home' ? 'workspace workspace-home' : 'workspace'}>
       <a className="skip-link" href="#main-content" onClick={event => {
         event.preventDefault();
         document.getElementById('main-content')?.focus();
@@ -192,7 +216,7 @@ function App() {
             <Settings size={18} aria-hidden="true" /><span>系统管理</span>
           </button>
         </nav>}
-        <div className="sidebar-footer"><span className="environment-dot" />{identity.formal ? '正式账号' : '试运行 · 合成数据'}</div>
+        <div className="sidebar-footer"><span className={identity.formal ? 'environment-dot formal-dot' : 'environment-dot'} />{identity.formal ? '正式账号' : '试运行 · 合成数据'}</div>
       </aside>
       <header className="topbar">
         <div className="breadcrumbs"><span>工作台</span><ChevronRight size={13} aria-hidden="true" /><strong>{title}</strong></div>
@@ -200,9 +224,8 @@ function App() {
           <Search size={16} aria-hidden="true" /><span>搜索案件、文件、消息</span><kbd aria-hidden="true">Ctrl / ⌘ K</kbd>
         </button>
         <div className="top-actions">
-          <button className="icon-button" aria-label="部门消息通知" title="部门消息通知" onClick={() => setDialog('updates')}>
-            <Bell size={19} />
-          </button>
+          <DepartmentNotifications key={identity.name} client={client} showCount={module === 'home'}
+            open={dialog === 'updates'} onOpen={() => setDialog('updates')} />
           <details className="profile">
             <summary aria-label="个人菜单">
               <span className="avatar profile-avatar">{identity.name.slice(-2)}</span>
