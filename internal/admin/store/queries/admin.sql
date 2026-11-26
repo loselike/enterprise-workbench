@@ -10,6 +10,15 @@ WHERE department = sqlc.arg(department)
     AND (sqlc.narg(enabled)::boolean IS NULL OR account_enabled = sqlc.narg(enabled))
     AND (sqlc.arg(keyword)::text = '' OR strpos(lower(code), lower(sqlc.arg(keyword))) > 0
          OR strpos(lower(name), lower(sqlc.arg(keyword))) > 0)
+    AND CASE sqlc.arg(role)::text
+        WHEN '' THEN true
+        WHEN 'communication' THEN communication_admin
+        WHEN 'performanceRules' THEN performance_rule_admin
+        WHEN 'settlement' THEN performance_settlement_admin
+        WHEN 'system' THEN system_admin
+        WHEN 'audit' THEN audit_reader
+        ELSE false
+    END
 ORDER BY code LIMIT 13 OFFSET sqlc.arg(start_at);
 
 -- name: LockManagedAccount :one
@@ -27,6 +36,10 @@ UPDATE pilot_directory_person SET
     last_seen = CASE WHEN sqlc.arg(enabled) THEN last_seen END
 WHERE department = sqlc.arg(department) AND code = sqlc.arg(code);
 
+-- name: RecordOperation :exec
+INSERT INTO pilot_audit (department, actor, action, target, source_ip)
+VALUES (sqlc.arg(department), sqlc.arg(actor), sqlc.arg(action), sqlc.arg(target), NULLIF(sqlc.arg(client_ip)::text, '')::inet);
+
 -- name: RecordAccountChange :exec
 INSERT INTO pilot_audit (department, actor, action, target, source_ip, account_change)
 VALUES (sqlc.arg(department), sqlc.arg(actor), 'admin_account_changed', sqlc.arg(target),
@@ -36,13 +49,26 @@ VALUES (sqlc.arg(department), sqlc.arg(actor), 'admin_account_changed', sqlc.arg
 SELECT id, actor, action, target, COALESCE(host(source_ip),'')::text AS ip, result, created_at, account_change
 FROM pilot_audit
 WHERE department = sqlc.arg(department)
+    AND (sqlc.arg(event_id)::bigint = 0 OR id = sqlc.arg(event_id)::bigint)
+    AND (sqlc.arg(before_id)::bigint = 0 OR id < sqlc.arg(before_id)::bigint)
     AND (sqlc.narg(since)::timestamptz IS NULL OR created_at >= sqlc.narg(since))
     AND (sqlc.narg(until)::timestamptz IS NULL OR created_at < sqlc.narg(until))
-    AND (sqlc.arg(outcome)::text = '' OR (result = 'success') = (sqlc.arg(outcome) = 'success'))
+    AND CASE sqlc.arg(outcome)::text
+        WHEN '' THEN true
+        WHEN 'failure' THEN result <> 'success'
+        ELSE result = sqlc.arg(outcome)
+    END
+    AND (sqlc.arg(event_action)::text = '' OR action = sqlc.arg(event_action))
+    AND (sqlc.arg(operator)::text = '' OR strpos(lower(actor), lower(sqlc.arg(operator))) > 0)
+    AND (sqlc.arg(target_filter)::text = '' OR lower(target) = lower(sqlc.arg(target_filter))
+        OR (action = 'communication_person_policy' AND lower(sqlc.arg(target_filter)) = ANY(string_to_array(lower(target), ','))))
+    AND (cardinality(sqlc.arg(patterns)::text[]) = 0
+        OR (action LIKE ANY(sqlc.arg(patterns)::text[])) <> sqlc.arg(exclude_patterns)::boolean)
     AND (sqlc.arg(keyword)::text = '' OR strpos(lower(actor),lower(sqlc.arg(keyword))) > 0
          OR strpos(lower(action),lower(sqlc.arg(keyword))) > 0
-         OR strpos(lower(target),lower(sqlc.arg(keyword))) > 0)
-ORDER BY id DESC LIMIT 13 OFFSET sqlc.arg(start_at);
+         OR strpos(lower(target),lower(sqlc.arg(keyword))) > 0
+         OR host(source_ip) = sqlc.arg(keyword))
+ORDER BY id DESC LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(start_at);
 
 -- name: RecordLogin :exec
 INSERT INTO pilot_login_event (department, actor, outcome, source_ip)
@@ -57,8 +83,15 @@ ON CONFLICT (created_at) WHERE department = '' DO NOTHING;
 SELECT id, actor, outcome, COALESCE(host(source_ip),'')::text AS ip, created_at
 FROM pilot_login_event
 WHERE (department = sqlc.arg(department) OR department = '')
+    AND (sqlc.arg(event_id)::bigint = 0 OR id = sqlc.arg(event_id)::bigint)
+    AND (sqlc.narg(before_time)::timestamptz IS NULL OR (created_at, id) < (sqlc.narg(before_time), sqlc.arg(before_id)::bigint))
     AND (sqlc.narg(since)::timestamptz IS NULL OR created_at >= sqlc.narg(since))
     AND (sqlc.narg(until)::timestamptz IS NULL OR created_at < sqlc.narg(until))
-    AND (sqlc.arg(result_filter)::text = '' OR (outcome = 'success') = (sqlc.arg(result_filter) = 'success'))
-    AND (sqlc.arg(keyword)::text = '' OR strpos(lower(actor),lower(sqlc.arg(keyword))) > 0)
-ORDER BY created_at DESC, id DESC LIMIT 13 OFFSET sqlc.arg(start_at);
+    AND CASE sqlc.arg(result_filter)::text
+        WHEN '' THEN true WHEN 'failure' THEN outcome <> 'success'
+        ELSE outcome = sqlc.arg(result_filter)
+    END
+    AND (sqlc.arg(operator)::text = '' OR strpos(lower(actor), lower(sqlc.arg(operator))) > 0)
+    AND (sqlc.arg(keyword)::text = '' OR strpos(lower(actor),lower(sqlc.arg(keyword))) > 0
+        OR host(source_ip) = sqlc.arg(keyword))
+ORDER BY created_at DESC, id DESC LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(start_at);

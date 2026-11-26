@@ -44,20 +44,32 @@ const listLoginAudit = `-- name: ListLoginAudit :many
 SELECT id, actor, outcome, COALESCE(host(source_ip),'')::text AS ip, created_at
 FROM pilot_login_event
 WHERE (department = $1 OR department = '')
-    AND ($2::timestamptz IS NULL OR created_at >= $2)
-    AND ($3::timestamptz IS NULL OR created_at < $3)
-    AND ($4::text = '' OR (outcome = 'success') = ($4 = 'success'))
-    AND ($5::text = '' OR strpos(lower(actor),lower($5)) > 0)
-ORDER BY created_at DESC, id DESC LIMIT 13 OFFSET $6
+    AND ($2::bigint = 0 OR id = $2::bigint)
+    AND ($3::timestamptz IS NULL OR (created_at, id) < ($3, $4::bigint))
+    AND ($5::timestamptz IS NULL OR created_at >= $5)
+    AND ($6::timestamptz IS NULL OR created_at < $6)
+    AND CASE $7::text
+        WHEN '' THEN true WHEN 'failure' THEN outcome <> 'success'
+        ELSE outcome = $7
+    END
+    AND ($8::text = '' OR strpos(lower(actor), lower($8)) > 0)
+    AND ($9::text = '' OR strpos(lower(actor),lower($9)) > 0
+        OR host(source_ip) = $9)
+ORDER BY created_at DESC, id DESC LIMIT $11 OFFSET $10
 `
 
 type ListLoginAuditParams struct {
 	Department   string
+	EventID      int64
+	BeforeTime   pgtype.Timestamptz
+	BeforeID     int64
 	Since        pgtype.Timestamptz
 	Until        pgtype.Timestamptz
 	ResultFilter string
+	Operator     string
 	Keyword      string
 	StartAt      int32
+	MaxRows      int32
 }
 
 type ListLoginAuditRow struct {
@@ -71,11 +83,16 @@ type ListLoginAuditRow struct {
 func (q *Queries) ListLoginAudit(ctx context.Context, arg ListLoginAuditParams) ([]ListLoginAuditRow, error) {
 	rows, err := q.db.Query(ctx, listLoginAudit,
 		arg.Department,
+		arg.EventID,
+		arg.BeforeTime,
+		arg.BeforeID,
 		arg.Since,
 		arg.Until,
 		arg.ResultFilter,
+		arg.Operator,
 		arg.Keyword,
 		arg.StartAt,
+		arg.MaxRows,
 	)
 	if err != nil {
 		return nil, err
@@ -109,13 +126,23 @@ WHERE department = $1
     AND ($2::boolean IS NULL OR account_enabled = $2)
     AND ($3::text = '' OR strpos(lower(code), lower($3)) > 0
          OR strpos(lower(name), lower($3)) > 0)
-ORDER BY code LIMIT 13 OFFSET $4
+    AND CASE $4::text
+        WHEN '' THEN true
+        WHEN 'communication' THEN communication_admin
+        WHEN 'performanceRules' THEN performance_rule_admin
+        WHEN 'settlement' THEN performance_settlement_admin
+        WHEN 'system' THEN system_admin
+        WHEN 'audit' THEN audit_reader
+        ELSE false
+    END
+ORDER BY code LIMIT 13 OFFSET $5
 `
 
 type ListManagedAccountsParams struct {
 	Department string
 	Enabled    pgtype.Bool
 	Keyword    string
+	Role       string
 	StartAt    int32
 }
 
@@ -137,6 +164,7 @@ func (q *Queries) ListManagedAccounts(ctx context.Context, arg ListManagedAccoun
 		arg.Department,
 		arg.Enabled,
 		arg.Keyword,
+		arg.Role,
 		arg.StartAt,
 	)
 	if err != nil {
@@ -172,22 +200,43 @@ const listOperationAudit = `-- name: ListOperationAudit :many
 SELECT id, actor, action, target, COALESCE(host(source_ip),'')::text AS ip, result, created_at, account_change
 FROM pilot_audit
 WHERE department = $1
-    AND ($2::timestamptz IS NULL OR created_at >= $2)
-    AND ($3::timestamptz IS NULL OR created_at < $3)
-    AND ($4::text = '' OR (result = 'success') = ($4 = 'success'))
-    AND ($5::text = '' OR strpos(lower(actor),lower($5)) > 0
-         OR strpos(lower(action),lower($5)) > 0
-         OR strpos(lower(target),lower($5)) > 0)
-ORDER BY id DESC LIMIT 13 OFFSET $6
+    AND ($2::bigint = 0 OR id = $2::bigint)
+    AND ($3::bigint = 0 OR id < $3::bigint)
+    AND ($4::timestamptz IS NULL OR created_at >= $4)
+    AND ($5::timestamptz IS NULL OR created_at < $5)
+    AND CASE $6::text
+        WHEN '' THEN true
+        WHEN 'failure' THEN result <> 'success'
+        ELSE result = $6
+    END
+    AND ($7::text = '' OR action = $7)
+    AND ($8::text = '' OR strpos(lower(actor), lower($8)) > 0)
+    AND ($9::text = '' OR lower(target) = lower($9)
+        OR (action = 'communication_person_policy' AND lower($9) = ANY(string_to_array(lower(target), ','))))
+    AND (cardinality($10::text[]) = 0
+        OR (action LIKE ANY($10::text[])) <> $11::boolean)
+    AND ($12::text = '' OR strpos(lower(actor),lower($12)) > 0
+         OR strpos(lower(action),lower($12)) > 0
+         OR strpos(lower(target),lower($12)) > 0
+         OR host(source_ip) = $12)
+ORDER BY id DESC LIMIT $14 OFFSET $13
 `
 
 type ListOperationAuditParams struct {
-	Department string
-	Since      pgtype.Timestamptz
-	Until      pgtype.Timestamptz
-	Outcome    string
-	Keyword    string
-	StartAt    int32
+	Department      string
+	EventID         int64
+	BeforeID        int64
+	Since           pgtype.Timestamptz
+	Until           pgtype.Timestamptz
+	Outcome         string
+	EventAction     string
+	Operator        string
+	TargetFilter    string
+	Patterns        []string
+	ExcludePatterns bool
+	Keyword         string
+	StartAt         int32
+	MaxRows         int32
 }
 
 type ListOperationAuditRow struct {
@@ -204,11 +253,19 @@ type ListOperationAuditRow struct {
 func (q *Queries) ListOperationAudit(ctx context.Context, arg ListOperationAuditParams) ([]ListOperationAuditRow, error) {
 	rows, err := q.db.Query(ctx, listOperationAudit,
 		arg.Department,
+		arg.EventID,
+		arg.BeforeID,
 		arg.Since,
 		arg.Until,
 		arg.Outcome,
+		arg.EventAction,
+		arg.Operator,
+		arg.TargetFilter,
+		arg.Patterns,
+		arg.ExcludePatterns,
 		arg.Keyword,
 		arg.StartAt,
+		arg.MaxRows,
 	)
 	if err != nil {
 		return nil, err
@@ -323,6 +380,30 @@ func (q *Queries) RecordLogin(ctx context.Context, arg RecordLoginParams) error 
 		arg.Department,
 		arg.Actor,
 		arg.Outcome,
+		arg.ClientIp,
+	)
+	return err
+}
+
+const recordOperation = `-- name: RecordOperation :exec
+INSERT INTO pilot_audit (department, actor, action, target, source_ip)
+VALUES ($1, $2, $3, $4, NULLIF($5::text, '')::inet)
+`
+
+type RecordOperationParams struct {
+	Department string
+	Actor      string
+	Action     string
+	Target     string
+	ClientIp   string
+}
+
+func (q *Queries) RecordOperation(ctx context.Context, arg RecordOperationParams) error {
+	_, err := q.db.Exec(ctx, recordOperation,
+		arg.Department,
+		arg.Actor,
+		arg.Action,
+		arg.Target,
 		arg.ClientIp,
 	)
 	return err

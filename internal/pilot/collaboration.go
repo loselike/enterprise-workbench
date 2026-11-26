@@ -1,7 +1,6 @@
 package pilot
 
 import (
-	"context"
 	"crypto/rand"
 	"errors"
 	"io"
@@ -153,10 +152,4 @@ func newUUID() pgtype.UUID {
 	id.Bytes[8] = id.Bytes[8]&0x3f | 0x80
 	id.Valid = true
 	return id
-}
-
-func audit(ctx context.Context, tx pgx.Tx, user cases.Identity, action, target string) error {
-	_, err := tx.Exec(ctx, `INSERT INTO pilot_audit (department, actor, action, target, source_ip) VALUES ($1, $2, $3, $4, NULLIF($5,'')::inet)`,
-		user.Department, user.Name, action, target, sourceIP(ctx))
-	return err
 }

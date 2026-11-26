@@ -137,8 +137,7 @@ func (s service) smbDownload(w http.ResponseWriter, req *http.Request, user case
 		failure(w, http.StatusNotFound, "共享文件不存在")
 		return
 	}
-	if _, err := s.db.Exec(req.Context(), `INSERT INTO pilot_audit (department,actor,action,target) VALUES ($1,$2,'smb_download',$3)`,
-		user.Department, user.Name, relative); err != nil {
+	if err := audit(req.Context(), s.db, user, "smb_download", relative); err != nil {
 		unavailable(w, "audit SMB download")
 		return
 	}
@@ -194,8 +193,7 @@ func (s service) smbCreate(w http.ResponseWriter, req *http.Request, user cases.
 		unavailable(w, "write assigned SMB mount")
 		return
 	}
-	if _, err := s.db.Exec(req.Context(), `INSERT INTO pilot_audit (department,actor,action,target) VALUES ($1,$2,$3,$4)`,
-		user.Department, user.Name, action, relative); err != nil {
+	if err := audit(req.Context(), s.db, user, action, relative); err != nil {
 		_ = root.Remove(relative)
 		unavailable(w, "audit SMB write")
 		return
