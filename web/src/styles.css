@@ -222,7 +222,6 @@ tbody td.reference { font-weight: 610; }
 .facts dt { color: var(--quiet); }
 .facts dd { overflow-wrap: anywhere; font-weight: 570; }
 .detail-actions, .assignment-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.detail-section { border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 8px; }
 .assignment-form select { flex: 1 1 120px; }
 .text-preview {
   max-height: 260px; overflow: auto; margin: 0; padding: 8px; border: 1px solid var(--border); background: #f5f7fc;
