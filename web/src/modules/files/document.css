@@ -2,7 +2,7 @@
 .pdf-workspace .detail-pane { max-height:calc(100dvh - 140px); overflow:auto; }
 .pdf-reader { min-width:0; overflow:hidden; }
 .pdf-title { padding:11px 12px; display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
-.pdf-title h2 { font-size:15px; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pdf-title h2 { font-size: var(--text-section); margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .pdf-filename { flex:1; min-width:120px; }
 .pdf-filename small, .pdf-setting small { display:block; color:var(--quiet); margin-top:4px; }
 .pdf-file-icon { color:#bc2834; background:#fce9ec; display:grid; place-items:center; border-radius:8px; width:38px; height:38px; }
@@ -37,7 +37,7 @@
 .pdf-setting label, .document-setting-group label { display:flex; align-items:center; gap:7px; }
 .document-permissions input { accent-color:var(--primary); }
 .document-setting-group { display:grid; gap:8px; border:0; border-top:1px solid var(--line); padding:8px 0 0; min-width:0; margin:0; }
-.document-setting-group legend { font-weight:650; padding-right:6px; }
+.document-setting-group legend { font-weight: var(--weight-semibold); padding-right:6px; }
 .document-grant { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:6px; }
 .document-grant-picker { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; }
 .document-grant select, .document-grant-picker select { min-width:0; border:1px solid var(--border); border-radius:6px; padding:5px; color:inherit; background:var(--surface,white); }

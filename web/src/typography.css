@@ -1,0 +1,43 @@
+:root {
+  --font-workbench: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --text-caption: .75rem;
+  --text-compact: .8125rem;
+  --text-body: .875rem;
+  --text-section: 1rem;
+  --text-metric: 1.25rem;
+  --text-page: 1.375rem;
+  --text-brand: 2rem;
+  --weight-regular: 400;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --leading-body: 1.5;
+  --leading-heading: 1.35;
+  --leading-tight: 1.25;
+
+  font-family: var(--font-workbench);
+}
+
+body {
+  font-size: var(--text-body);
+  font-weight: var(--weight-regular);
+  line-height: var(--leading-body);
+}
+
+h1, h2, h3 {
+  line-height: var(--leading-heading);
+  font-weight: var(--weight-bold);
+}
+
+h1 { font-size: var(--text-page); }
+h2 { font-size: var(--text-section); }
+h3 { font-size: var(--text-body); font-weight: var(--weight-semibold); }
+
+strong, b { font-weight: var(--weight-semibold); }
+
+small {
+  font-size: var(--text-caption);
+  line-height: var(--leading-heading);
+}
+
+button, input, select, textarea { font: inherit; }
+::file-selector-button { font: inherit; }

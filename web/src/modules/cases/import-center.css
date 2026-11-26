@@ -5,7 +5,7 @@
 .upload-target:focus-within .button { outline: 2px solid #3269da; outline-offset: 2px; }
 .upload-target.active-drop { border-color: var(--primary); background: var(--tint); }
 .import-mapping { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; margin: 0; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); }
-.import-mapping legend { padding-inline: 5px; font-weight: 680; }
+.import-mapping legend { padding-inline: 5px; font-weight: var(--weight-semibold); }
 .import-mapping label { flex: 1 1 180px; min-width: 0; max-width: 340px; display: grid; gap: 5px; }
 .import-mapping select { min-width: 0; width: 100%; }
 .import-row-scroll { max-height: 360px; overflow-y: auto; }

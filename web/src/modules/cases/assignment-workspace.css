@@ -2,7 +2,7 @@
 .assignment-metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px; border-bottom: 1px solid var(--line); }
 .assignment-metric { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px; border: 1px solid var(--border); border-radius: var(--radius); background: #f9fbfe; }
 .assignment-metric strong, .assignment-metric small, .assignment-task-summary small, .assignment-details td small { display: block; }
-.assignment-metric strong { font-size: 20px; line-height: 1.2; }
+.assignment-metric strong { font-size: var(--text-metric); font-weight: var(--weight-bold); line-height: var(--leading-heading); }
 .assignment-notice { display: grid; gap: 8px; }
 .assignment-split { display: grid; grid-template-columns: minmax(0,1fr) minmax(220px,28%); min-height: 390px; }
 .assignment-selection { border-top: 1px solid var(--line); }

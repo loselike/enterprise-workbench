@@ -5,8 +5,8 @@
   gap: 10px;
   align-items: end;
 }
-.case-field { display: grid; align-content: end; gap: 5px; min-width: 0; font-size: 13px; font-weight: 610; }
-.case-field > input, .case-field select, .case-field .search-input { width: 100%; min-width: 0; font-weight: 400; }
+.case-field { display: grid; align-content: end; gap: 5px; min-width: 0; font-size: var(--text-compact); font-weight: var(--weight-semibold); }
+.case-field > input, .case-field select, .case-field .search-input { width: 100%; min-width: 0; font-weight: var(--weight-regular); }
 .case-filter-actions, .case-page-summary { display: flex; align-items: center; gap: 8px; }
 .case-page-summary select { min-height: 31px; }
 .record-workspace.with-details .case-filter-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
