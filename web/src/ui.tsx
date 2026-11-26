@@ -26,7 +26,7 @@ export function Empty({ children, loading = false }: { children: ReactNode; load
 }
 
 export function Tabs<T extends string>({ value, onChange, items, label }: {
-  value: T; onChange: (value: T) => void; items: readonly { id: T; text: string }[]; label: string;
+  value: T; onChange: (value: T) => void; items: readonly { id: T; text: ReactNode }[]; label: string;
 }) {
   return <nav className="tabs" aria-label={label}>
     {items.map(item => <button type="button" key={item.id} aria-current={value === item.id ? 'page' : undefined}

@@ -56,7 +56,7 @@ export default function Messaging({ client, identity, department, target, initia
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
-  const [showDetails, setShowDetails] = useState(() => !window.matchMedia(detailsOverlay).matches);
+  const [showDetails, setShowDetails] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const favoriteKey = 'workbench.chat.favorites.v1.' + JSON.stringify([department, identity]);
   const [favorites, setFavorites] = useState(() => loadFavorites(favoriteKey));
@@ -81,7 +81,6 @@ export default function Messaging({ client, identity, department, target, initia
 
   function openThread(key: string) {
     setThreadKey(key);
-    if (key.startsWith('registered-')) setShowDetails(true);
     onThreadChange(key);
   }
 
@@ -119,19 +118,21 @@ export default function Messaging({ client, identity, department, target, initia
     return () => { controller.abort(); window.clearTimeout(handle); };
   }, [client, refresh]);
 
-  return <section className={'surface chat-workspace' + (showDetails ? '' : ' chat-wide')} aria-label="即时通讯工作区">
+  return <section className={'chat-workspace' + (showDetails ? '' : ' chat-wide')} aria-label="即时通讯工作区">
     <aside className="chat-list" aria-label="会话导航">
       <header className="chat-list-header">
-        <div><h2>会话列表</h2>{unread > 0 && <span className="unread-badge" aria-label={unread + ' 条未读消息'}>{Math.min(unread, 99)}{unread > 99 ? '+' : ''}</span>}</div>
-        <div className="chat-list-actions">
-          {access?.createGroup && <button className="icon-button" aria-label="创建群聊" title="创建群聊"
-            onClick={() => setCreatingGroup(true)}><UsersRound size={18} /></button>}
-          <button className="icon-button" aria-label="发起会话" title="发起会话" onClick={onContacts}><SquarePen size={18} /></button>
+        <h2 className="sr-only">会话列表</h2>
+        <div className="chat-list-actions" role="group" aria-label="开始会话">
+          <button className="button primary new-chat" onClick={onContacts}><SquarePen size={16} />新建会话</button>
+          {access?.createGroup && <button className="button primary new-group" aria-label="创建群聊" title="创建群聊"
+            onClick={() => setCreatingGroup(true)}><UsersRound size={17} /></button>}
         </div>
       </header>
       <div className="chat-search"><SearchInput label="搜索会话、联系人或群组" value={search} onChange={setSearch}
         placeholder="搜索会话、联系人、群组" /></div>
-      <Tabs items={filters} value={filter} onChange={setFilter} label="会话筛选" />
+      <Tabs items={filters.map(item => item.id === 'unread' && unread > 0
+        ? { ...item, text: <>未读 <span className="unread-badge" aria-label={unread + ' 条未读消息'}>{Math.min(unread, 99)}{unread > 99 ? '+' : ''}</span></> }
+        : item)} value={filter} onChange={setFilter} label="会话筛选" />
       {error && <div className="pane-inset"><Notice>{error}</Notice></div>}
       {!threads && !error && <Empty loading>正在读取会话…</Empty>}
       {threads && !list.length && <Empty>{needle ? '没有找到匹配的会话' : filter === 'favorites' ? '点击会话顶部的星标添加收藏' : '暂无符合条件的会话'}</Empty>}
@@ -201,6 +202,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
   const [historyMore, setHistoryMore] = useState<boolean | undefined>(undefined);
   const [pendingLatest, setPendingLatest] = useState(false);
   const scroller = useRef<HTMLOListElement>(null);
+  const detailsButton = useRef<HTMLButtonElement>(null);
   const atBottom = useRef(true);
   const through = useRef(0);
   const priorLast = useRef(0);
@@ -348,6 +350,16 @@ function Conversation({ client, thread, identity, department, target, showDetail
     if (window.matchMedia(detailsOverlay).matches) setDetails(false);
   }
 
+  function openRoster() {
+    setDetails(true);
+    detailsButton.current?.focus();
+  }
+
+  function closeDetails() {
+    setDetails(false);
+    detailsButton.current?.focus();
+  }
+
   function returnToLatest() {
     navigation.current?.abort();
     setHistoryBusy(false);
@@ -378,7 +390,8 @@ function Conversation({ client, thread, identity, department, target, showDetail
             aria-pressed={favorite} onClick={toggleFavorite}><Star size={18} className={favorite ? 'favorite-mark' : undefined} /></button>
           {!thread.rosterOnly && <button className="icon-button" aria-label="搜索聊天记录" title="搜索聊天记录"
             onClick={() => { setDetailTab('records'); setDetails(true); setSearchFocus(value => value + 1); }}><Search size={18} /></button>}
-          <button className="icon-button" aria-expanded={showDetails} aria-label="会话信息" title="会话信息"
+          <button ref={detailsButton} className="icon-button" aria-expanded={showDetails} aria-label="会话信息栏"
+            aria-controls={showDetails ? 'conversation-details' : undefined} title={showDetails ? '收起会话信息' : '展开会话信息'}
             onClick={() => setDetails(!showDetails)}><PanelRight size={18} /></button>
         </div>
       </header>
@@ -394,7 +407,9 @@ function Conversation({ client, thread, identity, department, target, showDetail
         {(historyWindow ? historyWindow.more : historyMore ?? page?.more) && <li className="chat-history"><button className="text-button" onClick={() => void loadOlder()} disabled={historyBusy}>
           {historyBusy ? '正在读取…' : '加载更早消息'}
         </button></li>}
-        {thread.rosterOnly && <li><Empty>请在会话信息中查看已登记的群成员</Empty></li>}
+        {thread.rosterOnly && !showDetails && <li className="chat-roster-entry">
+          <button className="button" onClick={openRoster}><UsersRound size={16} />查看群成员</button>
+        </li>}
         {!thread.rosterOnly && !page && !historyWindow && !error && <li><Empty loading>正在读取消息…</Empty></li>}
         {(page || historyWindow) && shown.length === 0 && <li><Empty>暂无消息</Empty></li>}
         {shown.map((row, i) => {
@@ -420,9 +435,9 @@ function Conversation({ client, thread, identity, department, target, showDetail
           refresh();
         }} /> : <div className="chat-readonly"><Bell size={15} />{thread.kind === 'system' ? '系统通知为只读' : thread.rosterOnly ? '群成员管理视图' : '当前通信规则禁止发送和回复'}</div>}
     </div>
-    {showDetails && <aside className="chat-info" aria-label="会话详情">
+    {showDetails && <aside id="conversation-details" className="chat-info" aria-label="会话详情">
       <header className="section-header"><Tabs items={thread.rosterOnly ? details.slice(0, 1) : details} value={detailTab} onChange={setDetailTab}
-        label="会话详情视图" /><button className="icon-button push-end" aria-label="关闭会话信息" onClick={() => setDetails(false)}><X size={16} /></button></header>
+        label="会话详情视图" /><button className="icon-button push-end" aria-label="关闭会话信息" title="收起会话信息" onClick={closeDetails}><X size={16} /></button></header>
       {detailTab === 'info' ? <div className="chat-context">
         <div className="chat-profile"><ThreadIcon thread={thread} size={21} /><div><h3>{thread.title}</h3>
           <p className="muted">{contact ? [peerDepartment, contact.job].filter(Boolean).join(' · ') : subtitle}</p></div></div>
@@ -483,6 +498,8 @@ function MessageRow({ row, own, date, client, path, selected, peers, onReply, ac
   const canPreview = access?.preview && (isImage(row) || row.mediaType === 'application/pdf');
   const previewLabel = isImage(row) ? '预览图片' : '在线预览 PDF';
   const previewOnly = canPreview && !access.download;
+  const fileClass = row.mediaType === 'application/pdf' ? ' attachment-pdf' :
+    /\.(xlsx?|csv|ods)$/i.test(row.fileName) ? ' attachment-spreadsheet' : '';
   const mentions = inlineMentions(row.body, row.mentions);
   const classes = ['chat-item', grouped && 'grouped', selected && 'highlighted'].filter(Boolean).join(' ');
   return <li id={'message-' + row.id} className={classes} tabIndex={-1}>
@@ -495,7 +512,7 @@ function MessageRow({ row, own, date, client, path, selected, peers, onReply, ac
         {row.body && <p title={grouped ? clocks.format(new Date(row.createdAt)) : undefined}>{mentions.content}</p>}
         {mentions.badges.length > 0 && <div className="message-mentions">{mentions.badges.map(name => <span key={name} className="pill blue">@{name}</span>)}</div>}
         {row.fileName && <div className="message-attachment">
-          <span className="result-icon">{isImage(row) ? <ImagePlus size={17} /> : <FileText size={17} />}</span>
+          <span className={'result-icon' + fileClass} aria-hidden="true">{isImage(row) ? <ImagePlus size={17} /> : <FileText size={17} />}</span>
           <div><strong title={row.fileName}>{row.fileName}</strong><small>
             {attachmentType(row.fileName, row.mediaType)} · {chatFileSize(row.fileSize)}{previewOnly ? ' · 仅可预览' : !canPreview && !access?.download ? ' · 无可用操作' : ''}
           </small></div>
