@@ -79,6 +79,35 @@ assert recovery["totals"]["recoveredCents"] == 570000
 assert [row["kind"] for row in recovery["imports"]] == ["委案", "还款"]
 assert request("/api/performance?month=2026-10&sort=weight&page=2", token_a)["rows"] == []
 assert request("/api/performance?month=2026-10&sort=weight", token_b)["rows"][0]["agent"] == "DEMO-AGENT-3"
+overview = "/api/performance/overview"
+october_overview = "?month=2026-10&sort=recovery"
+request(overview + october_overview, expected=401)
+request(overview + "?month=2026-13&sort=recovery", token_a, expected=400)
+request(overview + "?month=2026-10&sort=invalid", token_a, expected=400)
+monthly = request(overview + october_overview, token_a)
+assert [row["month"] for row in monthly["trend"]] == [f"2026-{m:02d}" for m in range(5, 11)]
+assert monthly["trend"][-1] == {"month": "2026-10", "agentCount": 2, "principalCents": 4200000,
+                                "recoveredCents": 570000, "commissionCents": 17000}
+assert monthly["agents"] == ["DEMO-AGENT-1", "DEMO-AGENT-2"]
+assert [row["agent"] for row in monthly["ranking"]] == ["DEMO-AGENT-1", "DEMO-AGENT-2"]
+single_agent = request(overview + october_overview + "&agent=DEMO-AGENT-2", token_a)
+assert single_agent["trend"][-1]["recoveredCents"] == 120000
+assert single_agent["ranking"][0]["position"] == 2
+assert request(overview + "?month=2026-10&sort=weight", token_a)["ranking"][0]["agent"] == "DEMO-AGENT-2"
+other_department = request(overview + october_overview, token_b)
+assert other_department["agents"] == ["DEMO-AGENT-3"]
+assert other_department["trend"][-1]["recoveredCents"] == 125000
+out_of_scope = request(overview + october_overview + "&agent=DEMO-AGENT-3", token_a)
+assert out_of_scope["ranking"] == [] and all(row["agentCount"] == 0 for row in out_of_scope["trend"])
+assert request("/api/performance?month=2026-10&sort=recovery&agent=DEMO-AGENT-3", token_a)["rows"] == []
+drill = request("/api/performance?month=2026-10&sort=recovery&agent=DEMO-AGENT-2", token_a)
+assert [row["agent"] for row in drill["rows"]] == ["DEMO-AGENT-2"]
+assert drill["totals"]["recoveredCents"] == 120000
+if "--write" in sys.argv:
+    assert monthly["trend"][0]["agentCount"] == 0
+    assert monthly["trend"][2]["agentCount"] == 1 and monthly["trend"][2]["recoveredCents"] == 0
+    assert monthly["trend"][-2]["recoveredCents"] == 475000
+print("通过：业绩总览月度汇总、回款趋势、排名筛选、明细联动与部门隔离")
 assert request("/api/cases/imports/template", token_a).startswith(b"PK")
 imports = "/api/cases/import-center"
 jobs = imports + "/jobs"

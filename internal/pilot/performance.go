@@ -3,11 +3,14 @@ package pilot
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"workbench.local/workbench/internal/cases"
+	"workbench.local/workbench/internal/performance/store"
 )
 
 type importHistory struct {
@@ -44,29 +47,31 @@ func (s service) performance(w http.ResponseWriter, req *http.Request, user case
 		}
 	}
 	order := filter.Get("sort")
-	if order != "recovery" && order != "weight" {
+	if !performanceSort(order) {
 		failure(w, http.StatusBadRequest, "请选择回收率或权重排序")
+		return
+	}
+	employee := strings.TrimSpace(filter.Get("agent"))
+	if len(employee) > 160 {
+		failure(w, http.StatusBadRequest, "无效的业务员编号")
 		return
 	}
 	ctx := req.Context()
 	const pageSize = 10
-	items, err := s.db.Query(ctx, `
-	    SELECT agent, principal_cents, recovered_cents, recovery_bps, weight_score, commission_cents
-	    FROM pilot_performance_row WHERE department = $1 AND data_month = $2::date
-	    ORDER BY CASE WHEN $3 = 'weight' THEN weight_score ELSE recovery_bps END DESC, agent
-	    LIMIT $4 OFFSET $5`, user.Department, month.Format("2006-01-02"), order, pageSize+1, (pageNumber-1)*pageSize)
+	items, err := store.New(s.db).ListPerformanceRows(ctx, store.ListPerformanceRowsParams{
+		Department: user.Department, DataMonth: pgtype.Date{Time: month, Valid: true},
+		Employee: employee, SortKey: order, StartAt: int32((pageNumber - 1) * pageSize),
+	})
 	if err != nil {
 		unavailable(w, "list performance")
 		return
 	}
-	performance, err := pgx.CollectRows(items, pgx.RowToStructByPos[performanceRow])
-	if err != nil {
-		unavailable(w, "decode performance")
-		return
-	}
-	hasNext := len(performance) > pageSize
-	if hasNext {
-		performance = performance[:pageSize]
+	hasNext := len(items) > pageSize
+	performance := make([]performanceRow, 0, min(len(items), pageSize))
+	for _, row := range items[:min(len(items), pageSize)] {
+		performance = append(performance, performanceRow{Agent: row.Agent, PrincipalCents: row.PrincipalCents,
+			RecoveredCents: row.RecoveredCents, RecoveryBps: int(row.RecoveryBps), WeightScore: int(row.WeightScore),
+			CommissionCents: row.CommissionCents})
 	}
 	var currentPage performanceRow
 	for _, row := range performance {

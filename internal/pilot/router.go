@@ -105,6 +105,7 @@ func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS) http.Handle
 	r.Post("/api/cases/import-center/jobs/{jobID}/commit", auth(s.commitImportJob))
 	r.Post("/api/cases/import-center/jobs/{jobID}/retry", auth(s.retryImportRows))
 	r.Get("/api/performance", auth(s.performance))
+	r.Get("/api/performance/overview", auth(s.performanceOverview))
 
 	static := http.FileServer(http.FS(web))
 	r.Get("/", static.ServeHTTP)

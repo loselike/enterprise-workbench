@@ -233,11 +233,6 @@ tbody td.reference { font-weight: 610; }
 .timeline-icon { position: relative; z-index: 1; display: grid; place-items: center; width: 23px; height: 23px; border-radius: 50%; background: #e8f0ff; color: #204d9e; }
 .timeline time, .timeline small { display: block; color: var(--quiet); font-size: 12px; overflow-wrap: anywhere; }
 .timeline p { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 2px 0 3px; font-size: 13px; }
-.summary-strip { margin: 0 var(--space) 10px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 8px; background: #f8faff; }
-.metric { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 11px; }
-.metric:not(:last-child) { border-right: 1px solid var(--border); }
-.metric dt { color: var(--quiet); font-size: 12px; }
-.metric dd { margin-top: 3px; font-weight: 730; font-size: 20px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 
 .modal { width: min(560px, calc(100vw - 28px)); max-height: min(680px, calc(100dvh - 28px)); border: 1px solid var(--border); border-radius: 12px; padding: 0; background: var(--surface); color: inherit; box-shadow: var(--shadow); }
 .modal::backdrop { background: #101e38a0; }
@@ -345,9 +340,6 @@ tbody td.reference { font-weight: 610; }
   .file-tree nav { display: flex; gap: 5px; }
   .file-tree nav button { width: auto; padding: 6px 7px; min-height: 31px; }
   .file-workspace .detail-pane { grid-column: 1; }
-  .summary-strip { grid-template-columns: minmax(0, 1fr); }
-  .metric:not(:last-child) { border-right: 0; border-bottom: 1px solid var(--border); }
-  .metric dd { font-size: 17px; }
   .performance-filter .push-end { margin-inline-start: 0; }
   .tabs { gap: 10px; }
 }

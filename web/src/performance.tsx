@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ChartNoAxesColumnIncreasing, Download, FileBarChart2, Wallet } from 'lucide-react';
+import { Download } from 'lucide-react';
 import { type Client, defaultPerformanceMonth, downloadBlob, errorText, money } from './api';
 import type { WorkbenchView } from './main';
+import PerformanceOverview, { type PerformanceSort } from './modules/performance/overview';
 import { collator, Empty, Notice, PageControls, SearchInput, SortHeading, Tabs, useRows } from './ui';
 
 type Totals = { principalCents: number; recoveredCents: number; commissionCents: number };
@@ -14,7 +15,6 @@ const tabs = [
   { id: 'commission', text: '佣金表' }, { id: 'history', text: '导入历史' },
 ] as const;
 type Tab = typeof tabs[number]['id'];
-type Sort = 'weight' | 'recovery';
 
 function csvCell(value: string | number) {
   if (typeof value === 'number') return String(value);
@@ -32,99 +32,116 @@ function exportRows(rows: Row[], month: string, commission: boolean) {
     (commission ? '佣金样例' : '业务员比例') + '-' + month + '-当前页.csv');
 }
 
-export default function Performance({ client, initialView }: { client: Client; initialView?: WorkbenchView }) {
+export default function Performance({ client, department, initialView }: { client: Client; department: string; initialView?: WorkbenchView }) {
   const [tab, setTab] = useState<Tab>(initialView === 'performance-commission' ? 'commission' : initialView === 'performance-history' ? 'history' : 'overview');
   const [month, setMonth] = useState(defaultPerformanceMonth);
-  const [sort, setSort] = useState<Sort>('recovery');
+  const [sort, setSort] = useState<PerformanceSort>('recovery');
   const [page, setPage] = useState(1);
   const [agent, setAgent] = useState('');
+  const [overviewAgent, setOverviewAgent] = useState('');
+  const [detailAgent, setDetailAgent] = useState('');
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
+  const overview = tab === 'overview';
   const commission = tab === 'commission';
   const rows = (result?.rows ?? []).filter(row => row.agent.toLowerCase().includes(agent.trim().toLowerCase()));
 
   useEffect(() => {
-    if (!month) return;
+    if (!month || overview) return;
     const controller = new AbortController();
-    const query = new URLSearchParams({ month, sort, page: String(page) });
+    const query = new URLSearchParams({ month, sort, page: String(page), agent: detailAgent });
     client.json<Result>('/performance?' + query, { signal: controller.signal })
       .then(value => { if (!controller.signal.aborted) setResult(value); })
       .catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
     return () => controller.abort();
-  }, [client, month, sort, page, revision]);
+  }, [client, month, sort, page, revision, overview, detailAgent]);
 
   function resetResults() {
     setError('');
     setResult(null);
   }
 
-  function updateSort(next: Sort) {
+  function updateSort(next: PerformanceSort) {
     if (next !== sort) {
       resetResults(); setSort(next); setPage(1);
     }
   }
 
+  function updateMonth(next: string) {
+    if (next !== month) {
+      resetResults(); setMonth(next); setPage(1);
+    }
+  }
+
+  function openDetails(code = '') {
+    resetResults();
+    setAgent('');
+    setDetailAgent(code);
+    setPage(1);
+    setTab('ratio');
+  }
+
   return <section className="surface" aria-label="业绩工作区">
-    <div className="module-tabs"><Tabs label="业绩管理视图" items={tabs} value={tab} onChange={next => { setTab(next); setAgent(''); }} /></div>
-    <div className="toolbar pane-inset performance-filter">
-      <label className="inline-field">数据月<input type="month" value={month} onChange={event => {
-        resetResults(); setMonth(event.target.value); setPage(1);
-      }} /></label>
-      {tab !== 'history' && <label className="inline-field">排序<select value={sort} onChange={event => updateSort(event.target.value as Sort)}>
-        <option value="recovery">按回收率</option><option value="weight">按权重得分</option>
-      </select></label>}
-      {tab !== 'overview' && tab !== 'history' && <SearchInput label="当前页业务员" value={agent} onChange={setAgent}
-        placeholder="筛选当前页业务员" />}
-      {tab !== 'history' && <button className="button push-end" disabled={rows.length === 0}
-        onClick={() => exportRows(rows, month, commission)}><Download size={16} />导出当前页 CSV</button>}
-    </div>
-    {error && <div className="pane-inset"><Notice>{error} <button className="text-button" onClick={() => {
-      resetResults(); setRevision(value => value + 1);
-    }}>重试</button></Notice></div>}
-    {!month && <Empty>请选择数据月</Empty>}
-    {month && !result && !error && <Empty loading>正在读取该月数据…</Empty>}
-    {result && tab === 'overview' && <div className="summary-strip">
-      <Metric icon={FileBarChart2} name="当前页委托金额" value={money(result.totals.principalCents)} />
-      <Metric icon={ChartNoAxesColumnIncreasing} name="当前页回收金额" value={money(result.totals.recoveredCents)} />
-      <Metric icon={Wallet} name="当前页佣金样例" value={money(result.totals.commissionCents)} />
-    </div>}
-    {result && tab === 'history' && <ImportHistory rows={result.imports} />}
-    {result && tab !== 'history' && <>
-      <header className="section-header"><h2>{commission ? '佣金样例' : '业务员比例'}</h2>
-        {commission && <span className="pill amber">测试数据</span>}
-      </header>
-      <div className="table-scroll"><table aria-label={commission ? '佣金样例' : '业务员比例'}>
-        <thead><tr><th scope="col">业务员编号</th><th scope="col" className="number">委托金额</th>
-          <th scope="col" className="number">回收金额</th>
-          <SortHeading order={sort === 'recovery' ? 'descending' : undefined} onClick={() => updateSort('recovery')}>回收比例</SortHeading>
-          <SortHeading order={sort === 'weight' ? 'descending' : undefined} onClick={() => updateSort('weight')}>权重得分</SortHeading>
-          {(commission || tab === 'overview') && <th scope="col" className="number">佣金样例</th>}
-        </tr></thead>
-        <tbody>{rows.map(row => <tr key={row.agent}>
-          <td className="reference">{row.agent}</td>
-          <td className="number">{money(row.principalCents)}</td><td className="number">{money(row.recoveredCents)}</td>
-          <td>{percentage(row.recoveryBps)}</td><td>{row.weightScore}</td>
-          {(commission || tab === 'overview') && <td className="number">{money(row.commissionCents)}</td>}
-        </tr>)}</tbody>
-        {result.rows.length > 0 && <tfoot><tr>
-          <th scope="row">{agent.trim() ? '当前页合计（筛选前）' : '当前页合计'}</th>
-          <td className="number">{money(result.totals.principalCents)}</td>
-          <td className="number">{money(result.totals.recoveredCents)}</td><td>—</td><td>—</td>
-          {(commission || tab === 'overview') && <td className="number">{money(result.totals.commissionCents)}</td>}
-        </tr></tfoot>}
-      </table></div>
-      {rows.length === 0 && <Empty>{agent.trim() ? '当前页没有匹配业务员' : '该月份暂无业绩数据'}</Empty>}
-      <PageControls page={page} canNext={result.hasNext} onPage={next => { resetResults(); setPage(next); }}>
-        当前页显示 {rows.length} 条
-      </PageControls>
+    <div className="module-tabs"><Tabs label="业绩管理视图" items={tabs} value={tab} onChange={next => {
+      if (next === tab) return;
+      setTab(next);
+      setAgent('');
+      if (detailAgent || overview || next === 'overview') {
+        resetResults(); setDetailAgent(''); setPage(1);
+      }
+    }} /></div>
+    {overview ? <PerformanceOverview client={client} department={department} month={month} sort={sort} agent={overviewAgent}
+      onMonth={updateMonth} onSort={updateSort} onAgent={setOverviewAgent} openDetails={openDetails} /> : <>
+      <div className="toolbar pane-inset performance-filter">
+        <label className="inline-field">数据月<input type="month" value={month} onChange={event => updateMonth(event.target.value)} /></label>
+        {tab !== 'history' && <label className="inline-field">排序<select value={sort} onChange={event => updateSort(event.target.value as PerformanceSort)}>
+          <option value="recovery">按回收率</option><option value="weight">按权重得分</option>
+        </select></label>}
+        {detailAgent && <button className="button" onClick={() => { resetResults(); setDetailAgent(''); setPage(1); }}>
+          {detailAgent} · 清除业务员筛选</button>}
+        {tab !== 'history' && !detailAgent && <SearchInput label="当前页业务员" value={agent} onChange={setAgent}
+          placeholder="筛选当前页业务员" />}
+        {tab !== 'history' && <button className="button push-end" disabled={rows.length === 0}
+          onClick={() => exportRows(rows, month, commission)}><Download size={16} />导出当前页 CSV</button>}
+      </div>
+      {error && <div className="pane-inset"><Notice>{error} <button className="text-button" onClick={() => {
+        resetResults(); setRevision(value => value + 1);
+      }}>重试</button></Notice></div>}
+      {!month && <Empty>请选择数据月</Empty>}
+      {month && !result && !error && <Empty loading>正在读取该月数据…</Empty>}
+      {result && tab === 'history' && <ImportHistory rows={result.imports} />}
+      {result && tab !== 'history' && <>
+        <header className="section-header"><h2>{commission ? '佣金样例' : '业务员比例'}</h2>
+          {commission && <span className="pill amber">测试数据</span>}
+        </header>
+        <div className="table-scroll"><table aria-label={commission ? '佣金样例' : '业务员比例'}>
+          <thead><tr><th scope="col">业务员编号</th><th scope="col" className="number">委托金额</th>
+            <th scope="col" className="number">回收金额</th>
+            <SortHeading order={sort === 'recovery' ? 'descending' : undefined} onClick={() => updateSort('recovery')}>回收比例</SortHeading>
+            <SortHeading order={sort === 'weight' ? 'descending' : undefined} onClick={() => updateSort('weight')}>权重得分</SortHeading>
+            {commission && <th scope="col" className="number">佣金样例</th>}
+          </tr></thead>
+          <tbody>{rows.map(row => <tr key={row.agent}>
+            <td className="reference">{row.agent}</td>
+            <td className="number">{money(row.principalCents)}</td><td className="number">{money(row.recoveredCents)}</td>
+            <td>{percentage(row.recoveryBps)}</td><td>{row.weightScore}</td>
+            {commission && <td className="number">{money(row.commissionCents)}</td>}
+          </tr>)}</tbody>
+          {result.rows.length > 0 && <tfoot><tr>
+            <th scope="row">{agent.trim() ? '当前页合计（筛选前）' : '当前页合计'}</th>
+            <td className="number">{money(result.totals.principalCents)}</td>
+            <td className="number">{money(result.totals.recoveredCents)}</td><td>—</td><td>—</td>
+            {commission && <td className="number">{money(result.totals.commissionCents)}</td>}
+          </tr></tfoot>}
+        </table></div>
+        {rows.length === 0 && <Empty>{agent.trim() ? '当前页没有匹配业务员' : '该月份暂无业绩数据'}</Empty>}
+        <PageControls page={page} canNext={result.hasNext} onPage={next => { resetResults(); setPage(next); }}>
+          当前页显示 {rows.length} 条
+        </PageControls>
+      </>}
     </>}
   </section>;
-}
-
-function Metric({ icon: Icon, name, value }: { icon: typeof Wallet; name: string; value: string }) {
-  return <div className="metric"><span className="result-icon"><Icon size={17} /></span>
-    <dl><dt>{name}</dt><dd>{value}</dd></dl></div>;
 }
 
 function ImportHistory({ rows }: { rows: ImportRow[] }) {
