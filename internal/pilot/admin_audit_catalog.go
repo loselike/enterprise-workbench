@@ -1,0 +1,80 @@
+package pilot
+
+import "strings"
+
+type auditModule struct {
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	prefixes []string
+}
+
+var auditModules = []auditModule{
+	{"admin", "系统管理", []string{"admin_"}},
+	{"communication", "即时通讯", []string{"communication_", "chat_"}},
+	{"files", "文件共享", []string{"file_", "smb_"}},
+	{"cases", "案件管理", []string{"case_"}},
+	{"performance", "业绩管理", []string{"performance_"}},
+	{"other", "其他", nil},
+}
+
+var auditActionLabels = map[string]string{
+	"admin_account_changed":           "修改账号设置",
+	"admin_audit_export":              "导出审计日志",
+	"case_import":                     "导入案件",
+	"case_assign":                     "分配案件",
+	"communication_person_policy":     "变更人员通信权限",
+	"communication_chat_access":       "变更附件与建群权限",
+	"communication_rule_save":         "保存通信规则",
+	"communication_rule_delete":       "删除通信规则",
+	"chat_attachment_send":            "发送聊天附件",
+	"chat_attachment_read":            "下载聊天附件",
+	"chat_attachment_preview":         "预览聊天附件",
+	"chat_group_create":               "创建群聊",
+	"file_permissions":                "变更文件权限",
+	"file_download":                   "下载文件",
+	"file_upload":                     "上传文件",
+	"file_view":                       "预览文件",
+	"file_print":                      "打印文件",
+	"file_share":                      "分享文件",
+	"file_folder_create":              "创建文件夹",
+	"file_copy_create":                "创建文件副本",
+	"file_copy":                       "复制文件",
+	"file_move":                       "移动文件",
+	"file_trash":                      "移入回收站",
+	"file_restore":                    "从回收站恢复",
+	"file_version_upload":             "上传文件版本",
+	"file_version_restore":            "恢复文件版本",
+	"smb_download":                    "下载共享目录文件",
+	"smb_upload":                      "上传共享目录文件",
+	"smb_folder_create":               "创建共享目录文件夹",
+	"performance_rule_created":        "新建业绩规则",
+	"performance_rule_saved":          "编辑业绩规则草稿",
+	"performance_rule_published":      "发布业绩规则",
+	"performance_settlement_created":  "新建结算批次",
+	"performance_settlement_adjusted": "登记结算调整",
+	"performance_settlement_locked":   "锁定结算批次",
+	"performance_payroll_exported":    "导出工资表",
+}
+
+func moduleForAction(action string) auditModule {
+	for _, module := range auditModules {
+		for _, prefix := range module.prefixes {
+			if strings.HasPrefix(action, prefix) {
+				return module
+			}
+		}
+	}
+	return auditModules[len(auditModules)-1]
+}
+
+func modulePatterns(id string) ([]string, bool) {
+	patterns := []string{}
+	for _, module := range auditModules {
+		if module.ID == id || id == "other" {
+			for _, prefix := range module.prefixes {
+				patterns = append(patterns, strings.ReplaceAll(prefix, "_", "\\_")+"%")
+			}
+		}
+	}
+	return patterns, id == "" || id == "other" || len(patterns) != 0
+}

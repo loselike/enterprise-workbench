@@ -70,7 +70,8 @@ CCDS 验收 U03 待确认候选资格、权重、按件或按金额均衡、优�
 
 - 左侧「业绩管理」下方的「系统管理」面向已有管理或审计授权的演示账号。
 - 系统管理员可启停本部门已有账号，并分配通信管理、业绩规则和佣金结算三类业务角色。请求时校验停用状态。系统管理员与审计权限单独配置，管理页面显示授权情况。
-- 操作日志可按操作人、对象、操作码、结果和日期筛选。账号变更保留前后值、操作人和来源 IP。审计查看权独立于系统管理权，日志限定当前部门。
+- 权限目录由后端提供。可从角色查成员、从账号查看当前授权和变更历史。提交前展示新增、移除角色及启停影响，可记录单行变更说明。 [GitLab 角色与权限](https://docs.gitlab.com/user/custom_roles/)
+- 操作日志支持模块、操作人、对象编号、操作码、时间、结果和来源 IP 查询，登录日志区分账号停用和未识别访问。详情显示事件编号与可用的变更前后值，可按当前筛选导出 CSV。单次最多 1000 条，导出写入审计记录。 [GitHub 审计日志](https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/reviewing-the-audit-log-for-your-organization) · [GitLab 审计导出](https://docs.gitlab.com/administration/compliance/audit_event_reports/)
 - 登录日志记录成功和已识别账号的停用拒绝。无法识别访问码时按分钟记录匿名失败时间。访问码、请求原文及匿名失败 IP 不写入日志。试运行访问码由部署配置管理，浏览器登录会话有效期为 30 天。页面刷新时恢复已有会话，退出登录或停用账号时撤销会话。
 
 ## 即时通讯工作区

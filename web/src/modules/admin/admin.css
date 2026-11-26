@@ -1,4 +1,3 @@
-.admin-note { margin: 0 var(--space) 12px; }
 .admin-role-badges { display: flex; flex-wrap: wrap; gap: 4px; }
 .admin-form { display: grid; gap: 12px; }
 .admin-form fieldset { min-width: 0; margin: 0; border: 1px solid var(--border); border-radius: var(--radius); padding: 9px 11px; }
@@ -7,3 +6,34 @@
 .admin-role-choice input { margin-top: 3px; }
 .admin-role-choice small { display: block; color: var(--quiet); margin-top: 2px; }
 .admin-target { min-width: 140px; max-width: 280px; overflow-wrap: anywhere; }
+
+.admin-filters { gap: 8px 12px; }
+.admin-filters > .search-input { flex: 1 1 260px; max-width: 460px; }
+.admin-filters > .inline-field { min-width: 0; }
+.admin-row-actions { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.admin-capabilities { margin: 0; padding-inline-start: 17px; }
+.admin-capabilities li + li { margin-top: 3px; }
+.admin-details { display: grid; gap: 16px; }
+.admin-subject { display: flex; justify-content: space-between; align-items: start; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.admin-subject p { margin-top: 3px; }
+.admin-grants { display: grid; gap: 10px; }
+.admin-grant, .admin-change { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--tint); }
+.admin-grant > .pill { margin-inline-start: 8px; }
+.admin-grant ul, .admin-change > * + * { margin-top: 7px; }
+.admin-log-tools { display: grid; gap: 9px; }
+.admin-log-tools .admin-advanced { padding: 9px 0 0; border-top: 1px solid var(--line); }
+.admin-advanced input:not([type=date]) { width: min(150px, 100%); }
+.admin-active-filters { gap: 6px; overflow-wrap: anywhere; }
+.admin-ip { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.admin-event-facts { gap: 9px; }
+
+.admin-workspace .modal-side {
+  position: fixed; inset: 0 0 0 auto; margin: 0; max-height: none; height: 100dvh;
+  width: min(484px, 100vw); max-width: 100vw; border-radius: 12px 0 0 12px; overflow: auto; overscroll-behavior: contain;
+}
+.admin-workspace .modal-side .detail-header { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+
+@media (max-width: 600px) {
+  .admin-workspace .modal-side { border-radius: 0; }
+  .admin-log-tools .push-end { margin-inline-start: 0; }
+}

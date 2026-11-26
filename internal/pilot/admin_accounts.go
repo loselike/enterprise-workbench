@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -64,6 +66,11 @@ func (s service) listAdminAccounts(w http.ResponseWriter, req *http.Request, use
 	}
 	query := req.URL.Query()
 	keyword := strings.TrimSpace(query.Get("q"))
+	role := query.Get("role")
+	if _, ok := roleDefinition(role); role != "" && !ok {
+		failure(w, http.StatusBadRequest, "请选择有效的角色")
+		return
+	}
 	var enabled pgtype.Bool
 	switch query.Get("status") {
 	case "enabled":
@@ -80,7 +87,7 @@ func (s service) listAdminAccounts(w http.ResponseWriter, req *http.Request, use
 		return
 	}
 	rows, err := store.New(s.db).ListManagedAccounts(req.Context(), store.ListManagedAccountsParams{
-		Department: user.Department, Enabled: enabled, Keyword: keyword, StartAt: offset,
+		Department: user.Department, Enabled: enabled, Keyword: keyword, Role: role, StartAt: offset,
 	})
 	if err != nil {
 		unavailable(w, "list managed accounts")
@@ -109,6 +116,7 @@ func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, us
 		Enabled  *bool     `json:"enabled"`
 		Roles    *[]string `json:"roles"`
 		Revision int32     `json:"revision"`
+		Reason   string    `json:"reason"`
 	}
 	if !readJSON(w, req, &body) {
 		return
@@ -117,9 +125,15 @@ func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, us
 		failure(w, http.StatusBadRequest, "请提供账号状态、角色及当前版本")
 		return
 	}
+	reason := strings.TrimSpace(body.Reason)
+	if utf8.RuneCountInString(reason) > 200 || strings.ContainsFunc(reason, unicode.IsControl) {
+		failure(w, http.StatusBadRequest, "变更说明最多 200 字，请使用单行文本")
+		return
+	}
 	roles := map[string]bool{}
 	for _, role := range *body.Roles {
-		if roles[role] || (role != "communication" && role != "performanceRules" && role != "settlement") {
+		definition, ok := roleDefinition(role)
+		if roles[role] || !ok || !definition.Assignable {
 			failure(w, http.StatusBadRequest, "请选择有效的业务角色")
 			return
 		}
@@ -148,9 +162,9 @@ func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, us
 			return errAccountRevision
 		}
 		after := accountState{Enabled: *body.Enabled, Roles: make([]string, 0, len(roles))}
-		for _, role := range []string{"communication", "performanceRules", "settlement"} {
-			if roles[role] {
-				after.Roles = append(after.Roles, role)
+		for _, role := range adminRoles {
+			if roles[role.ID] {
+				after.Roles = append(after.Roles, role.ID)
 			}
 		}
 		if result.Enabled == after.Enabled && slices.Equal(result.Roles, after.Roles) {
@@ -159,7 +173,8 @@ func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, us
 		changes, err := json.Marshal(struct {
 			Before accountState `json:"before"`
 			After  accountState `json:"after"`
-		}{result.accountState, after})
+			Reason string       `json:"reason,omitempty"`
+		}{result.accountState, after, reason})
 		if err != nil {
 			return err
 		}

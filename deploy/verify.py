@@ -1,5 +1,6 @@
 """Read-only deployment probes. The optional protocol run uses disposable pilot records."""
 import base64
+import csv
 import io
 import json
 import os
@@ -89,6 +90,16 @@ request(admin_users, expected=401)
 request(admin_users, token_a2, expected=403)
 request(operations, token_a2, expected=403)
 request(logins, token_b, expected=403)
+request(admin + "/roles", token_a2, expected=403)
+roles = request(admin + "/roles", token_a)
+assert [item["id"] for item in roles if item["assignable"]] == ["communication", "performanceRules", "settlement"]
+assert [item["id"] for item in roles if not item["assignable"]] == ["system", "audit"]
+assert [item["code"] for item in request(admin_users + "?role=audit", token_a)["items"]] == ["E001"]
+request(admin_users + "?role=invalid", token_a, expected=400)
+request(operations + "?module=invalid", token_a, expected=400)
+request(operations + "?cursor=not-a-cursor", token_a, expected=400)
+request(operations + "/export", token_a2, {}, 403, method="POST")
+request(logins + "/export", token_b, {}, 403, method="POST")
 account_list = request(admin_users, token_a)["items"]
 assert [item["code"] for item in account_list] == ["E001", "E002"]
 assert account_list[0]["systemAdmin"] and account_list[0]["auditReader"] and not account_list[0]["editable"]
@@ -213,6 +224,8 @@ if os.getenv("WB_TEST_SMB_FIXTURE"):
         request(center + "/smb?path=case-fixture&name=uploaded.txt", token_a, b"new smb", 201)
         assert request(center + "/smb/content?path=case-fixture/uploaded.txt", token_a) == b"new smb"
         assert request(center + "/smb/activity?path=case-fixture/uploaded.txt", token_a)
+        smb_audit = request(operations + "?module=files&action=smb_download&target=case-fixture%2Fuploaded.txt", token_a)["items"]
+        assert smb_audit and smb_audit[0]["ip"] and smb_audit[0]["module"]["id"] == "files"
     print("通过：SMB 映射、目录隔离、越界阻断、文件收发与审计")
 print("通过：页面入口、数据库健康、四模块鉴权、案件追溯、跨部门隔离、业绩双排序和分页合计")
 
@@ -236,6 +249,7 @@ if "--write" in sys.argv:
     current = request(admin_users + "?q=E002&status=enabled", token_a)["items"][0]
     target = admin_users + "/E002"
     assign_roles = {"enabled": True, "roles": ["performanceRules"], "revision": current["revision"]}
+    request(target, token_a, {**assign_roles, "reason": "X" * 201}, 400, method="PUT")
     request(target, token_a2, assign_roles, 403, method="PUT")
     request(admin_users + "/E003", token_a, assign_roles, 404, method="PUT")
     request(admin_users + "/E001", token_a, assign_roles, 409, method="PUT")
@@ -248,7 +262,9 @@ if "--write" in sys.argv:
     assert request(weight_rules, extra_headers=cookie_a2)["canManage"]
     request(logins, token_a2, expected=403)
     request(settlements + settlement_month, token_a2, expected=403)
-    disabled = request(target, token_a, {**assign_roles, "enabled": False, "revision": granted["revision"]}, method="PUT")
+    reason = "=1+2"
+    assert [item["code"] for item in request(admin_users + "?role=performanceRules", token_a)["items"]] == ["E001", "E002"]
+    disabled = request(target, token_a, {**assign_roles, "enabled": False, "revision": granted["revision"], "reason": reason}, method="PUT")
     assert not disabled["enabled"]
     assert request(admin_users + "?status=disabled", token_a)["items"][0]["code"] == "E002"
     for path in ("/api/me", "/api/chat", "/api/cases/case-a/trace"):
@@ -266,7 +282,33 @@ if "--write" in sys.argv:
     audit_items = request(operations + "?q=E002&result=success", token_a)["items"]
     assert audit_items[0]["action"] == "admin_account_changed" and audit_items[0]["actor"] == "演示员工 A1"
     assert audit_items[0]["details"] == {"before": {"enabled": True, "roles": ["performanceRules"]},
-                                          "after": {"enabled": False, "roles": ["performanceRules"]}}
+                                          "after": {"enabled": False, "roles": ["performanceRules"]}, "reason": reason}
+    enhanced_query = "?module=admin&action=admin_account_changed&target=E002&actor=A1"
+    changes = request(operations + enhanced_query, token_a)["items"]
+    assert len(changes) == 2 and all(item["target"] == "E002" and item["module"]["id"] == "admin" for item in changes)
+    assert request(operations + "?module=files&target=E002", token_a)["items"] == []
+    assert request(operations + "/" + str(changes[0]["id"]), token_a) == changes[0]
+    request(operations + "/" + str(changes[0]["id"]), token_b, expected=403)
+    exports = request(operations + "/export" + enhanced_query, token_a, {}, method="POST")
+    rows = list(csv.DictReader(io.StringIO(exports.decode("utf-8-sig"))))
+    assert len(rows) == 2 and all(row["对象"] == "E002" for row in rows)
+    assert rows[0]["变更说明"] == "'" + reason
+    assert request(operations + "?action=admin_audit_export", token_a)["items"][0]["target"] == "操作日志 · 2 条"
+    request(operations + "/export?page=2", token_a, {}, 400, method="POST")
+    request(operations + "/export", expected=403, extra_headers={**sign_in_cookie(token_a), "Origin": "https://other.example"}, method="POST")
+    login_detail = request(logins + "?result=disabled&actor=A2", token_a)["items"][0]
+    assert request(logins + "/" + str(login_detail["id"]), token_a) == login_detail
+    assert not request(logins + "?result=disabled&actor=B1", token_a)["items"]
+    login_export = request(logins + "/export?result=disabled&actor=A2", token_a, {}, method="POST")
+    assert list(csv.DictReader(io.StringIO(login_export.decode("utf-8-sig"))))[0]["结果"] == "账号停用"
+    for _ in range(15):
+        request(sign_in, token_a, {}, method="POST")
+    recent_audit = request(logins, token_a)
+    assert recent_audit["hasNext"]
+    request(sign_in, token_a, {}, method="POST")
+    earlier_audit = request(logins + "?cursor=" + recent_audit["nextCursor"], token_a)
+    assert earlier_audit["items"] and not {row["id"] for row in recent_audit["items"]} & {row["id"] for row in earlier_audit["items"]}
+    print("通过：后端角色目录、账号权限筛选、审计详情、游标分页及 CSV 导出检查")
     restored = request(target, token_a, {"enabled": True, "roles": [], "revision": disabled["revision"]}, method="PUT")
     assert restored["enabled"] and not restored["roles"]
     assert request("/api/me", token_a2)["department"] == "team-a"
