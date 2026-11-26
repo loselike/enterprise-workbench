@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, BriefcaseBusiness, UserRound, X } from 'lucide-react';
 import { type Client, displayTime, errorText, postJSON } from '../../api';
-import { Empty, Notice } from '../../ui';
+import { Empty, Modal, Notice } from '../../ui';
 import './case-detail.css';
 
 type Assignment = {
@@ -35,9 +35,19 @@ export default function CaseDetail({ id, client, department, revision, close, on
   const trace = result?.trace;
   const refreshing = result?.revision !== revision || result.retry !== retry;
 
+  const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1400px)').matches);
+
   useEffect(() => {
-    closeButton.current?.focus();
+    const media = window.matchMedia('(min-width: 1400px)');
+    const update = () => setWide(media.matches);
+    media.addEventListener('change', update);
+    update();
+    return () => media.removeEventListener('change', update);
   }, []);
+
+  useEffect(() => {
+    if (wide) closeButton.current?.focus({ preventScroll: true });
+  }, [wide]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -75,14 +85,7 @@ export default function CaseDetail({ id, client, department, revision, close, on
   const records = trace?.assignments ?? [];
   const visibleRecords = showAll ? records : records.slice(0, recentLimit);
 
-  return <aside id="case-detail" className="detail-pane case-details" aria-label="案件详情"
-    onKeyDown={event => {
-      if (event.key === 'Escape' && !(event.target instanceof HTMLSelectElement)) close();
-    }}>
-    <header className="detail-header">
-      <h2>案件详情</h2>
-      <button ref={closeButton} type="button" className="icon-button" aria-label="关闭案件详情" onClick={close}><X size={17} /></button>
-    </header>
+  const detail = <div className="case-detail-content">
     <div className="detail-body">
       {loadError && <div className="case-detail-retry">
         <Notice>{loadError}</Notice>
@@ -143,5 +146,18 @@ export default function CaseDetail({ id, client, department, revision, close, on
         </section>
       </>}
     </div>
+  </div>;
+
+  if (!wide) return <Modal id="case-detail" title="案件详情" variant="side" close={close}>{detail}</Modal>;
+
+  return <aside id="case-detail" className="detail-pane case-details" aria-label="案件详情"
+    onKeyDown={event => {
+      if (event.key === 'Escape' && !(event.target instanceof HTMLSelectElement)) close();
+    }}>
+    <header className="detail-header">
+      <h2>案件详情</h2>
+      <button ref={closeButton} type="button" className="icon-button" aria-label="关闭案件详情" onClick={close}><X size={17} /></button>
+    </header>
+    {detail}
   </aside>;
 }

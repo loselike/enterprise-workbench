@@ -1,11 +1,13 @@
 import { createRoot } from 'react-dom/client';
-import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Bell, BriefcaseBusiness, ChartNoAxesColumnIncreasing, ChevronDown, ChevronRight, FolderOpen, House, Layers3,
   KeyRound, LogOut, MessageSquare, RefreshCw, Search, Settings } from 'lucide-react';
 import { ApiError, createClient, defaultPerformanceMonth, errorText, postJSON, type Client } from './api';
 import { WorkspaceSearch, WorkspaceUpdates } from './workspace-tools';
 import { Empty, Modal, Notice } from './ui';
+import { workspaceHref, workspaceLocation, type AppDestination } from './workspace-location';
 import './styles.css';
+export type { Module, WorkbenchView, Destination } from './workspace-location';
 
 const Home = lazy(() => import('./home'));
 const Messaging = lazy(() => import('./communication-workspace'));
@@ -27,10 +29,7 @@ export const navigation = [
   { key: 'cases', title: '案件管理', icon: BriefcaseBusiness },
   { key: 'performance', title: '业绩管理', icon: ChartNoAxesColumnIncreasing },
 ] as const;
-export type Module = typeof navigation[number]['key'];
-export type WorkbenchView = 'files-upload' | 'cases-import' | 'cases-unassigned' | 'cases-batches' | 'performance-commission' | 'performance-history';
-export type Destination = { module: Module | 'home'; item?: string; view?: WorkbenchView; month?: string };
-type AppDestination = Omit<Destination, 'module'> & { module: Destination['module'] | 'admin' };
+type Page = AppDestination & { entry?: string };
 
 export function departmentName(department: string) {
   if (department === 'team-a') return 'A 部门';
@@ -44,7 +43,11 @@ function App() {
   const [restoreFailed, setRestoreFailed] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState('');
-  const [destination, setDestination] = useState<AppDestination & { revision?: number }>({ module: 'home' });
+  const [destination, setDestination] = useState<Page>(() => workspaceLocation(window.location.hash));
+  const [caseDestination, setCaseDestination] = useState<Page | null>(() => destination.module === 'cases' ? destination : null);
+  const historyEntries = useRef(new Map<string, AppDestination>());
+
+  const searchButton = useRef<HTMLButtonElement>(null);
   const [homeMonth, setHomeMonth] = useState(defaultPerformanceMonth);
   const [dialog, setDialog] = useState<'search' | 'updates' | 'password' | null>(null);
 
@@ -77,6 +80,35 @@ function App() {
     };
   }, [session]);
 
+  useEffect(() => {
+    function restore(event: PopStateEvent) {
+      const entry = event.state?.workbenchEntry;
+      const saved = typeof entry === 'string' ? historyEntries.current.get(entry) : undefined;
+      const next = saved && workspaceHref(saved) === window.location.hash
+        ? { ...saved, entry } : workspaceLocation(window.location.hash);
+      setDestination(next);
+      if (next.module === 'cases') setCaseDestination(next);
+      setDialog(null);
+    }
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, []);
+
+  const canSearch = Boolean(session && !session.identity.mustChangePassword && !dialog);
+  useEffect(() => {
+    if (!canSearch) return;
+    function onShortcut(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey ||
+          event.key.toLowerCase() !== 'k' || event.isComposing || event.defaultPrevented ||
+          document.querySelector('dialog[open]')) return;
+      event.preventDefault();
+      searchButton.current?.focus({ preventScroll: true });
+      setDialog('search');
+    }
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, [canSearch]);
+
   if (session === undefined) return <main>
     {restoreFailed ? <Empty>
       <p>暂时无法确认登录状态。</p>
@@ -87,7 +119,11 @@ function App() {
     </Empty> : <Empty loading>正在确认登录状态…</Empty>}
   </main>;
   if (!session) return <Login onLogin={next => {
-    setDestination({ module: 'home' }); setHomeMonth(defaultPerformanceMonth()); setDialog(null); setSignOutError(''); setSession(next);
+    historyEntries.current.clear();
+    const page = workspaceLocation(window.location.hash);
+    setDestination(page);
+    setCaseDestination(page.module === 'cases' ? page : null);
+    setHomeMonth(defaultPerformanceMonth()); setDialog(null); setSignOutError(''); setSession(next);
   }} onUnauthorized={rejected => setSession(current => current?.client === rejected ? null : current)} />;
 
   const { identity, client } = session;
@@ -96,6 +132,10 @@ function App() {
     setSignOutError('');
     try {
       await client.json('/logout', { method: 'POST' });
+      historyEntries.current.clear();
+      window.history.replaceState(null, '', workspaceHref({ module: 'home' }));
+      setDestination({ module: 'home' });
+      setCaseDestination(null);
       setSession(current => current?.client === client ? null : current);
     } catch (cause) {
       setSignOutError(errorText(cause));
@@ -111,16 +151,26 @@ function App() {
     <PasswordChange client={client} required onChange={changedPassword} onClose={() => void signOut()} />
     {signOutError && <Notice>{signOutError}</Notice>}
   </main>;
-  const module = destination.module;
+  const mayManage = identity.systemAdmin || identity.auditReader;
+  const module = destination.module === 'admin' && !mayManage ? 'home' : destination.module;
   const title = module === 'home' ? '首页工作台' : module === 'files' ? '文件中心' : module === 'admin' ? '系统管理' : navigation.find(item => item.key === module)?.title;
   const department = departmentName(identity.department);
   const navigate = (next: AppDestination) => {
-    setDestination(previous => ({ ...next, revision: (previous.revision ?? 0) + 1 }));
+    const entry = crypto.randomUUID();
+    historyEntries.current.set(entry, next);
+    window.history.pushState({ workbenchEntry: entry }, '', workspaceHref(next));
+    const page = { ...next, entry };
+    setDestination(page);
+    if (next.module === 'cases') setCaseDestination(page);
     setDialog(null);
   };
 
   return (
     <div className="workspace">
+      <a className="skip-link" href="#main-content" onClick={event => {
+        event.preventDefault();
+        document.getElementById('main-content')?.focus();
+      }}>跳到主内容</a>
       <aside className="sidebar">
         <div className="brand"><span className="brand-icon"><Layers3 size={21} aria-hidden="true" /></span>
           <div><strong>企业协同工作台</strong><small>Enterprise Workplace</small></div>
@@ -132,11 +182,11 @@ function App() {
         <nav aria-label="业务模块" className="main-navigation">
           {navigation.map(({ key, title, icon: Icon }) => <button key={key}
             aria-current={module === key ? 'page' : undefined}
-            onClick={() => { if (key !== module) navigate({ module: key }); }}>
+            onClick={() => { if (key !== module) navigate(key === 'cases' ? { module: key, view: caseDestination?.view, caseBatch: caseDestination?.caseBatch } : { module: key }); }}>
             <Icon size={18} aria-hidden="true" /><span>{title}</span>
           </button>)}
         </nav>
-        {(identity.systemAdmin || identity.auditReader) && <nav aria-label="管理工具" className="main-navigation admin-navigation">
+        {mayManage && <nav aria-label="管理工具" className="main-navigation admin-navigation">
           <button aria-current={module === 'admin' ? 'page' : undefined}
             onClick={() => { if (module !== 'admin') navigate({ module: 'admin' }); }}>
             <Settings size={18} aria-hidden="true" /><span>系统管理</span>
@@ -146,8 +196,8 @@ function App() {
       </aside>
       <header className="topbar">
         <div className="breadcrumbs"><span>工作台</span><ChevronRight size={13} aria-hidden="true" /><strong>{title}</strong></div>
-        <button className="global-search" onClick={() => setDialog('search')}>
-          <Search size={16} aria-hidden="true" /><span>搜索案件、文件、消息</span>
+        <button ref={searchButton} className="global-search" aria-keyshortcuts="Control+K Meta+K" onClick={() => setDialog('search')}>
+          <Search size={16} aria-hidden="true" /><span>搜索案件、文件、消息</span><kbd aria-hidden="true">Ctrl / ⌘ K</kbd>
         </button>
         <div className="top-actions">
           <button className="icon-button" aria-label="部门消息通知" title="部门消息通知" onClick={() => setDialog('updates')}>
@@ -172,16 +222,21 @@ function App() {
           </details>
         </div>
       </header>
-      <main className="main">
+      <main className="main" id="main-content" tabIndex={-1}>
         <div className={module === 'home' || module === 'messages' ? 'page-heading sr-only' : 'page-heading'}><h1>{title}</h1></div>
-        <Suspense fallback={<Empty loading>正在加载模块…</Empty>} key={destination.revision}>
+        <Suspense fallback={<Empty loading>正在加载模块…</Empty>} key={destination.entry}>
           {module === 'home' && <Home client={client} name={identity.name} department={department} month={homeMonth} onMonth={setHomeMonth} navigate={navigate} />}
           {module === 'messages' && <Messaging client={client} identity={identity.name} department={department} target={destination.item} auditReader={identity.auditReader} />}
           {module === 'files' && <Files client={client} department={department} target={destination.item} startUpload={destination.view === 'files-upload'} />}
-          {module === 'cases' && <Casework client={client} department={identity.department} target={destination.item} initialView={destination.view} />}
           {module === 'performance' && <Performance client={client} department={department} initialView={destination.view} initialMonth={destination.month} />}
           {module === 'admin' && <Administration client={client} department={department} systemAdmin={identity.systemAdmin} auditReader={identity.auditReader} />}
         </Suspense>
+        {caseDestination && <div hidden={module !== 'cases'}>
+          <Suspense fallback={<Empty loading>正在加载案件管理…</Empty>}>
+            <Casework client={client} department={identity.department} location={caseDestination} active={module === 'cases'}
+              navigate={navigate} />
+          </Suspense>
+        </div>}
       </main>
       {dialog === 'password' && <PasswordChange client={client} onChange={changedPassword} onClose={() => setDialog(null)} />}
       {dialog === 'search' && <WorkspaceSearch client={client} close={() => setDialog(null)} navigate={navigate} />}

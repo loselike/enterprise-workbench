@@ -74,15 +74,22 @@ export function useRows<T, K extends string>(rows: T[], initial: K, compare: (a:
   };
 }
 
-export function Modal({ title, children, close, variant }: { title: string; children: ReactNode; close: () => void; variant?: 'side' }) {
+export function Modal({ title, children, close, variant, initialFocus, id }: {
+  title: string; children: ReactNode; close: () => void; variant?: 'side'; initialFocus?: string; id?: string;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialog?.showModal();
-    return () => dialog?.close();
-  }, []);
+    if (initialFocus) dialog?.querySelector<HTMLElement>(initialFocus)?.focus({ preventScroll: true });
+    return () => {
+      dialog?.close();
+      if (trigger?.isConnected && document.activeElement === document.body) trigger.focus({ preventScroll: true });
+    };
+  }, [initialFocus]);
 
-  return <dialog ref={ref} className={variant === 'side' ? 'modal modal-side' : 'modal'} aria-label={title} onCancel={event => { event.preventDefault(); close(); }}
+  return <dialog ref={ref} id={id} className={variant === 'side' ? 'modal modal-side' : 'modal'} aria-label={title} onCancel={event => { event.preventDefault(); close(); }}
     onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <div className="modal-content">
       <header className="detail-header"><h2>{title}</h2><button className="icon-button" aria-label="关闭" onClick={close}><X size={18} /></button></header>
