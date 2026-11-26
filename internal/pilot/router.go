@@ -143,6 +143,7 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Post("/api/cases/imports/preview", auth(s.previewCases))
 	r.Post("/api/cases/imports", auth(s.importCases))
 	r.Post("/api/cases/import-center/files", auth(s.inspectImportFile))
+	r.Post("/api/cases/import-center/template-check", auth(s.checkCCDSTemplate))
 	r.Post("/api/cases/import-center/previews", auth(s.previewImportFile))
 	r.Get("/api/cases/import-center/jobs", auth(s.listImportJobs))
 	r.Get("/api/cases/import-center/jobs/{jobID}", auth(s.importJobDetail))

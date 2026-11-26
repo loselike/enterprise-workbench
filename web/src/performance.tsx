@@ -11,7 +11,7 @@ const CommissionSettlement = lazy(() => import('./modules/performance/settlement
 type Totals = { principalCents: number; recoveredCents: number; commissionCents: number };
 type Row = Totals & { agent: string; recoveryBps: number; weightScore: number };
 type ImportRow = { id: string; kind: string; filename: string; status: string; totalCount: number; successCount: number };
-type Result = { totals: Totals; rows: Row[]; imports: ImportRow[]; hasNext: boolean; page: number };
+type Result = { totals: Totals & { weightScore: number }; currentPageRecoveryRate: string | null; rows: Row[]; imports: ImportRow[]; hasNext: boolean; page: number };
 const percentage = (bps: number) => (bps / 100).toFixed(2) + '%';
 const tabs = [
   { id: 'overview', text: '业绩总览' }, { id: 'ratio', text: '业务员比例' },
@@ -39,7 +39,7 @@ export default function Performance({ client, department, initialView, initialMo
   client: Client; department: string; initialView?: WorkbenchView; initialMonth?: string;
 }) {
   const [tab, setTab] = useState<Tab>(initialView === 'performance-commission' ? 'commission' : initialView === 'performance-history' ? 'history' : 'overview');
-  const [month, setMonth] = useState(initialMonth ?? defaultPerformanceMonth);
+  const [month, setMonth] = useState(() => initialMonth ?? defaultPerformanceMonth());
   const [sort, setSort] = useState<PerformanceSort>('recovery');
   const [page, setPage] = useState(1);
   const [agent, setAgent] = useState('');
@@ -143,7 +143,9 @@ export default function Performance({ client, department, initialView, initialMo
           {result.rows.length > 0 && <tfoot><tr>
             <th scope="row">{agent.trim() ? '当前页合计（筛选前）' : '当前页合计'}</th>
             <td className="number">{money(result.totals.principalCents)}</td>
-            <td className="number">{money(result.totals.recoveredCents)}</td><td>—</td><td>—</td>
+            <td className="number">{money(result.totals.recoveredCents)}</td>
+            <td>{commission ? '—' : result.currentPageRecoveryRate ?? '—'}</td>
+            <td>{commission ? '—' : result.totals.weightScore}</td>
             {commission && <td className="number">{money(result.totals.commissionCents)}</td>}
           </tr></tfoot>}
         </table></div>

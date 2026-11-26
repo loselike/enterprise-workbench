@@ -1,6 +1,7 @@
 package pilot
 
 import (
+	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -29,6 +30,16 @@ type performanceRow struct {
 	RecoveryBps     int    `json:"recoveryBps"`
 	WeightScore     int    `json:"weightScore"`
 	CommissionCents int64  `json:"commissionCents"`
+}
+
+func pageRecoveryRate(recoveredCents, principalCents int64) *string {
+	if principalCents == 0 {
+		return nil
+	}
+	ratio := big.NewRat(recoveredCents, principalCents)
+	ratio.Mul(ratio, big.NewRat(100, 1))
+	rate := ratio.FloatString(2) + "%"
+	return &rate
 }
 
 func (s service) performance(w http.ResponseWriter, req *http.Request, user cases.Identity) {
@@ -77,6 +88,7 @@ func (s service) performance(w http.ResponseWriter, req *http.Request, user case
 	for _, row := range performance {
 		currentPage.PrincipalCents += row.PrincipalCents
 		currentPage.RecoveredCents += row.RecoveredCents
+		currentPage.WeightScore += row.WeightScore
 		currentPage.CommissionCents += row.CommissionCents
 	}
 	imports, err := s.db.Query(ctx, `
@@ -94,5 +106,6 @@ func (s service) performance(w http.ResponseWriter, req *http.Request, user case
 	reply(w, http.StatusOK, map[string]any{
 		"rows": performance, "imports": history, "totals": currentPage,
 		"hasNext": hasNext, "page": pageNumber,
+		"currentPageRecoveryRate": pageRecoveryRate(currentPage.RecoveredCents, currentPage.PrincipalCents),
 	})
 }

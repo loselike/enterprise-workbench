@@ -63,6 +63,10 @@ export function displayTime(value: string) {
   return timeFormat.format(new Date(value));
 }
 
-export const defaultPerformanceMonth = '2026-10';
+export function defaultPerformanceMonth(today = new Date()) {
+  const previous = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+  return previous.getFullYear() + '-' + String(previous.getMonth() + 1).padStart(2, '0');
+}
+
 const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' });
 export const money = (cents: number) => currency.format(cents / 100);

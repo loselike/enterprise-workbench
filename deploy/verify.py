@@ -122,6 +122,12 @@ assert scoped["total"] == 1 and scoped["rows"][0]["system"] == "CCDS"
 assert request(workspace + fixture_filters, token_b) == {"rows": [], "total": 0, "page": 1}
 assert request(workspace + "?q=DEMO-SERIAL-A&ownership=unassigned", token_a)["rows"] == []
 assert request(workspace + "?batch=DEMO-BATCH", token_a)["rows"] == []
+header_check = "/api/cases/import-center/template-check?template=cgi&name=ccds-headers.csv"
+header_data = "*个案序列号,逾期阶段\n".encode("utf-8")
+request(header_check, payload=header_data, expected=401)
+assert request(header_check, token_a, header_data) == {
+    "matches": False, "expectedCount": 123, "receivedCount": 2, "column": 3, "expectedField": "佣金率",
+}
 for department_token in (token_a, token_b):
     full_cases = request(workspace, department_token)
     pending_cases = request(workspace + "?ownership=unassigned", department_token)
@@ -144,8 +150,12 @@ weight = request("/api/performance?month=2026-10&sort=weight", token_a)
 assert recovery["rows"][0]["agent"] == "DEMO-AGENT-1"
 assert weight["rows"][0]["agent"] == "DEMO-AGENT-2"
 assert recovery["totals"]["recoveredCents"] == 570000
+assert recovery["currentPageRecoveryRate"] == "13.57%"
+assert recovery["totals"]["weightScore"] == sum(row["weightScore"] for row in recovery["rows"])
+assert weight["currentPageRecoveryRate"] == recovery["currentPageRecoveryRate"]
+second_page = request("/api/performance?month=2026-10&sort=weight&page=2", token_a)
+assert second_page["currentPageRecoveryRate"] is None and second_page["rows"] == []
 assert [row["kind"] for row in recovery["imports"]] == ["委案", "还款"]
-assert request("/api/performance?month=2026-10&sort=weight&page=2", token_a)["rows"] == []
 assert request("/api/performance?month=2026-10&sort=weight", token_b)["rows"][0]["agent"] == "DEMO-AGENT-3"
 overview = "/api/performance/overview"
 october_overview = "?month=2026-10&sort=recovery"
