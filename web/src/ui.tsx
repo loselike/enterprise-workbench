@@ -34,14 +34,15 @@ export function Tabs<T extends string>({ value, onChange, items, label }: {
   </nav>;
 }
 
-export function PageControls({ page, onPage, canNext, children }: {
-  page: number; onPage: (page: number) => void; canNext: boolean; children?: ReactNode;
+export function PageControls({ page, onPage, canNext, children, settings, plainNumber }: {
+  page: number; onPage: (page: number) => void; canNext: boolean; children?: ReactNode; settings?: ReactNode; plainNumber?: boolean;
 }) {
   return <div className="pagination">
     <span>{children}</span>
     <div>
+      {settings}
       <button className="icon-button" aria-label="上一页" disabled={page <= 1} onClick={() => onPage(page - 1)}><ChevronLeft size={16} /></button>
-      <span className="page-number">第 {page} 页</span>
+      <span className="page-number" aria-current="page" aria-label={'第 ' + page + ' 页'}>{plainNumber ? page : '第 ' + page + ' 页'}</span>
       <button className="icon-button" aria-label="下一页" disabled={!canNext} onClick={() => onPage(page + 1)}><ChevronRight size={16} /></button>
     </div>
   </div>;
@@ -57,15 +58,15 @@ export function SortHeading({ children, order, onClick, numeric }: {
 }
 
 export function useRows<T, K extends string>(rows: T[], initial: K, compare: (a: T, b: T, key: K) => number,
-  initialOrder: 'ascending' | 'descending' = 'ascending') {
+  initialOrder: 'ascending' | 'descending' = 'ascending', pageSize = PAGE_SIZE) {
   const [sort, setSort] = useState({ key: initial, order: initialOrder });
   const [pageIndex, setPage] = useState(1);
-  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
   const page = Math.min(pageIndex, pages);
   const sign = sort.order === 'ascending' ? 1 : -1;
   const sorted = [...rows].sort((a, b) => sign * compare(a, b, sort.key));
   return {
-    rows: sorted.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), page, setPage, canNext: page < pages,
+    rows: sorted.slice((page - 1) * pageSize, page * pageSize), page, setPage, canNext: page < pages,
     order: (key: K) => sort.key === key ? sort.order : undefined,
     sort: (key: K) => {
       setSort(value => ({ key, order: value.key === key && value.order === 'ascending' ? 'descending' : 'ascending' }));

@@ -178,7 +178,7 @@ function App() {
   </main>;
   const mayManage = identity.systemAdmin || identity.auditReader;
   const module = destination.module === 'admin' && !mayManage ? 'home' : destination.module;
-  const title = module === 'home' ? '首页工作台' : module === 'files' ? '文件中心' : module === 'admin' ? '系统管理' : navigation.find(item => item.key === module)?.title;
+  const title = module === 'home' ? '首页工作台' : module === 'files' ? '文件共享' : module === 'admin' ? '系统管理' : navigation.find(item => item.key === module)?.title;
   const department = departmentName(identity.department);
   const navigate = (next: AppDestination) => {
     const entry = crypto.randomUUID();
@@ -190,8 +190,9 @@ function App() {
     setDialog(null);
   };
 
+  const layoutClass = module === 'home' || module === 'files' ? 'workspace workspace-' + module : 'workspace';
   return (
-    <div className={module === 'home' ? 'workspace workspace-home' : 'workspace'}>
+    <div className={layoutClass}>
       <a className="skip-link" href="#main-content" onClick={event => {
         event.preventDefault();
         document.getElementById('main-content')?.focus();
@@ -222,7 +223,7 @@ function App() {
       <header className="topbar">
         <div className="breadcrumbs"><span>工作台</span><ChevronRight size={13} aria-hidden="true" /><strong>{title}</strong></div>
         <button ref={searchButton} className="global-search" aria-keyshortcuts="Control+K Meta+K" onClick={() => setDialog('search')}>
-          <Search size={16} aria-hidden="true" /><span>搜索案件、文件、消息</span><kbd aria-hidden="true">Ctrl / ⌘ K</kbd>
+          <Search size={16} aria-hidden="true" /><span>{module === 'files' ? '搜索文件、案件、消息' : '搜索案件、文件、消息'}</span><kbd aria-hidden="true">Ctrl / ⌘ K</kbd>
         </button>
         <div className="top-actions">
           <DepartmentNotifications key={identity.name} client={client} showCount={module === 'home'}
@@ -249,7 +250,7 @@ function App() {
         </div>
       </header>
       <main className="main" id="main-content" tabIndex={-1}>
-        <div className={module === 'home' || module === 'messages' ? 'page-heading sr-only' : 'page-heading'}><h1>{title}</h1></div>
+        {module !== 'files' && <div className={module === 'home' || module === 'messages' ? 'page-heading sr-only' : 'page-heading'}><h1>{title}</h1></div>}
         <Suspense fallback={<Empty loading>正在加载模块…</Empty>} key={destination.entry}>
           {module === 'home' && <Home client={client} name={identity.name} department={department} month={homeMonth} onMonth={setHomeMonth} navigate={navigate} />}
           {module === 'messages' && <Messaging client={client} identity={identity.name} department={department} target={destination.item} auditReader={identity.auditReader} />}

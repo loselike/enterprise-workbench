@@ -1,9 +1,12 @@
 import { useDeferredValue, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ChevronRight, Clock, Copy, Download, Eye, File as FileOutline, FileSpreadsheet, FileText, Folder, FolderInput,
-  FolderOpen, FolderPlus, Info, Network, Share2, Star, Trash2, Upload, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Clock, Copy, Download, Ellipsis, Eye, File as FileOutline, FileSpreadsheet, FileText,
+  Filter, Folder, FolderInput, FolderOpen, FolderPlus, Info, LayoutGrid, List, Network, RefreshCw, Share2, Star, Trash2,
+  Upload, X } from 'lucide-react';
 import { type Client, displayTime, downloadBlob, errorText, postJSON } from './api';
 import { FilePermissions, FileVersions, PDFReader, isPDF, type Permissions } from './modules/files/document';
+import { FilePopover } from './modules/files/file-popover';
 import { collator, Empty, Modal, Notice, PageControls, SearchInput, SortHeading, Tabs, useRows, useWideDetail } from './ui';
+import './modules/files/file-center.css';
 
 type View = 'personal'|'department'|'recent'|'favorites'|'shared'|'received'|'trash'|'smb';
 type Space = 'personal'|'department';
@@ -27,7 +30,11 @@ const detailTabs = [{ id:'details', text:'详情' }, { id:'permissions',text:'�
 type DetailTab = typeof detailTabs[number]['id'];
 const operationNames = { move:'移动', copy:'复制', trash:'删除', restore:'恢复' };
 const textTypes = /\.(txt|csv|md|json|log)$/i;
-const compare = (a: Entry, b: Entry, key: SortKey) => key === 'size' ? a.size - b.size : collator.compare(a[key], b[key]);
+const compare = (a: Entry, b: Entry, key: SortKey) => {
+  if (key === 'size') return a.size - b.size;
+  if (key === 'kind') return collator.compare(entryType(a), entryType(b));
+  return collator.compare(a[key], b[key]);
+};
 const query = (params: Record<string,string>) => '?' + new URLSearchParams(params);
 const put = (data:unknown):RequestInit => ({ method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data) });
 const rootName = (view:View) => views.find(item => item.id === view)?.text ?? '';
@@ -39,15 +46,34 @@ function fileSize(bytes: number) {
     : kb < 1024 * 1024 ? (kb / 1024).toFixed(1) + ' MB' : (kb / (1024 * 1024)).toFixed(1) + ' GB';
 }
 
-function entryType(entry:Entry) {
-  return entry.kind === 'folder' ? '文件夹' : entry.name.includes('.') ? entry.name.split('.').at(-1)?.toUpperCase() : '文件';
+const typeLabels = { folder: '文件夹', word: 'Word 文档', spreadsheet: 'Excel 表格', pdf: 'PDF 文档', other: '其他文件' };
+type FileType = keyof typeof typeLabels;
+const listTime = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'short',
+});
+
+function fileType(entry: Entry): FileType {
+  if (entry.kind === 'folder') return 'folder';
+  if (/\.docx?$/i.test(entry.name)) return 'word';
+  if (/\.xlsx?$/i.test(entry.name)) return 'spreadsheet';
+  if (isPDF(entry.name)) return 'pdf';
+  return 'other';
 }
 
-function FileIcon({ entry }: { entry:Entry }) {
-  const spreadsheet = /\.(xlsx?|csv)$/i.test(entry.name);
-  const Icon = entry.kind === 'folder' ? Folder : spreadsheet ? FileSpreadsheet : /\.(pdf|docx?|txt|md)$/i.test(entry.name) ? FileText : FileOutline;
-  return <span className={'file-icon' + (entry.kind === 'folder' ? ' folder-color' : spreadsheet ? ' spreadsheet' : '')}>
-    <Icon size={18} aria-hidden="true" /></span>;
+function entryType(entry: Entry) {
+  const type = fileType(entry);
+  if (type !== 'other') return typeLabels[type];
+  const extension = entry.name.match(/\.([a-z0-9]+)$/i)?.[1];
+  return extension ? extension.toUpperCase() + ' 文件' : '文件';
+}
+
+function FileIcon({ entry }: { entry: Entry }) {
+  const type = fileType(entry);
+  const Icon = type === 'folder' ? Folder : type === 'spreadsheet' ? FileSpreadsheet
+    : type === 'word' || type === 'pdf' ? FileText : FileOutline;
+  return <span className={'file-icon file-kind-' + type}>
+    <Icon size={type === 'folder' ? 27 : 25} aria-hidden="true" />
+  </span>;
 }
 
 function contentPath(entry:Entry) {
@@ -63,6 +89,11 @@ export default function Files({ client, department, target, startUpload }: {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [smb, setSMB] = useState<SMB>();
   const [filter, setFilter] = useState('');
+  const [typeFilter, setTypeFilter] = useState<FileType | ''>('');
+  const [layout, setLayout] = useState<'list' | 'grid'>('list');
+  const [pageSize, setPageSize] = useState(20);
+  const [departmentExpanded, setDepartmentExpanded] = useState(true);
+  const [rootFolders, setRootFolders] = useState<Crumb[]>([]);
   const [selected, setSelected] = useState(target);
   const [pdf, setPDF] = useState<Entry>();
   const [pdfVersion, setPDFVersion] = useState(0);
@@ -73,7 +104,7 @@ export default function Files({ client, department, target, startUpload }: {
   const pdfPermissions = detail?.file.id === pdf?.id ? detail?.permissions : undefined;
   const [smbSelected, setSMBSelected] = useState<Entry>();
   const [checked, setChecked] = useState<string[]>([]);
-  const fileTable = useRef<HTMLTableElement>(null);
+  const fileList = useRef<HTMLDivElement>(null);
   const [operation, setOperation] = useState<{ action: Action; items: Entry[] }>();
   const [modal, setModal] = useState<CreateAction | null>(startUpload ? 'upload' : null);
   const [revision, setRevision] = useState(0);
@@ -82,17 +113,14 @@ export default function Files({ client, department, target, startUpload }: {
   const [busyDownload, setBusyDownload] = useState(false);
   const parent = crumbs.at(-1)?.id ?? '';
   const needle = useDeferredValue(filter.trim().toLowerCase());
-  const visible = (entries ?? []).filter(row => row.name.toLowerCase().includes(needle));
-  const table = useRows<Entry, SortKey>(visible, 'modifiedAt', compare, 'descending');
+  const visible = (entries ?? []).filter(row => row.name.toLowerCase().includes(needle) &&
+    (!typeFilter || fileType(row) === typeFilter));
+  const table = useRows<Entry, SortKey>(visible, 'modifiedAt', compare, 'descending', pageSize);
   const chosen = visible.filter(row => checked.includes(row.id));
-  const selectedEntry = visible.find(row => row.id === selected);
+  const selectedEntry = (entries ?? []).find(row => row.id === selected);
   const single = chosen.length === 0 ? selectedEntry : undefined;
-  const actionEntries = chosen.length > 0 ? chosen : single ? [single] : [];
   const canCreate = view === 'personal' || view === 'department' || (view === 'smb' && smb?.writable);
-  const canManage = actionEntries.length > 0 && actionEntries.every(item => item.canManage && item.space !== 'smb');
-  const canTransfer = canManage && actionEntries.every(item => item.space === actionEntries[0].space) && view !== 'trash';
-  const canDownload = actionEntries.length > 0 && actionEntries.every(item => !item.deleted && item.kind === 'file' && item.canDownload) &&
-    (actionEntries.length === 1 || actionEntries.every(item => item.space !== 'smb'));
+  const allOnPage = table.rows.length > 0 && table.rows.every(row => checked.includes(row.id));
   const base = rootName(view) + (view === 'department' ? ' / ' + department : '');
 
   useEffect(() => {
@@ -107,7 +135,12 @@ export default function Files({ client, department, target, startUpload }: {
       }).catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
     } else {
       client.json<Entry[]>('/file-center' + query({ view,parent }), { signal:controller.signal }).then(rows => {
-        if (!controller.signal.aborted) { setEntries(rows); setError(''); }
+        if (controller.signal.aborted) return;
+        setEntries(rows);
+        setError('');
+        if (view === 'department' && !parent) {
+          setRootFolders(rows.filter(row => row.kind === 'folder').map(({ id, name }) => ({ id, name })));
+        }
       }).catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
     }
     return () => controller.abort();
@@ -120,7 +153,8 @@ export default function Files({ client, department, target, startUpload }: {
     if (next !== view || nextCrumbs.at(-1)?.id !== crumbs.at(-1)?.id) setEntries(null);
     if (next !== 'smb') setSMB(undefined);
     setView(next); setCrumbs(nextCrumbs); setSelected(undefined); setSMBSelected(undefined); setPDF(undefined);
-    setChecked([]); setFilter(''); setNotice(''); setError(''); table.setPage(1);
+    if (next === 'department') setDepartmentExpanded(true);
+    setChecked([]); setFilter(''); setTypeFilter(''); setNotice(''); setError(''); changePage(1);
   }
 
   async function download(items:Entry[]) {
@@ -133,8 +167,8 @@ export default function Files({ client, department, target, startUpload }: {
     finally { setBusyDownload(false); }
   }
 
-  function openDetails(row:Entry) {
-    setPDF(undefined); setTab('details'); setSelected(row.id);
+  function openDetails(row:Entry, nextTab: DetailTab = 'details') {
+    setPDF(undefined); setTab(nextTab); setSelected(row.id);
 
     setSMBSelected(row.space === 'smb' ? row : undefined);
   }
@@ -155,7 +189,6 @@ export default function Files({ client, department, target, startUpload }: {
     if (row.deleted) { openDetails(row); return; }
     const next = row.space as View;
     navigate(next, [...(view === next && parent === row.parent ? crumbs : []), {id:row.id,name:row.name}]);
-    if (wideDetails) openDetails(row);
   }
   function favorite(row:Entry) {
     void client.json('/file-center/' + row.id + '/favorite',put({favorite:!row.favorite}))
@@ -168,21 +201,83 @@ export default function Files({ client, department, target, startUpload }: {
     refresh(action === 'trash' ? '已移入回收站。' : '已' + operationNames[action] + '。');
   }
 
-  function openOperation(action: Action) {
-    setOperation({ action, items: actionEntries });
+  function changePage(page: number) {
+    table.setPage(page);
+    fileList.current?.scrollTo({ top: 0 });
   }
 
-  const managementActions = <>
-    {view !== 'trash' && <>
-      <button className="button" disabled={!canTransfer} onClick={() => openOperation('move')}><FolderInput size={16} />移动</button>
-      <button className="button" disabled={!canTransfer} onClick={() => openOperation('copy')}><Copy size={16} />复制</button>
-    </>}
-    <button className="button" disabled={!canManage} onClick={() => openOperation(view === 'trash' ? 'restore' : 'trash')}>
-      {view === 'trash' ? '恢复' : <><Trash2 size={16} />删除</>}
-    </button>
-  </>;
+  function sortBy(key: SortKey) {
+    table.sort(key);
+    fileList.current?.scrollTo({ top: 0 });
+  }
+
+  function togglePage(select: boolean) {
+    const ids = table.rows.map(row => row.id);
+    setChecked(current => select ? [...new Set([...current, ...ids])] : current.filter(id => !ids.includes(id)));
+  }
+
+  function checkbox(row: Entry) {
+    return <input type="checkbox" aria-label={'选择 ' + row.name} checked={checked.includes(row.id)} onChange={event => {
+      const select = event.target.checked;
+      setChecked(current => select ? [...current, row.id] : current.filter(id => id !== row.id));
+    }} />;
+  }
+
+  function actions(items: Entry[], close?: () => void) {
+    const canManage = items.length > 0 && items.every(item => item.canManage && item.space !== 'smb');
+    const canTransfer = canManage && items.every(item => item.space === items[0].space);
+    function start(action: Action) {
+      setOperation({ action, items });
+      close?.();
+    }
+    return <>
+      {view !== 'trash' && <>
+        <button className="button" disabled={!canTransfer} onClick={() => start('move')}><FolderInput size={16} />移动</button>
+        <button className="button" disabled={!canTransfer} onClick={() => start('copy')}><Copy size={16} />复制</button>
+      </>}
+      <button className="button" disabled={!canManage} onClick={() => start(view === 'trash' ? 'restore' : 'trash')}>
+        {view === 'trash' ? <><RefreshCw size={16} />恢复</> : <><Trash2 size={16} />删除</>}
+      </button>
+    </>;
+  }
+
+  const canDownloadChosen = chosen.length > 0 && chosen.every(row => !row.deleted && row.kind === 'file' && row.canDownload) &&
+    (chosen.length === 1 || chosen.every(row => row.space !== 'smb'));
+
+  function entryLink(row: Entry) {
+    return <button className="file-link" aria-pressed={row.id === selected} onClick={() => {
+      if (row.kind === 'folder') openFolder(row);
+      else if (row.space !== 'smb' && !row.deleted && isPDF(row.name)) openPDF(row);
+      else openDetails(row);
+    }}><FileIcon entry={row} /><span title={row.name}>{row.name}</span></button>;
+  }
+
+  function rowActions(row: Entry) {
+    return <div className="file-row-actions">
+      {row.kind === 'file' && !row.deleted && row.canDownload && <button className="icon-button" disabled={busyDownload}
+        title="下载" aria-label={'下载 ' + row.name} onClick={() => void download([row])}><Download size={18} /></button>}
+      {row.kind === 'file' && !row.deleted && row.canManage && row.space !== 'smb' && <button className="icon-button"
+        title="共享权限" aria-label={'共享权限 ' + row.name} onClick={() => openDetails(row, 'permissions')}><Share2 size={18} /></button>}
+      <FilePopover label={'更多操作 ' + row.name} trigger={<Ellipsis size={19} aria-hidden="true" />} alignEnd iconOnly>
+        {close => <>
+          <button className="button" onClick={() => { close(); openDetails(row); }}><Info size={16} />查看详情</button>
+          {row.space !== 'smb' && !row.deleted && <button className="button" onClick={() => { close(); favorite(row); }}>
+            <Star size={16} />{row.favorite ? '取消收藏' : '收藏'}
+          </button>}
+          {row.canManage && row.space !== 'smb' && actions([row], close)}
+        </>}
+      </FilePopover>
+    </div>;
+  }
+
+  const folderTrail = crumbs.slice(1);
+  const showListing = view !== 'smb' || smb?.configured;
 
   return <section className="file-center" aria-label="文件工作区">
+    {!pdf && <header className="file-center-banner">
+      <h1>文件中心</h1>
+      <p><Folder size={13} aria-hidden="true" />企业文件统一管理与共享</p>
+    </header>}
     <div className={'file-center-grid' + (selected && (wideDetails || pdf) ? ' with-details' : '') + (pdf ? ' pdf-workspace' : '')}>
       {pdf ? <PDFReader key={pdf.id + ':' + pdfVersion} id={pdf.id} client={client} name={pdf.name}
         description={fileSize(detail?.file.id === pdf.id ? detail.file.size : pdf.size) + ' · ' + displayTime(detail?.file.id === pdf.id ? detail.file.modifiedAt : pdf.modifiedAt)}
@@ -191,92 +286,136 @@ export default function Files({ client, department, target, startUpload }: {
       <aside className="surface file-tree">
         <header className="section-header"><h2>文件导航</h2></header>
         <nav aria-label="文件目录">
-          {views.map(({ id,text,Icon }) => <div className="file-nav-group" key={id}>
-            <button aria-current={view === id ? 'page' : undefined} onClick={() => navigate(id)}>
-              <Icon size={16} />{text}
+          {views.map(({ id, text, Icon }) => <div className="file-nav-group" key={id}>
+            <button className="file-nav-root" aria-current={view === id ? 'page' : undefined}
+              aria-expanded={id === 'department' ? departmentExpanded : undefined}
+              aria-controls={id === 'department' ? 'file-department-tree' : undefined}
+              onClick={() => {
+                if (id === 'department' && view === id) setDepartmentExpanded(expanded => !expanded);
+                else navigate(id);
+              }}><Icon size={19} aria-hidden="true" /><span>{text}</span>
+              {id === 'department' && <ChevronDown className="file-tree-chevron" size={15} aria-hidden="true" />}
             </button>
-            {id === 'department' && view === id && <button className="tree-item" onClick={() => navigate('department')}>
-              <FolderOpen size={16} />{department}
-            </button>}
-            {view === id && (id === 'personal' || id === 'department' || id === 'smb') && crumbs.map((crumb,index) =>
-              <button className="tree-item" key={crumb.id} aria-current={index === crumbs.length - 1 ? 'page' : undefined}
-                onClick={() => navigate(view,crumbs.slice(0,index+1))}><Folder size={15} />{crumb.name}</button>)}
+            {id === 'department' && <div id="file-department-tree" hidden={!departmentExpanded}>
+              <button className="tree-item" onClick={() => navigate('department')}>
+                <FolderOpen size={18} aria-hidden="true" /><span>{department}</span>
+              </button>
+              {rootFolders.map(folder =>
+                <button className="tree-item folder-child" key={folder.id} aria-current={view === 'department' && parent === folder.id ? 'page' : undefined}
+                  onClick={() => navigate('department', [folder])}><FolderOpen size={17} aria-hidden="true" /><span>{folder.name}</span></button>)}
+              {view === 'department' && folderTrail.map((crumb, index) =>
+                <button className="tree-item folder-child" key={crumb.id} aria-current={crumb.id === parent ? 'page' : undefined}
+                  onClick={() => navigate(view, crumbs.slice(0, index + 2))}><FolderOpen size={17} aria-hidden="true" /><span>{crumb.name}</span></button>)}
+            </div>}
+            {view === id && (id === 'personal' || id === 'smb') && crumbs.map((crumb, index) =>
+              <button className="tree-item" key={crumb.id} aria-current={crumb.id === parent ? 'page' : undefined}
+                onClick={() => navigate(view, crumbs.slice(0, index + 1))}><Folder size={17} aria-hidden="true" /><span>{crumb.name}</span></button>)}
           </div>)}
         </nav>
       </aside>
       <div className="surface file-main">
-        <header className="section-header file-header"><div className="breadcrumbs file-breadcrumb">
+        <header className="section-header file-header"><nav className="file-breadcrumb" aria-label="当前文件路径">
           <button className="text-button" onClick={() => navigate(view)}>{base}</button>
-          {crumbs.map((crumb,index) => <span className="inline-icon" key={crumb.id}><ChevronRight size={13} />
+          {crumbs.map((crumb, index) => <span className="inline-icon" key={crumb.id}><ChevronRight size={13} aria-hidden="true" />
             <button className="text-button" aria-current={index === crumbs.length - 1 ? 'page' : undefined}
-              onClick={() => navigate(view,crumbs.slice(0,index+1))}>{crumb.name}</button>
+              onClick={() => navigate(view, crumbs.slice(0, index + 1))}>{crumb.name}</button>
           </span>)}
+        </nav></header>
+        <div className="file-toolbar">
+          <div className="file-toolbar-group file-primary-actions">
+            {canCreate && <>
+              <button className="button primary" onClick={() => setModal('upload')}><Upload size={18} aria-hidden="true" />上传文件</button>
+              <button className="button" onClick={() => setModal('folder')}><FolderPlus size={18} aria-hidden="true" />新建文件夹</button>
+            </>}
+            <FilePopover label={chosen.length ? '批量操作，已选 ' + chosen.length + ' 项' : '批量操作'}
+              trigger={<><Ellipsis size={16} aria-hidden="true" />批量操作{chosen.length > 0 && '（' + chosen.length + '）'}<ChevronDown size={13} aria-hidden="true" /></>}>
+              {close => <>
+                {chosen.length === 0 && <small className="file-popover-note">请先勾选文件或文件夹</small>}
+                <button className="button" disabled={!canDownloadChosen || busyDownload} onClick={() => { close(); void download(chosen); }}>
+                  <Download size={16} />下载所选
+                </button>
+                {actions(chosen, close)}
+                {chosen.length > 0 && <button className="button" onClick={() => {
+                  close();
+                  const focus = fileList.current?.querySelector<HTMLInputElement>('input:checked');
+                  setChecked([]);
+                  focus?.focus({ preventScroll: true });
+                }}><X size={16} />取消选择</button>}
+              </>}
+            </FilePopover>
+          </div>
+          <div className="file-toolbar-group file-toolbar-search">
+            <SearchInput label="按文件名搜索" value={filter} onChange={value => { setFilter(value); setChecked([]); changePage(1); }}
+              placeholder="在当前目录搜索" />
+            <FilePopover label={typeFilter ? '筛选，当前类型 ' + typeLabels[typeFilter] : '筛选'}
+              trigger={<><Filter size={18} aria-hidden="true" />筛选{typeFilter && <span className="file-filter-dot" aria-hidden="true" />}</>}>
+              {close => <>
+                <span className="file-popover-note">文件类型</span>
+                {(['', ...Object.keys(typeLabels)] as (FileType | '')[]).map(type =>
+                  <button key={type} className="button" aria-pressed={typeFilter === type}
+                    onClick={() => { setTypeFilter(type); setChecked([]); changePage(1); close(); }}>{type ? typeLabels[type] : '全部类型'}</button>)}
+                <button className="button file-filter-refresh" onClick={() => { close(); refresh(''); }}><RefreshCw size={16} />刷新目录</button>
+              </>}
+            </FilePopover>
+          </div>
+          <div className="file-toolbar-group file-layout-toggle" role="group" aria-label="文件显示方式">
+            <button type="button" className="icon-button" aria-label="列表视图" title="列表视图" aria-pressed={layout === 'list'}
+              onClick={() => { setLayout('list'); fileList.current?.scrollTo({ top: 0 }); }}><List size={19} aria-hidden="true" /></button>
+            <button type="button" className="icon-button" aria-label="网格视图" title="网格视图" aria-pressed={layout === 'grid'}
+              onClick={() => { setLayout('grid'); fileList.current?.scrollTo({ top: 0 }); }}><LayoutGrid size={18} aria-hidden="true" /></button>
+          </div>
         </div>
-          {canCreate && <div className="toolbar push-end">
-            <button className="button primary" onClick={() => setModal('upload')}><Upload size={16} />上传文件</button>
-            <button className="button" onClick={() => setModal('folder')}><FolderPlus size={16} />新建文件夹</button>
-          </div>}
-        </header>
-        <div className="toolbar pane-inset">
-          <SearchInput label="按文件名搜索" value={filter} onChange={value => { setFilter(value); setChecked([]); table.setPage(1); }}
-            placeholder="搜索当前目录或视图" />
-          <button className="button" onClick={() => refresh('')}>刷新</button>
+        {(notice || error) && <div className="file-feedback">{notice && <Notice tone="success">{notice}</Notice>}{error && <Notice>{error}</Notice>}</div>}
+        {view === 'smb' && smb?.limited && <div className="file-feedback"><Notice tone="info">目录最多显示 500 项。</Notice></div>}
+        <div className="file-scroll-area" ref={fileList}>
+          {showListing && layout === 'list' && <div className="file-table-wrap"><table aria-label={view === 'department' ? '部门文件' : '文件列表'}>
+            <colgroup><col className="file-col-select" /><col /><col className="file-col-type" /><col className="file-col-size" />
+              <col className="file-col-actor" /><col className="file-col-date" /><col className="file-col-actions" /></colgroup>
+            <thead><tr>
+              <th scope="col"><input type="checkbox" aria-label="全选当前页" disabled={table.rows.length === 0}
+                checked={allOnPage} onChange={event => togglePage(event.target.checked)} /></th>
+              <SortHeading order={table.order('name')} onClick={() => sortBy('name')}>名称</SortHeading>
+              <SortHeading order={table.order('kind')} onClick={() => sortBy('kind')}>类型</SortHeading>
+              <SortHeading order={table.order('size')} onClick={() => sortBy('size')}>大小</SortHeading>
+              <th scope="col">修改人</th>
+              <SortHeading order={table.order('modifiedAt')} onClick={() => sortBy('modifiedAt')}>修改时间</SortHeading>
+              <th scope="col">操作</th>
+            </tr></thead>
+            <tbody>{table.rows.map(row => <tr key={row.id} className={row.id === selected ? 'selected-row' : undefined}>
+              <td>{checkbox(row)}</td><td>{entryLink(row)}</td><td>{entryType(row)}</td>
+              <td>{row.kind === 'folder' ? '—' : fileSize(row.size)}</td>
+              <td><span className="file-actor" title={row.modifiedBy}>{row.modifiedBy || '—'}</span></td>
+              <td>{listTime.format(new Date(row.modifiedAt))}</td><td>{rowActions(row)}</td>
+            </tr>)}</tbody>
+          </table></div>}
+          {showListing && layout === 'grid' && table.rows.length > 0 && <>
+            <label className="file-card-select"><input type="checkbox" checked={allOnPage}
+              onChange={event => togglePage(event.target.checked)} />全选当前页</label>
+            <ul className="file-cards" aria-label="文件列表">
+              {table.rows.map(row => <li key={row.id} className={row.id === selected ? 'selected-row' : undefined}>
+                <div className="file-card-tools">{checkbox(row)}{rowActions(row)}</div>
+                {entryLink(row)}
+                <small>{entryType(row)}{row.kind === 'file' && ' · ' + fileSize(row.size)}</small>
+              </li>)}
+            </ul>
+          </>}
+          {view === 'smb' && smb?.configured === false && <Empty>当前部门尚未配置 SMB 映射</Empty>}
+          {!entries && !error && <Empty loading>正在读取目录…</Empty>}
+          {entries && visible.length === 0 && showListing && <Empty>
+            {needle || typeFilter ? '未找到匹配的文件或文件夹' : crumbs.length ? '此文件夹为空' : '此视图暂无文件'}
+          </Empty>}
         </div>
-        {(notice || error) && <div className="pane-inset">{notice && <Notice tone="success">{notice}</Notice>}{error && <Notice>{error}</Notice>}</div>}
-        {view === 'smb' && smb?.configured === false && <Empty>当前部门尚未配置 SMB 映射</Empty>}
-        {view === 'smb' && smb?.limited && <div className="pane-inset"><Notice tone="info">目录最多显示 500 项。</Notice></div>}
-        {chosen.length > 0 && <div className="toolbar pane-inset selection-bar" role="region" aria-label="文件批量操作">
-          <strong role="status">已选 {chosen.length} 项</strong>
-          <button className="button" disabled={!canDownload || busyDownload} onClick={() => void download(chosen)}>
-            <Download size={16} />下载所选
-          </button>
-          {managementActions}
-          <button className="text-button push-end" onClick={() => {
-            const focus = fileTable.current?.querySelector<HTMLInputElement>('tbody input:checked')
-              ?? fileTable.current?.closest('.file-main')?.querySelector<HTMLInputElement>('input[type=search]');
-            setChecked([]);
-            focus?.focus({ preventScroll: true });
-          }}>取消选择</button>
-        </div>}
-        {(view !== 'smb' || smb?.configured) && <div className="table-scroll"><table ref={fileTable} aria-label={view === 'department' ? '部门文件' : '文件列表'}>
-          <thead><tr>
-            <th><input type="checkbox" aria-label="全选当前页" disabled={table.rows.length === 0}
-              checked={table.rows.length > 0 && table.rows.every(row => checked.includes(row.id))}
-              onChange={event => {
-                const ids = table.rows.map(row => row.id);
-                setChecked(current => event.target.checked ? [...new Set([...current,...ids])] : current.filter(id => !ids.includes(id)));
-              }} /></th>
-            <SortHeading order={table.order('name')} onClick={() => table.sort('name')}>名称</SortHeading>
-            <SortHeading order={table.order('kind')} onClick={() => table.sort('kind')}>类型</SortHeading>
-            <SortHeading numeric order={table.order('size')} onClick={() => table.sort('size')}>大小</SortHeading>
-            <th scope="col">修改人</th>
-            <SortHeading order={table.order('modifiedAt')} onClick={() => table.sort('modifiedAt')}>修改时间</SortHeading>
-            <th scope="col">操作</th>
-          </tr></thead>
-          <tbody>{table.rows.map(row => <tr key={row.id} className={row.id === selected ? 'selected-row' : undefined}>
-            <td><input type="checkbox" aria-label={'选择 ' + row.name} checked={checked.includes(row.id)} onChange={() =>
-              setChecked(current => current.includes(row.id) ? current.filter(id => id !== row.id) : [...current,row.id])} /></td>
-            <td><button className="file-link" aria-pressed={row.id === selected} onClick={() => row.kind === 'folder' ? openFolder(row) : row.space !== 'smb' && !row.deleted && isPDF(row.name) ? openPDF(row) : openDetails(row)}>
-              <FileIcon entry={row} /><span title={row.name}>{row.name}</span></button></td>
-            <td>{entryType(row)}</td><td className="number">{row.kind === 'folder' ? '—' : fileSize(row.size)}</td>
-            <td><span className="file-actor" title={row.modifiedBy}>{row.modifiedBy || '—'}</span></td><td>{displayTime(row.modifiedAt)}</td>
-            <td><div className="file-row-actions">
-              <button className="icon-button" aria-label={'查看详情 ' + row.name} title="查看详情" onClick={() => openDetails(row)}><Info size={16} /></button>
-              {row.space !== 'smb' && !row.deleted && <button className="icon-button" aria-label={(row.favorite ? '取消收藏 ' : '收藏 ') + row.name}
-                aria-pressed={row.favorite} title={row.favorite ? '取消收藏' : '收藏'} onClick={() => favorite(row)}><Star size={16} /></button>}
-            </div></td>
-          </tr>)}</tbody>
-        </table></div>}
-        {!entries && !error && <Empty loading>正在读取目录…</Empty>}
-        {entries && visible.length === 0 && (view !== 'smb' || smb?.configured) && <Empty>{needle ? '未找到匹配的文件或文件夹' : crumbs.length ? '此文件夹为空' : '此视图暂无文件'}</Empty>}
-        {entries && (view !== 'smb' || smb?.configured) && <PageControls page={table.page} onPage={table.setPage} canNext={table.canNext}>
-          共 {visible.length} 项
-        </PageControls>}
+        {entries && showListing && <PageControls page={table.page} onPage={changePage} canNext={table.canNext} plainNumber
+          settings={<label className="file-page-size">每页
+            <select aria-label="每页显示条数" value={pageSize} onChange={event => { setPageSize(Number(event.target.value)); changePage(1); }}>
+              {[20, 50, 100].map(size => <option key={size} value={size}>{size} 条</option>)}
+            </select>
+          </label>}>共 {visible.length} 项</PageControls>}
       </div></>}
       {selected && <FileDetails key={view + ':' + selected} client={client} id={selected} external={smbSelected} department={department}
         close={closeDetail} revision={revision} tab={tab} onTab={setTab} updateDetail={setDetail}
         auditRevision={auditRevision} previewPDF={(row, version) => openPDF(row, version, true)}
-        pdfVersion={pdfVersion} previewing={!!pdf} drawer={!wideDetails && !pdf} actions={!pdf && single && managementActions} reload={refresh} refreshDocument={refreshDocument} download={row => void download([row])} />}
+        pdfVersion={pdfVersion} previewing={!!pdf} drawer={!wideDetails && !pdf} actions={!pdf && single && actions([single])} reload={refresh} refreshDocument={refreshDocument} download={row => void download([row])} />}
     </div>
     {modal === 'upload' && <CreateDialog kind="file" client={client} view={view} parent={parent} close={() => setModal(null)}
       done={() => { setModal(null); setFilter(''); table.setPage(1); refresh('文件已上传。'); }} />}
