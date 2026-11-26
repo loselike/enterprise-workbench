@@ -18,3 +18,12 @@ sql:
         out: "internal/cases/store"
         sql_package: "pgx/v5"
         omit_unused_structs: true
+  - engine: "postgresql"
+    schema: "migrations"
+    queries: "internal/performance/store/queries"
+    gen:
+      go:
+        package: "store"
+        out: "internal/performance/store"
+        sql_package: "pgx/v5"
+        omit_unused_structs: true

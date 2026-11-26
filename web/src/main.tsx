@@ -113,7 +113,7 @@ function App() {
           {module === 'messages' && <Messaging client={client} identity={identity.name} department={department} target={destination.item} />}
           {module === 'files' && <Files client={client} department={department} target={destination.item} startUpload={destination.view === 'files-upload'} />}
           {module === 'cases' && <Casework client={client} department={identity.department} target={destination.item} initialView={destination.view} />}
-          {module === 'performance' && <Performance client={client} initialView={destination.view} />}
+          {module === 'performance' && <Performance client={client} department={department} initialView={destination.view} />}
         </Suspense>
       </main>
       {dialog === 'search' && <WorkspaceSearch client={client} close={() => setDialog(null)} navigate={navigate} />}
