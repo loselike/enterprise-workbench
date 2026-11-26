@@ -83,6 +83,12 @@ function App() {
             <Icon size={18} aria-hidden="true" /><span>{title}</span>
           </button>)}
         </nav>
+        {(identity.systemAdmin || identity.auditReader) && <nav aria-label="管理工具" className="main-navigation admin-navigation">
+          <button aria-current={module === 'admin' ? 'page' : undefined}
+            onClick={() => { if (module !== 'admin') navigate({ module: 'admin' }); }}>
+            <Settings size={18} aria-hidden="true" /><span>系统管理</span>
+          </button>
+        </nav>}
         <div className="sidebar-footer"><span className="environment-dot" />试运行 · 合成数据</div>
       </aside>
       <header className="topbar">
@@ -101,10 +107,6 @@ function App() {
               <ChevronDown size={14} aria-hidden="true" />
             </summary>
             <div className="profile-menu"><strong>{identity.name}</strong><small>{department}</small>
-              {(identity.systemAdmin || identity.auditReader) && <button className="button" onClick={event => {
-                event.currentTarget.closest('details')?.removeAttribute('open');
-                navigate({ module: 'admin' });
-              }}><Settings size={15} />系统管理</button>}
               <button className="button" onClick={() => {
                 setDialog(null);
                 setDestination({ module: 'home' });

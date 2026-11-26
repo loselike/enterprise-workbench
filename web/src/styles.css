@@ -57,6 +57,7 @@ button:disabled { cursor: default; opacity: .5; }
 }
 .main-navigation button:hover { background: #253b61; color: #fff; }
 .main-navigation button[aria-current] { background: var(--primary); color: #fff; font-weight: 660; box-shadow: inset 3px 0 #78aafe; }
+.admin-navigation { margin-top: 5px; }
 .sidebar-footer { margin-top: auto; border-top: 1px solid #ffffff23; padding: 14px 8px 2px; color: #bfcde5; font-size: 12px; }
 .environment-dot { display: inline-block; vertical-align: 1px; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: #f3bd62; }
 
@@ -307,6 +308,8 @@ tbody td.reference { font-weight: 610; }
   .main-navigation { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; margin-top: 4px; }
   .main-navigation button { padding: 0 5px; justify-content: center; min-height: 34px; gap: 4px; font-size: 12px; white-space: nowrap; }
   .main-navigation button svg { width: 15px; }
+  .admin-navigation { grid-template-columns: minmax(0, 1fr); }
+  .admin-navigation button { justify-content: flex-start; }
   .sidebar-footer { display: none; }
   .topbar { grid-column: 1; grid-row: 2; grid-template-columns: minmax(0, 1fr) auto; min-height: 48px; padding-inline: 10px; }
   .topbar > .breadcrumbs { display: none; }
