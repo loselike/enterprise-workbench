@@ -212,7 +212,7 @@ func (s service) formalSignIn(w http.ResponseWriter, req *http.Request) {
 		formalRejected(w)
 	default:
 		writeBrowserSession(w, secret, expires, int(formalSessionTTL.Seconds()), true)
-		replyIdentity(w, user, account, true, row.MustChangePassword)
+		s.replyIdentity(w, user, account, row.MustChangePassword)
 	}
 }
 
