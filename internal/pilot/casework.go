@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -11,6 +12,7 @@ import (
 	"github.com/xuri/excelize/v2"
 
 	"workbench.local/workbench/internal/cases"
+	"workbench.local/workbench/internal/cases/store"
 )
 
 type caseRow struct {
@@ -166,6 +168,8 @@ func (s service) importCases(w http.ResponseWriter, req *http.Request, user case
 			return
 		}
 	}
+	// Match the import center's locking order for overlapping serials.
+	slices.SortFunc(rows, func(a, b importRow) int { return strings.Compare(a.Serial, b.Serial) })
 	ctx := req.Context()
 	batch := "PILOT-BATCH-" + newUUID().String()
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
@@ -180,6 +184,11 @@ func (s service) importCases(w http.ResponseWriter, req *http.Request, user case
 				newUUID().String(), batch, row.ID, row.Serial, user.Department); err != nil {
 				return err
 			}
+		}
+		if err := store.New(tx).RecordLegacyImport(ctx, store.RecordLegacyImportParams{
+			ID: batch, ScopeKey: user.Department, Actor: user.Name, Total: int32(len(rows)),
+		}); err != nil {
+			return err
 		}
 		return audit(ctx, tx, user, "case_import", batch)
 	})

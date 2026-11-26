@@ -233,10 +233,6 @@ tbody td.reference { font-weight: 610; }
 .timeline-icon { position: relative; z-index: 1; display: grid; place-items: center; width: 23px; height: 23px; border-radius: 50%; background: #e8f0ff; color: #204d9e; }
 .timeline time, .timeline small { display: block; color: var(--quiet); font-size: 12px; overflow-wrap: anywhere; }
 .timeline p { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 2px 0 3px; font-size: 13px; }
-.import-body { display: grid; gap: 10px; }
-.upload-target { display: grid; gap: 6px; justify-items: center; text-align: center; padding: 17px; border: 1px dashed #9ab4e1; border-radius: 8px; background: #f6f9ff; cursor: pointer; overflow-wrap: anywhere; }
-.upload-target:hover { border-color: var(--primary); }
-.upload-target input { max-width: 100%; padding-top: 6px; }
 .summary-strip { margin: 0 var(--space) 10px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 8px; background: #f8faff; }
 .metric { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 11px; }
 .metric:not(:last-child) { border-right: 1px solid var(--border); }
