@@ -425,3 +425,35 @@ tbody td.reference { font-weight: var(--weight-semibold); }
 .login-captcha input { flex: 1; min-width: 0; }
 .login-captcha img { display: block; width: 106px; height: 38px; border-radius: 6px; }
 .password-required { min-height: 100vh; }
+
+.environment-dot.formal-dot { background: #28cc76; }
+.department-notifications { position: relative; }
+.notification-count {
+  position: absolute; top: 0; right: 1px; min-width: 17px; height: 17px; padding-inline: 3px;
+  display: grid; place-items: center; border-radius: 9px; border: 1px solid #fff;
+  background: #ee243d; color: #fff; font-size: 10px; font-weight: var(--weight-bold); line-height: 1;
+}
+@media (min-width: 761px) {
+  .workspace-home { grid-template-rows: 59px minmax(0, 1fr); }
+  .workspace-home .main { padding: 16px 21px 30px; background: #f3f5f9; }
+  .workspace-home .sidebar { padding: 25px 13px 15px; background: linear-gradient(135deg, #172e50, #142641 68%); }
+  .workspace-home .brand { padding-bottom: 28px; }
+  .workspace-home .home-navigation, .workspace-home .main-navigation button {
+    min-height: 46px; border-radius: 9px; font-size: .9375rem; font-weight: var(--weight-semibold);
+  }
+  .workspace-home .home-navigation + .main-navigation { margin-top: 6px; }
+  .workspace-home .topbar { grid-template-columns: minmax(115px, 1fr) minmax(200px, 446px) minmax(150px, 1fr); }
+  .workspace-home .breadcrumbs, .workspace-home .profile-name strong { font-size: .9375rem; }
+  .workspace-home .global-search { min-height: 38px; border-color: #e0e7f2; background: #f5f7fb; }
+  .workspace-home .global-search kbd { margin-inline-start: 0; }
+  .workspace-home .top-actions { gap: 14px; }
+  .workspace-home .profile-avatar { width: 36px; height: 36px; background: #e5edff; color: #174bd0; }
+}
+@media (min-width: 1151px) {
+  .workspace-home { grid-template-columns: 216px minmax(0, 1fr); }
+  .workspace-home .brand-icon { width: 37px; height: 37px; }
+}
+
+@media (max-height: 820px) and (min-width: 980px) {
+  .workspace-home .main { padding-bottom: 18px; }
+}

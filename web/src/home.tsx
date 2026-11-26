@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, ChevronDown, ChevronRight, ClipboardList, Coins,
-  FileClock, FileText, FileUp, FolderOpen, Layers3, Megaphone, MessageSquare, Upload, UserRound, Wallet } from 'lucide-react';
+import { ArrowRight, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, ChevronRight, ClipboardList, Coins,
+  FileClock, FileText, FileUp, FolderOpen, Layers3, Megaphone, MessageSquare, MessagesSquare, Upload, UserRound, Wallet } from 'lucide-react';
 import { displayTime, errorText, money, type Client } from './api';
 import type { Destination } from './main';
 import { Notice, Tabs } from './ui';
@@ -17,11 +17,11 @@ type Link = { title: string; icon: Icon; color: string; destination: Destination
 type Navigate = (destination: Destination) => void;
 
 const modules = [
-  { title: '即时通讯', description: '会话与通讯录', icon: MessageSquare, color: 'blue', destination: { module: 'messages' } },
-  { title: '文件共享', description: '目录与在线预览', icon: FolderOpen, color: 'teal', destination: { module: 'files' } },
-  { title: '案件管理', description: '导入、分案与追溯', icon: BriefcaseBusiness, color: 'gold', destination: { module: 'cases' } },
-  { title: '业绩管理', description: '回款与佣金结算', icon: ChartNoAxesColumnIncreasing, color: 'purple', destination: { module: 'performance' } },
-] satisfies (Link & { description: string })[];
+  { title: '即时通讯', icon: MessageSquare, color: 'blue', destination: { module: 'messages' } },
+  { title: '文件共享', icon: FolderOpen, color: 'teal', destination: { module: 'files' } },
+  { title: '案件管理', icon: BriefcaseBusiness, color: 'gold', destination: { module: 'cases' } },
+  { title: '业绩管理', icon: ChartNoAxesColumnIncreasing, color: 'purple', destination: { module: 'performance' } },
+] satisfies Link[];
 
 const shortcuts = [
   { title: '案件导入', icon: FileUp, color: 'blue', destination: { module: 'cases', view: 'cases-import' } },
@@ -76,41 +76,19 @@ export default function Home({ client, name, department, month, onMonth, navigat
   }
 
   return <div className="dashboard">
-    <section className="dashboard-welcome surface" aria-labelledby="home-welcome">
-      <h2 id="home-welcome">你好，{name}</h2>
-      <p className="dashboard-date"><CalendarDays size={15} aria-hidden="true" />{calendar.format(new Date())}</p>
-      <p className="dashboard-department">{department}</p>
-      <label className="inline-field dashboard-month push-end">业绩数据月
-        <input type="month" min="1900-01" max="9999-12" value={month} onChange={event => onMonth(event.target.value)} />
-      </label>
+    <section className="dashboard-welcome" aria-labelledby="home-welcome">
+      <p className="dashboard-date"><CalendarDays size={16} aria-hidden="true" />{calendar.format(new Date())}</p>
+      <h2 id="home-welcome">你好，{name} <span aria-hidden="true">👋</span></h2>
+      <p className="dashboard-department"><span>{department}</span><span>今天是高效协作的一天</span></p>
     </section>
 
-    <div className="dashboard-columns">
-      <TaskPanel pending={pending} navigate={open} />
-      <section className="surface dashboard-panel" aria-labelledby="home-shortcuts">
-        <header className="section-header"><h2 id="home-shortcuts">快捷操作</h2>
-          <details className="dashboard-module-menu push-end">
-            <summary className="button">全部模块<ChevronDown size={14} aria-hidden="true" /></summary>
-            <nav aria-label="四大业务模块快捷入口" className="dashboard-modules">
-              {modules.map(({ title, description, icon: Icon, color, destination }) => <button className="dashboard-module" key={title} onClick={() => open(destination)}>
-                <span className={'dashboard-icon ' + color}><Icon size={17} aria-hidden="true" /></span>
-                <span className="dashboard-action-copy"><strong>{title}</strong><small>{description}</small></span>
-                <ChevronRight size={15} className="dashboard-arrow" aria-hidden="true" />
-              </button>)}
-            </nav>
-          </details>
-        </header>
-        <div className="dashboard-actions">
-          {shortcuts.map(({ title, icon: Icon, color, destination }) => <button key={title} onClick={() => open(destination)}>
-            <span className={'dashboard-icon ' + color}><Icon size={17} aria-hidden="true" /></span>
-            <span>{title}</span>
-          </button>)}
-        </div>
-      </section>
-    </div>
-
     <section className="surface dashboard-panel dashboard-overview" aria-labelledby="home-overview">
-      <header className="section-header"><h2 id="home-overview">业务概览</h2></header>
+      <header className="section-header">
+        <h2 id="home-overview">业务概览</h2>
+        <label className="inline-field dashboard-month push-end">业务数据月
+          <input type="month" min="1900-01" max="9999-12" value={month} onChange={event => onMonth(event.target.value)} />
+        </label>
+      </header>
       <div className="dashboard-stats">
         <Metric icon={BriefcaseBusiness} label="案件总数" color="blue" value={cases.data?.total} error={cases.error}
           scope="当前部门" choose={() => open({ module: 'cases' })} />
@@ -127,7 +105,29 @@ export default function Home({ client, name, department, month, onMonth, navigat
       </div>}
     </section>
 
-    <ActivityPanel client={client} navigate={open} />
+    <div className="dashboard-columns">
+      <div className="dashboard-primary-column">
+        <section className="surface dashboard-panel dashboard-frequent" aria-labelledby="home-modules">
+          <header className="section-header"><h2 id="home-modules">常用功能</h2></header>
+          <nav aria-label="四大业务模块快捷入口" className="dashboard-modules">
+            {modules.map(({ title, icon: Icon, color, destination }) => <button type="button" key={title} onClick={() => open(destination)}>
+              <span className={'dashboard-icon ' + color}><Icon size={22} aria-hidden="true" /></span><span>{title}</span>
+            </button>)}
+          </nav>
+        </section>
+        <TaskPanel pending={pending} navigate={open} />
+      </div>
+      <ActivityPanel client={client} navigate={open} />
+    </div>
+
+    <section className="surface dashboard-panel dashboard-shortcuts" aria-labelledby="home-shortcuts">
+      <header className="section-header"><h2 id="home-shortcuts">快捷操作</h2></header>
+      <div className="dashboard-actions">
+        {shortcuts.map(({ title, icon: Icon, color, destination }) => <button type="button" key={title} onClick={() => open(destination)}>
+          <span className={'dashboard-icon ' + color}><Icon size={22} aria-hidden="true" /></span><span>{title}</span>
+        </button>)}
+      </div>
+    </section>
   </div>;
 }
 
@@ -135,19 +135,22 @@ function Metric({ icon: Icon, label, value, scope, color, error, choose }: {
   icon: Icon; label: string; value?: string | number; scope: string; color: string; error?: string; choose: () => void;
 }) {
   const text = typeof value === 'number' ? countFormat.format(value) : value;
-  return <button className="dashboard-stat" type="button" onClick={choose}>
-    <span className="dashboard-stat-top"><span className={'dashboard-icon ' + color}><Icon size={15} aria-hidden="true" /></span>
-      <span>{label}</span><ChevronRight className="dashboard-arrow" size={15} aria-hidden="true" /></span>
-    <strong className={error || !text || text === '暂无数据' || text === '请选择数据月' ? 'dashboard-metric-state' : undefined}>
-      {error ? '读取失败' : text ?? '读取中…'}</strong>
-    <small>{scope}</small>
+  return <button className={'dashboard-stat ' + color} type="button" onClick={choose}>
+    <span className={'dashboard-icon ' + color}><Icon size={23} aria-hidden="true" /></span>
+    <span className="dashboard-stat-copy">
+      <span>{label}</span>
+      <strong className={error || !text || text === '暂无数据' || text === '请选择数据月' ? 'dashboard-metric-state' : undefined}>
+        {error ? '读取失败' : text ?? '读取中…'}</strong>
+      <small>{scope}</small>
+    </span>
+    <Icon className="dashboard-stat-decoration" size={81} strokeWidth={1.35} aria-hidden="true" />
   </button>;
 }
 
 function TaskPanel({ pending, navigate }: { pending: Read<PendingCases>; navigate: Navigate }) {
   const [tab, setTab] = useState<typeof taskTabs[number]['id']>('department');
   const rows = pending.data?.rows.slice(0, 3) ?? [];
-  return <section className="surface dashboard-panel" aria-labelledby="home-tasks">
+  return <section className="surface dashboard-panel dashboard-tasks" aria-labelledby="home-tasks">
     <header className="section-header"><h2 id="home-tasks">待处理</h2>
       {tab === 'department' && <PanelLink label="进入分案队列" choose={() => navigate(pendingDestination)} />}
     </header>
@@ -179,7 +182,7 @@ function ActivityPanel({ client, navigate }: { client: Client; navigate: Navigat
   }));
   const state = tab === 'files' ? files : messages;
 
-  return <section className="surface dashboard-panel" aria-labelledby="home-activity">
+  return <section className="surface dashboard-panel dashboard-feed" aria-labelledby="home-activity">
     <header className="section-header"><h2 id="home-activity">工作动态</h2>
       {tab === 'messages' && <PanelLink label="进入会话" choose={() => navigate({ module: 'messages' })} />}
       {tab === 'files' && <PanelLink label="浏览文件" choose={() => navigate({ module: 'files' })} />}
@@ -189,7 +192,7 @@ function ActivityPanel({ client, navigate }: { client: Client; navigate: Navigat
       {tab === 'notices' ? <State icon={Megaphone}>公司公告待接入</State>
         : state.error ? <PanelError message={state.error} retry={state.retry} />
           : !rows ? <State icon={tab === 'files' ? FileText : MessageSquare}>正在读取…</State>
-            : rows.length === 0 ? <State icon={tab === 'files' ? FileText : MessageSquare}>{tab === 'files' ? '暂无部门上传文件' : '暂无部门消息'}</State>
+            : rows.length === 0 ? <State icon={tab === 'files' ? FileText : MessagesSquare}>{tab === 'files' ? '暂无部门上传文件' : '暂无部门消息'}</State>
               : <ul className="dashboard-activity">{rows.map(({ id, title, subtitle, icon: Icon, createdAt }) => <li key={id}>
                 <button onClick={() => navigate({ module: tab, item: id })}>
                   <span className={'dashboard-icon ' + (tab === 'files' ? 'teal' : 'blue')}><Icon size={15} aria-hidden="true" /></span>
@@ -210,5 +213,5 @@ function PanelError({ message, retry }: { message: string; retry: () => void }) 
 }
 
 function State({ icon: Icon, children }: { icon: Icon; children: string }) {
-  return <p className="dashboard-status" role="status"><Icon size={17} aria-hidden="true" />{children}</p>;
+  return <p className="dashboard-status" role="status"><span className="dashboard-status-icon"><Icon aria-hidden="true" /></span>{children}</p>;
 }
