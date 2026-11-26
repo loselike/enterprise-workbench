@@ -52,7 +52,7 @@ ssh 47 "sed -n 's/^WB_DEMO_TEAM_A_TOKEN=//p' /opt/enterprise-workbench/.env"
 
 同部门第二个访问码的键为 `WB_DEMO_TEAM_A_SECOND_TOKEN`，另一个部门的键为 `WB_DEMO_TEAM_B_TOKEN`。访问码由服务器为本次试运行随机生成。
 
-已部署的测试数据库升级时，先备份数据库，再按顺序执行尚未应用的 `migrations/0003_chat.sql` 、`migrations/0004_directory.sql` 、`migrations/0005_file_center.sql` 、`migrations/0006_file_documents.sql` 、`migrations/0007_case_assignment.sql`、`migrations/0008_case_import_center.sql`、`migrations/0009_performance_rules.sql` 和 `migrations/0010_performance_settlement.sql`。新建 Compose 数据库会按顺序初始化全部迁移。
+已部署的测试数据库升级时，先备份数据库，再按顺序执行尚未应用的 `migrations/0003_chat.sql` 、`migrations/0004_directory.sql` 、`migrations/0005_file_center.sql` 、`migrations/0006_file_documents.sql` 、`migrations/0007_case_assignment.sql`、`migrations/0008_case_import_center.sql`、`migrations/0009_performance_rules.sql`、`migrations/0010_performance_settlement.sql` 和 `migrations/0011_system_administration.sql`。新建 Compose 数据库会按顺序初始化全部迁移。
 
 ## 本地运行
 
@@ -71,6 +71,7 @@ psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0007_case_assignment.sq
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0008_case_import_center.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0009_performance_rules.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0010_performance_settlement.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0011_system_administration.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f testdata/pilot_seed.sql
 WB_DEMO_PORT=18147 go run ./cmd/workbench
 ```

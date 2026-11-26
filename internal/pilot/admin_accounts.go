@@ -1,0 +1,195 @@
+package pilot
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"workbench.local/workbench/internal/admin/store"
+	"workbench.local/workbench/internal/cases"
+)
+
+const adminPageSize = 12
+
+type accountState struct {
+	Enabled bool     `json:"enabled"`
+	Roles   []string `json:"roles"`
+}
+
+type managedAccount struct {
+	Code        string `json:"code"`
+	Name        string `json:"name"`
+	Job         string `json:"job"`
+	Revision    int32  `json:"revision"`
+	SystemAdmin bool   `json:"systemAdmin"`
+	AuditReader bool   `json:"auditReader"`
+	Editable    bool   `json:"editable"`
+	accountState
+}
+
+func accountView(row store.ListManagedAccountsRow, actorCode string) managedAccount {
+	roles := []string{}
+	if row.CommunicationAdmin {
+		roles = append(roles, "communication")
+	}
+	if row.PerformanceRuleAdmin {
+		roles = append(roles, "performanceRules")
+	}
+	if row.PerformanceSettlementAdmin {
+		roles = append(roles, "settlement")
+	}
+	return managedAccount{
+		Code: row.Code, Name: row.Name, Job: row.Job, Revision: row.AccountRevision,
+		SystemAdmin: row.SystemAdmin, AuditReader: row.AuditReader,
+		Editable:     row.Code != actorCode && !row.SystemAdmin,
+		accountState: accountState{Enabled: row.AccountEnabled, Roles: roles},
+	}
+}
+
+func (s service) listAdminAccounts(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	account := accountAccess(req.Context())
+	if !account.SystemAdmin {
+		failure(w, http.StatusForbidden, "账号管理仅向本部门系统管理员开放")
+		return
+	}
+	offset, ok := assignmentPage(w, req, adminPageSize)
+	if !ok {
+		return
+	}
+	query := req.URL.Query()
+	keyword := strings.TrimSpace(query.Get("q"))
+	var enabled pgtype.Bool
+	switch query.Get("status") {
+	case "enabled":
+		enabled = pgtype.Bool{Bool: true, Valid: true}
+	case "disabled":
+		enabled = pgtype.Bool{Bool: false, Valid: true}
+	case "":
+	default:
+		failure(w, http.StatusBadRequest, "请选择有效的账号状态")
+		return
+	}
+	if len(keyword) > 160 {
+		failure(w, http.StatusBadRequest, "请缩短搜索条件")
+		return
+	}
+	rows, err := store.New(s.db).ListManagedAccounts(req.Context(), store.ListManagedAccountsParams{
+		Department: user.Department, Enabled: enabled, Keyword: keyword, StartAt: offset,
+	})
+	if err != nil {
+		unavailable(w, "list managed accounts")
+		return
+	}
+	items := make([]managedAccount, 0, min(adminPageSize, len(rows)))
+	for _, row := range rows[:min(adminPageSize, len(rows))] {
+		items = append(items, accountView(row, account.Code))
+	}
+	reply(w, http.StatusOK, map[string]any{"items": items, "hasNext": len(rows) > adminPageSize})
+}
+
+var (
+	errAccountProtected = errors.New("protected account")
+	errAccountRevision  = errors.New("account changed")
+	errAccountPrivilege = errors.New("account administration required")
+)
+
+func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	ctx := req.Context()
+	if !accountAccess(ctx).SystemAdmin {
+		failure(w, http.StatusForbidden, "账号管理仅向本部门系统管理员开放")
+		return
+	}
+	var body struct {
+		Enabled  *bool     `json:"enabled"`
+		Roles    *[]string `json:"roles"`
+		Revision int32     `json:"revision"`
+	}
+	if !readJSON(w, req, &body) {
+		return
+	}
+	if body.Enabled == nil || body.Roles == nil || body.Revision < 1 {
+		failure(w, http.StatusBadRequest, "请提供账号状态、角色及当前版本")
+		return
+	}
+	roles := map[string]bool{}
+	for _, role := range *body.Roles {
+		if roles[role] || (role != "communication" && role != "performanceRules" && role != "settlement") {
+			failure(w, http.StatusBadRequest, "请选择有效的业务角色")
+			return
+		}
+		roles[role] = true
+	}
+	code := chi.URLParam(req, "code")
+	var result managedAccount
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		admin, err := loadAccount(ctx, q, user)
+		if err != nil {
+			return err
+		}
+		if !admin.AccountEnabled || !admin.SystemAdmin {
+			return errAccountPrivilege
+		}
+		target, err := q.LockManagedAccount(ctx, store.LockManagedAccountParams{Department: user.Department, Code: code})
+		if err != nil {
+			return err
+		}
+		result = accountView(store.ListManagedAccountsRow(target), admin.Code)
+		if !result.Editable {
+			return errAccountProtected
+		}
+		if result.Revision != body.Revision {
+			return errAccountRevision
+		}
+		after := accountState{Enabled: *body.Enabled, Roles: make([]string, 0, len(roles))}
+		for _, role := range []string{"communication", "performanceRules", "settlement"} {
+			if roles[role] {
+				after.Roles = append(after.Roles, role)
+			}
+		}
+		if result.Enabled == after.Enabled && slices.Equal(result.Roles, after.Roles) {
+			return nil
+		}
+		changes, err := json.Marshal(struct {
+			Before accountState `json:"before"`
+			After  accountState `json:"after"`
+		}{result.accountState, after})
+		if err != nil {
+			return err
+		}
+		if err := q.UpdateManagedAccount(ctx, store.UpdateManagedAccountParams{
+			Department: user.Department, Code: code, Enabled: after.Enabled,
+			Communication: roles["communication"], PerformanceRules: roles["performanceRules"], Settlement: roles["settlement"],
+		}); err != nil {
+			return err
+		}
+		if err := q.RecordAccountChange(ctx, store.RecordAccountChangeParams{
+			Department: user.Department, Actor: user.Name, Target: code, ClientIp: sourceIP(ctx), Summary: changes,
+		}); err != nil {
+			return err
+		}
+		result.Revision++
+		result.accountState = after
+		return nil
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		failure(w, http.StatusNotFound, "未找到本部门账号")
+	case errors.Is(err, errAccountProtected):
+		failure(w, http.StatusConflict, "系统管理员账号由单独授权配置管理")
+	case errors.Is(err, errAccountRevision):
+		failure(w, http.StatusConflict, "账号已更新，请刷新后重新编辑")
+	case errors.Is(err, errAccountPrivilege):
+		failure(w, http.StatusForbidden, "账号管理仅向本部门系统管理员开放")
+	case err != nil:
+		unavailable(w, "update managed account")
+	default:
+		reply(w, http.StatusOK, result)
+	}
+}
