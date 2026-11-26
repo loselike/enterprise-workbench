@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"workbench.local/workbench/internal/admin/store"
+	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 	"workbench.local/workbench/internal/identity"
 )
@@ -42,7 +43,14 @@ type managedAccount struct {
 	accountState
 }
 
-func accountView(row store.ListManagedAccountsRow, actorCode string) managedAccount {
+func accountTargetPolicy(actor store.AccountAccessRow, code string, systemAdmin bool) authorization.Account {
+	facts := accountPolicy(actor)
+	facts.SameAccount = actor.Code == code
+	facts.TargetSystemAdmin = systemAdmin
+	return facts
+}
+
+func accountView(row store.ListManagedAccountsRow, actor store.AccountAccessRow) managedAccount {
 	roles := []string{}
 	if row.CommunicationAdmin {
 		roles = append(roles, "communication")
@@ -53,20 +61,21 @@ func accountView(row store.ListManagedAccountsRow, actorCode string) managedAcco
 	if row.PerformanceSettlementAdmin {
 		roles = append(roles, "settlement")
 	}
+	facts := accountTargetPolicy(actor, row.Code, row.SystemAdmin)
 	return managedAccount{
 		Code: row.Code, Name: row.Name, Department: row.Department, Login: row.Login, NeedsCredentials: row.NeedsCredentials,
 		Job: row.Job, Revision: row.AccountRevision,
 		SystemAdmin: row.SystemAdmin, AuditReader: row.AuditReader,
 		CrossDepartmentChat:       row.ChatCrossDepartment,
-		CanSetCrossDepartmentChat: row.Code == actorCode || !row.SystemAdmin,
-		Editable:                  row.Code != actorCode && !row.SystemAdmin,
+		CanSetCrossDepartmentChat: facts.Allows(authorization.GrantCrossDepartment),
+		Editable:                  facts.Allows(authorization.EditAccount),
 		accountState:              accountState{Enabled: row.AccountEnabled, Roles: roles},
 	}
 }
 
 func (s service) listAdminAccounts(w http.ResponseWriter, req *http.Request, user cases.Identity) {
 	account := accountAccess(req.Context())
-	if !account.SystemAdmin {
+	if !accountPolicy(account).Allows(authorization.ManageAccounts) {
 		failure(w, http.StatusForbidden, "账号管理仅向本部门系统管理员开放")
 		return
 	}
@@ -105,7 +114,7 @@ func (s service) listAdminAccounts(w http.ResponseWriter, req *http.Request, use
 	}
 	items := make([]managedAccount, 0, min(adminPageSize, len(rows)))
 	for _, row := range rows[:min(adminPageSize, len(rows))] {
-		items = append(items, accountView(row, account.Code))
+		items = append(items, accountView(row, account))
 	}
 	reply(w, http.StatusOK, map[string]any{"items": items, "hasNext": len(rows) > adminPageSize})
 }
@@ -130,7 +139,7 @@ func validActivationField(value string, max int) bool {
 
 func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, user cases.Identity) {
 	ctx := req.Context()
-	if !accountAccess(ctx).SystemAdmin {
+	if !accountPolicy(accountAccess(ctx)).Allows(authorization.ManageAccounts) {
 		failure(w, http.StatusForbidden, "账号管理仅向本部门系统管理员开放")
 		return
 	}
@@ -197,14 +206,14 @@ func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, us
 		if err != nil {
 			return err
 		}
-		if !admin.AccountEnabled || !admin.SystemAdmin {
+		if !accountPolicy(admin).Allows(authorization.ManageAccounts) {
 			return errAccountPrivilege
 		}
 		target, err := q.LockManagedAccount(ctx, store.LockManagedAccountParams{Department: user.Department, Code: code, AllowRtx: s.canManageRTX(admin)})
 		if err != nil {
 			return err
 		}
-		result = accountView(store.ListManagedAccountsRow(target), admin.Code)
+		result = accountView(store.ListManagedAccountsRow(target), admin)
 		if !result.Editable {
 			return errAccountProtected
 		}
@@ -238,6 +247,9 @@ func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, us
 			return err
 		}
 		if profile := body.Activation; profile != nil {
+			if !s.canManageRTX(admin) {
+				return errAccountPrivilege
+			}
 			if err := q.SaveOrganizationUnit(ctx, store.SaveOrganizationUnitParams{ID: profile.Department, Name: profile.Department}); err != nil {
 				return err
 			}
@@ -289,7 +301,7 @@ func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, us
 
 func (s service) setCrossDepartmentChat(w http.ResponseWriter, req *http.Request, user cases.Identity) {
 	ctx := req.Context()
-	if !accountAccess(ctx).SystemAdmin {
+	if !accountPolicy(accountAccess(ctx)).Allows(authorization.ManageAccounts) {
 		failure(w, http.StatusForbidden, "需要系统管理权限")
 		return
 	}
@@ -309,7 +321,7 @@ func (s service) setCrossDepartmentChat(w http.ResponseWriter, req *http.Request
 		if err != nil {
 			return err
 		}
-		if !admin.AccountEnabled || !admin.SystemAdmin {
+		if !accountPolicy(admin).Allows(authorization.ManageAccounts) {
 			return errAccountPrivilege
 		}
 		target, err := q.LockManagedAccount(ctx, store.LockManagedAccountParams{
@@ -318,7 +330,7 @@ func (s service) setCrossDepartmentChat(w http.ResponseWriter, req *http.Request
 		if err != nil {
 			return err
 		}
-		if target.SystemAdmin && target.Code != admin.Code {
+		if !accountTargetPolicy(admin, target.Code, target.SystemAdmin).Allows(authorization.GrantCrossDepartment) {
 			return errAccountPrivilege
 		}
 		if target.ChatCrossDepartment == *input.Allowed {

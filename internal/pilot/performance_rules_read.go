@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 	"workbench.local/workbench/internal/performance"
 	"workbench.local/workbench/internal/performance/store"
@@ -78,7 +79,13 @@ func ruleQueryDate(w http.ResponseWriter, req *http.Request, today time.Time) (p
 }
 
 func rulePermission(ctx context.Context, q *store.Queries, user cases.Identity) (bool, error) {
-	return q.CanManagePerformanceRules(ctx, store.CanManagePerformanceRulesParams{Department: user.Department, Actor: user.Name})
+	role, err := q.CanManagePerformanceRules(ctx, store.CanManagePerformanceRulesParams{Department: user.Department, Actor: user.Name})
+	if err != nil {
+		return false, err
+	}
+	facts := accountPolicy(accountAccess(ctx))
+	facts.RuleAdmin = role
+	return facts.Allows(authorization.ManagePerformanceRules), nil
 }
 
 func (s service) listPerformanceRules(w http.ResponseWriter, req *http.Request, user cases.Identity) {

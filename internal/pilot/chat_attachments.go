@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
+	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 	"workbench.local/workbench/internal/files/pdfdoc"
 	"workbench.local/workbench/internal/files/preview"
@@ -49,6 +50,10 @@ func (s service) serveChatAttachment(w http.ResponseWriter, req *http.Request, u
 			return
 		}
 	}
+	permission := authorization.DownloadAttachment
+	if viewing {
+		permission = authorization.PreviewAttachment
+	}
 	ctx, cancel := context.WithTimeout(req.Context(), 12*time.Second)
 	defer cancel()
 	var attachment chatAttachment
@@ -64,7 +69,7 @@ func (s service) serveChatAttachment(w http.ResponseWriter, req *http.Request, u
 			}
 			thread.visibleAfter = cutoff
 		}
-		if (viewing && !access.Preview) || (!viewing && !access.Download) {
+		if !access.allows(permission) {
 			return errCommunicationForbidden
 		}
 		attachment.memberCode, attachment.watermark = code, access.Watermark
@@ -125,7 +130,7 @@ func (s service) serveChatAttachment(w http.ResponseWriter, req *http.Request, u
 					return pgx.ErrNoRows
 				}
 			}
-			if !current.Preview || current.Watermark != attachment.watermark {
+			if !current.allows(authorization.PreviewAttachment) || current.Watermark != attachment.watermark {
 				return errCommunicationForbidden
 			}
 			if page > 0 {

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 	"workbench.local/workbench/internal/performance/store"
 )
@@ -45,11 +46,13 @@ func settlementMonth(raw string) (pgtype.Date, error) {
 }
 
 func requireSettlementAccess(ctx context.Context, q *store.Queries, user cases.Identity) error {
-	allowed, err := q.CanManageSettlements(ctx, store.CanManageSettlementsParams{Department: user.Department, Actor: user.Name})
+	role, err := q.CanManageSettlements(ctx, store.CanManageSettlementsParams{Department: user.Department, Actor: user.Name})
 	if err != nil {
 		return err
 	}
-	if !allowed {
+	facts := accountPolicy(accountAccess(ctx))
+	facts.SettlementAdmin = role
+	if !facts.Allows(authorization.ManageSettlements) {
 		return settlementError{http.StatusForbidden, "此工作区仅向本部门的佣金结算管理员开放"}
 	}
 	return nil

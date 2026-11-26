@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 	"workbench.local/workbench/internal/pilot/chatstore"
 )
@@ -77,9 +78,10 @@ func (s service) createChatGroup(w http.ResponseWriter, req *http.Request, user 
 		if err != nil {
 			return err
 		}
-		if !access.CreateGroup {
+		if !access.allows(authorization.CreateGroup) {
 			return errCommunicationForbidden
 		}
+		crossDepartment := access.allows(authorization.CreateCrossDepartmentGroup)
 		if slices.Contains(members, code) {
 			return errInvalidDirectoryTarget
 		}
@@ -91,14 +93,14 @@ func (s service) createChatGroup(w http.ResponseWriter, req *http.Request, user 
 		    SELECT $1,p.code FROM pilot_directory_person p WHERE p.code=ANY($2::text[]) AND (p.department=$3 OR $5::boolean) AND p.account_enabled
 		    AND (EXISTS (SELECT 1 FROM workbench_password w WHERE w.account_code=p.code)) = $4
 		    ORDER BY p.code FOR SHARE OF p`,
-			id, append(members, code), user.Department, formalIdentity(ctx), access.CrossDepartment)
+			id, append(members, code), user.Department, formalIdentity(ctx), crossDepartment)
 		if err != nil {
 			return err
 		}
 		if result.RowsAffected() != int64(len(members)+1) {
 			return errInvalidDirectoryTarget
 		}
-		if access.CrossDepartment {
+		if crossDepartment {
 			if _, err := tx.Exec(ctx, `UPDATE pilot_chat_group g SET cross_department=true WHERE g.id=$1
 			    AND EXISTS(SELECT 1 FROM pilot_chat_group_member m JOIN pilot_directory_person p ON p.code=m.person_code
 			               WHERE m.group_id=g.id AND p.department<>g.department)`, id); err != nil {
@@ -126,13 +128,13 @@ func (s service) chatGroupCandidates(w http.ResponseWriter, req *http.Request, u
 		if err != nil {
 			return err
 		}
-		if !access.CreateGroup {
+		if !access.allows(authorization.CreateGroup) {
 			return errCommunicationForbidden
 		}
 		rows, err := tx.Query(req.Context(), `SELECT p.code,p.name,p.department,p.job FROM pilot_directory_person p
 		    WHERE (p.department=$1 OR $4::boolean) AND p.code<>$2 AND p.account_enabled
 		    AND (EXISTS (SELECT 1 FROM workbench_password w WHERE w.account_code=p.code)) = $3
-		    ORDER BY p.code`, user.Department, code, formalIdentity(req.Context()), access.CrossDepartment)
+		    ORDER BY p.code`, user.Department, code, formalIdentity(req.Context()), access.allows(authorization.CreateCrossDepartmentGroup))
 		if err != nil {
 			return err
 		}

@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
+	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 )
 
@@ -110,43 +111,56 @@ func (p policySet) byCode(code string) (directoryPerson, bool) {
 func reverseMask(mask int) int { return (mask&3)<<2 | (mask >> 2) }
 
 func (p policySet) effective(from, to directoryPerson) (int, string) {
+	var facts authorization.DirectRules
+	var person, specified, supervisor, department int
 	for _, override := range p.overrides {
 		if override.First == from.Code && override.Second == to.Code {
-			return override.Mask, "人员设置"
+			facts.Person, person = true, override.Mask
+			break
 		}
 		if override.First == to.Code && override.Second == from.Code {
-			return reverseMask(override.Mask), "人员设置"
+			facts.Person, person = true, reverseMask(override.Mask)
+			break
 		}
 	}
+	same := from.Department == to.Department
 	for _, rule := range p.rules {
-		if rule.Kind != "specified" || !rule.Enabled {
+		if !rule.Enabled {
 			continue
 		}
-		if rule.From == from.Department && rule.To == to.Department {
-			return rule.Mask, "指定部门通信"
-		}
-		if rule.From == to.Department && rule.To == from.Department {
-			return reverseMask(rule.Mask), "指定部门通信"
+		switch rule.Kind {
+		case "specified":
+			if rule.From == from.Department && rule.To == to.Department {
+				facts.Specified, specified = true, rule.Mask
+			} else if rule.From == to.Department && rule.To == from.Department {
+				facts.Specified, specified = true, reverseMask(rule.Mask)
+			}
+		case "lead":
+			if same && from.Supervisor != to.Supervisor {
+				supervisor = rule.Mask
+				if !from.Supervisor {
+					supervisor = reverseMask(supervisor)
+				}
+				facts.Supervisor = true
+			}
+		case "same":
+			if same {
+				facts.SameDepartment, department = true, rule.Mask
+			}
 		}
 	}
-	if from.Department != to.Department {
+	switch facts.Rule() {
+	case authorization.PersonRule:
+		return person, "人员设置"
+	case authorization.SpecifiedRule:
+		return specified, "指定部门通信"
+	case authorization.SupervisorRule:
+		return supervisor, "上级单向通知"
+	case authorization.DepartmentRule:
+		return department, "部门双向通信"
+	default:
 		return 0, "默认禁止"
 	}
-	for _, rule := range p.rules {
-		if rule.Kind != "lead" || !rule.Enabled || from.Supervisor == to.Supervisor {
-			continue
-		}
-		if from.Supervisor {
-			return rule.Mask, "上级单向通知"
-		}
-		return reverseMask(rule.Mask), "上级单向通知"
-	}
-	for _, rule := range p.rules {
-		if rule.Kind == "same" && rule.Enabled {
-			return rule.Mask, "部门双向通信"
-		}
-	}
-	return 0, "默认禁止"
 }
 
 func (s service) directory(w http.ResponseWriter, req *http.Request, user cases.Identity) {
@@ -167,11 +181,14 @@ func (s service) directory(w http.ResponseWriter, req *http.Request, user cases.
 		ChatKey      string      `json:"chatKey"`
 		ChatAccess   *chatAccess `json:"chatAccess,omitempty"`
 	}
+	facts := accountPolicy(accountAccess(req.Context()))
+	facts.Department, facts.CommunicationAdmin = me.Department, me.Admin
 	list := make([]member, 0, len(policies.people))
 	for _, person := range policies.people {
 		mask, source := policies.effective(me, person)
 		entry := member{directoryPerson: person, Mask: mask, PolicySource: source}
-		if me.Code == person.Code || (me.Admin && me.Department == person.Department) {
+		facts.SameAccount, facts.TargetDepartment = me.Code == person.Code, person.Department
+		if facts.Allows(authorization.InspectChatAccess) {
 			entry.ChatAccess = &person.chatAccess
 		}
 		if me.Code != person.Code {
@@ -179,7 +196,7 @@ func (s service) directory(w http.ResponseWriter, req *http.Request, user cases.
 		}
 		list = append(list, entry)
 	}
-	reply(w, http.StatusOK, map[string]any{"self": me.Code, "canManage": me.Admin, "people": list, "rules": policies.rules})
+	reply(w, http.StatusOK, map[string]any{"self": me.Code, "canManage": facts.Allows(authorization.ManageCommunication), "people": list, "rules": policies.rules})
 }
 
 func (s service) presence(w http.ResponseWriter, req *http.Request, user cases.Identity) {
@@ -204,7 +221,7 @@ func (s service) changeCommunication(w http.ResponseWriter, req *http.Request, u
 		if err := tx.QueryRow(ctx, "SELECT code, communication_admin FROM pilot_directory_person WHERE name=$1 AND account_enabled FOR SHARE", user.Name).Scan(&actor.Code, &actor.Admin); err != nil {
 			return err
 		}
-		if !actor.Admin {
+		if !(authorization.Account{Enabled: true, CommunicationAdmin: actor.Admin}).Allows(authorization.ManageCommunication) {
 			return errCommunicationForbidden
 		}
 		return operation(ctx, tx, actor)

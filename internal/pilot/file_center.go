@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 )
 
@@ -170,7 +171,7 @@ func (s service) fileCenterDetail(w http.ResponseWriter, req *http.Request, user
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var err error
 		permissions, err = readFilePermissions(ctx, tx, entry.ID, user, entry.CanManage)
-		if err != nil || permissions.Level == "deny" {
+		if err != nil || !permissions.allows(authorization.PreviewFile) {
 			if err != nil {
 				return err
 			}
@@ -248,7 +249,7 @@ func destination(ctx context.Context, tx pgx.Tx, user cases.Identity, space, par
 	if err != nil {
 		return err
 	}
-	if (access.PolicyID != "" || space == "personal") && access.Level != "edit" {
+	if (access.PolicyID != "" || space == "personal") && !access.allows(authorization.EditFile) {
 		return errFileScope
 	}
 	return nil
@@ -388,15 +389,15 @@ func (s service) fileCenterShares(w http.ResponseWriter, req *http.Request, user
 		if err != nil {
 			return err
 		}
-		if !entry.CanManage || entry.Deleted || entry.Kind != "file" || entry.Space != "personal" {
+		facts := authorization.File{Owner: entry.CanManage, Deleted: entry.Deleted, Kind: entry.Kind, Space: entry.Space}
+		if !facts.Allows(authorization.SharePersonalFile) {
 			return errFileScope
 		}
-		var custom bool
 		if err := tx.QueryRow(ctx, "SELECT policy_id IS NOT NULL FROM pilot_file_access($1::uuid,$2,$3)",
-			entry.ID, user.Department, user.Name).Scan(&custom); err != nil {
+			entry.ID, user.Department, user.Name).Scan(&facts.CustomPolicy); err != nil {
 			return err
 		}
-		if custom {
+		if !facts.Allows(authorization.SharePersonalFile) {
 			return errFileScope
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM pilot_file_share WHERE file_id=$1::uuid", entry.ID); err != nil {
@@ -447,7 +448,8 @@ func (s service) fileCenterAction(w http.ResponseWriter, req *http.Request, user
 			if err != nil {
 				return err
 			}
-			if !entry.CanManage || entry.Deleted != (input.Action == "restore") {
+			facts := authorization.File{Owner: entry.CanManage, Deleted: entry.Deleted, Restore: input.Action == "restore"}
+			if !facts.Allows(authorization.ManageFileEntry) {
 				return errFileScope
 			}
 			if err := applyFileAction(ctx, tx, user, entry, input.Action, input.Parent); err != nil {
@@ -608,7 +610,8 @@ func (s service) bulkFileContent(w http.ResponseWriter, req *http.Request, user 
 			if err != nil {
 				return err
 			}
-			if entry.Kind != "file" || entry.Deleted || !entry.CanDownload {
+			facts := authorization.File{Download: entry.CanDownload, Deleted: entry.Deleted, Kind: entry.Kind}
+			if !facts.Allows(authorization.BulkDownloadFile) {
 				return errFileScope
 			}
 			var watermark bool

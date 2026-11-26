@@ -40,7 +40,7 @@ func (q *Queries) AddSettlementAdjustment(ctx context.Context, arg AddSettlement
 const canManageSettlements = `-- name: CanManageSettlements :one
 SELECT EXISTS (
     SELECT 1 FROM pilot_directory_person
-    WHERE department = $1 AND name = $2 AND performance_settlement_admin
+    WHERE department = $1 AND name = $2 AND account_enabled AND performance_settlement_admin
 )::boolean
 `
 
