@@ -40,9 +40,10 @@ export default function PerformanceOverview({ client, department, month, sort, a
   const populated = !!selected?.agentCount;
 
   return <div className="performance-overview">
-    <header className="section-header">
+    <header className="section-header scope-heading">
       <h2>月度业绩概览</h2>
       <span className="pill blue">{department}</span>
+      <span className="pill amber">试运行快照</span><span className="muted">{month || '未选择数据月'}</span>
       <span className="muted push-end">站点与结案数据待接入</span>
     </header>
     <div className="toolbar pane-inset performance-filter overview-filters">

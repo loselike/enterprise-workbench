@@ -39,12 +39,13 @@ export default function AdminAccounts({ client, department, role, setRole, roles
   }
   return <>
     <div className="toolbar pane-inset admin-filters">
+      <div className="account-status-filters" role="group" aria-label="账号状态">
+        {[
+          { value: '', label: '全部账号' }, { value: 'enabled', label: '启用' }, { value: 'disabled', label: '停用与待开通' },
+        ].map(option => <button key={option.value} className="button" aria-pressed={status === option.value}
+          onClick={() => { setStatus(option.value); setPage(1); }}>{option.label}</button>)}
+      </div>
       <SearchInput label="搜索账号" value={keyword} onChange={value => { setKeyword(value); setPage(1); }} placeholder="输入姓名、工号或登录账号" />
-      <label className="inline-field">账号状态<select aria-label="筛选账号状态" value={status} onChange={event => {
-        setStatus(event.target.value); setPage(1);
-      }}>
-        <option value="">全部状态</option><option value="enabled">启用</option><option value="disabled">停用</option>
-      </select></label>
       <label className="inline-field">角色<select aria-label="筛选账号角色" value={role} onChange={event => { setRole(event.target.value); setPage(1); }}>
         <option value="">全部角色</option>{roles?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
@@ -56,20 +57,22 @@ export default function AdminAccounts({ client, department, role, setRole, roles
     {error && <div className="pane-inset"><Notice>{error} <button className="text-button" onClick={() => refresh(value => value + 1)}>重试</button></Notice></div>}
     {!data && !error && <Empty loading>正在读取账号…</Empty>}
     {data?.items.length === 0 && <Empty>暂无匹配账号</Empty>}
-    {!!data?.items.length && <div className="table-scroll"><table aria-label="系统账号">
+    {!!data?.items.length && <div className="table-scroll"><table className="admin-account-table" aria-label="系统账号">
       <thead><tr><th scope="col">工号</th><th scope="col">姓名</th><th scope="col">部门</th><th scope="col">岗位</th><th scope="col">账号状态</th>
         <th scope="col">角色</th><th scope="col">操作</th></tr></thead>
       <tbody>{data.items.map(account => <tr key={account.code}>
         <td>{account.code}</td>
-        <td>{account.name}{account.login && <div className="muted">{account.login}</div>}</td>
-        <td>{departmentName(account.department)}</td><td>{account.job || '—'}</td>
-        <td><span className={'pill ' + (account.enabled ? 'green' : 'amber')}>{account.enabled ? '启用' : '停用'}</span></td>
-        <td><AccountRoles account={account} roles={roles ?? []} /></td>
+        <td><span className="admin-account-name" title={account.name}>{account.name}</span>
+          {account.login && <span className="muted admin-account-name" title={account.login}>{account.login}</span>}</td>
+        <td title={departmentName(account.department)}>{departmentName(account.department)}</td><td title={account.job}>{account.job || '—'}</td>
+        <td><span className={'pill ' + (account.enabled ? 'green' : 'amber')}>{accountStatus(account)}</span></td>
+        <td><AccountRoles account={account} roles={roles ?? []}
+          open={roles ? () => setSelection({ account, edit: false }) : undefined} /></td>
         <td><div className="admin-row-actions">
           <button className="text-button" aria-label={'查看权限 ' + account.code} disabled={!roles}
             onClick={() => setSelection({ account, edit: false })}>查看权限</button>
           {account.editable && <button className="text-button" aria-label={'编辑 ' + account.code} disabled={!roles}
-            onClick={() => { setNotice(''); setSelection({ account, edit: true }); }}>编辑</button>}
+            onClick={() => { setNotice(''); setSelection({ account, edit: true }); }}>{account.needsCredentials ? '开通' : '编辑'}</button>}
         </div></td>
       </tr>)}</tbody>
     </table></div>}
@@ -87,10 +90,16 @@ function accountRoleIDs(account: Account) {
   return [...(account.systemAdmin ? ['system'] : []), ...(account.auditReader ? ['audit'] : []), ...account.roles];
 }
 
-function AccountRoles({ account, roles }: { account: Account; roles: Role[] }) {
+function accountStatus(account: Account) {
+  return account.enabled ? '启用' : account.needsCredentials ? '待开通' : '停用';
+}
+
+function AccountRoles({ account, roles, open }: { account: Account; roles: Role[]; open?: () => void }) {
   const ids = accountRoleIDs(account);
   return <div className="admin-role-badges">
-    {ids.length ? ids.map(id => <span key={id} className="pill blue">{roleName(roles, id)}</span>) : <span>普通员工</span>}
+    {ids.length ? ids.slice(0, 2).map(id => <span key={id} className="pill blue">{roleName(roles, id)}</span>) : <span>普通员工</span>}
+    {ids.length > 2 && <button className="text-button" disabled={!open} onClick={open}
+      aria-label={'查看 ' + account.code + ' 的全部 ' + ids.length + ' 项角色'}>+{ids.length - 2}</button>}
   </div>;
 }
 
@@ -98,7 +107,7 @@ function AccountDetails({ client, account, department, roles, edit, close, start
   client: Client; account: Account; department: string; roles: Role[]; edit: boolean; close: () => void;
   startEdit: () => void; openHistory?: () => void; saved: () => void; reload: () => void;
 }) {
-  const [enabled, setEnabled] = useState(account.enabled);
+  const [enabled, setEnabled] = useState(account.enabled || (edit && Boolean(account.needsCredentials)));
   const [crossDepartment, setCrossDepartment] = useState(account.crossDepartmentChat);
   const [selectedRoles, setRoles] = useState(account.roles);
   const [reason, setReason] = useState('');
@@ -111,7 +120,7 @@ function AccountDetails({ client, account, department, roles, edit, close, start
   const delta = roleDelta(account.roles, selectedRoles);
   const changed = enabled !== account.enabled || delta.added.length + delta.removed.length > 0;
   const activating = enabled && account.needsCredentials;
-  const title = edit ? (account.login ? '编辑导入账号' : '编辑试运行账号') : '账号权限详情';
+  const title = edit ? (account.needsCredentials ? '开通员工账号' : '编辑账号设置') : '账号权限详情';
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -153,7 +162,7 @@ function AccountDetails({ client, account, department, roles, edit, close, start
     <div className="pane-inset admin-details">
       <div className="admin-subject">
         <div><strong>{account.name}</strong><p className="muted">{account.code} · {departmentName(account.department || department)}{account.job && ' · ' + account.job}</p></div>
-        <span className={'pill ' + (account.enabled ? 'green' : 'amber')}>{account.enabled ? '启用' : '停用'}</span>
+        <span className={'pill ' + (account.enabled ? 'green' : 'amber')}>{accountStatus(account)}</span>
       </div>
       {edit ? <form className="admin-form" onSubmit={submit}>
         <label className="field">账号状态<select aria-label="设置账号状态" value={enabled ? 'enabled' : 'disabled'}
@@ -184,12 +193,19 @@ function AccountDetails({ client, account, department, roles, edit, close, start
           onChange={event => setReason(event.target.value)} placeholder="例如岗位调整或交接" /></label>
         {changed && <section className="admin-change" aria-label="本次变更">
           <h3>本次变更</h3>
-          {enabled !== account.enabled && <p>{account.enabled ? '启用 → 停用 · 立即撤销已有登录会话' : '停用 → 启用 · 允许重新登录'}</p>}
+          <p className="muted">{account.code} · {departmentName(account.department || department)}</p>
+          {enabled !== account.enabled && <p>{account.enabled ? '启用 → 停用 · 立即撤销已有登录会话'
+            : accountStatus(account) + ' → 启用 · ' + (activating ? '首次登录须改密' : '允许重新登录')}</p>}
+          {activating && <dl className="facts">
+            <div><dt>姓名</dt><dd>{account.name} → {name.trim() || '待填写'}</dd></div>
+            <div><dt>部门</dt><dd>{departmentName(account.department)} → {departmentName(activationDepartment.trim()) || '待填写'}</dd></div>
+            <div><dt>登录账号</dt><dd>{account.login || '未设置'} → {username.trim() || '待填写'}</dd></div>
+          </dl>}
           <RoleDelta roles={roles} delta={delta} />
         </section>}
         {fault && <Notice>{fault.text}{fault.conflict && <button className="text-button" type="button" onClick={reload}>刷新账号列表</button>}</Notice>}
         <div className="toolbar"><button className="button push-end" type="button" disabled={busy} onClick={close}>取消</button>
-          <button className="button primary" type="submit" disabled={busy || !changed || fault?.conflict}>{busy ? '正在保存…' : '保存设置'}</button></div>
+          <button className="button primary" type="submit" disabled={busy || !changed || fault?.conflict}>{busy ? '正在保存…' : activating ? '确认开通' : '保存设置'}</button></div>
       </form> : <>
         <section className="admin-grants" aria-label="群聊权限">
           <h3>群聊权限</h3>
@@ -199,15 +215,16 @@ function AccountDetails({ client, account, department, roles, edit, close, start
             <button className="button" disabled={busy || crossDepartment === account.crossDepartmentChat}
               onClick={() => void saveCrossDepartment()}>保存群聊权限</button>
           </div> : <p>跨部门拉群 · {account.crossDepartmentChat ? '已授权' : '未授权'}</p>}
+          {crossDepartment !== account.crossDepartmentChat && <p className="muted">跨部门拉群 {account.crossDepartmentChat ? '已授权 → 未授权' : '未授权 → 已授权'}</p>}
           {fault && <Notice>{fault.text}</Notice>}
         </section>
         <section className="admin-grants">
           <h3>已分配的角色和权限</h3>
           {!account.enabled && <Notice tone="info">账号停用期间，以下授权暂停生效。</Notice>}
-          {roles.filter(role => accountRoleIDs(account).includes(role.id)).map(role => <div key={role.id} className="admin-grant">
-            <strong>{role.name}</strong><span className="pill blue">{role.assignable ? '部门分配' : '单独授权'}</span>
+          {roles.filter(role => accountRoleIDs(account).includes(role.id)).map(role => <details key={role.id} className="admin-grant">
+            <summary><strong>{role.name}</strong><span className="pill blue">{role.assignable ? '部门分配' : '单独授权'}</span></summary>
             <ul className="admin-capabilities">{role.permissions.map(item => <li key={item}>{item}</li>)}</ul>
-          </div>)}
+          </details>)}
           {!accountRoleIDs(account).length && <p className="muted">普通员工。业务记录的可见范围由各模块的部门与对象权限决定。</p>}
         </section>
         <div className="toolbar">

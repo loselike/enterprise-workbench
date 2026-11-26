@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowLeftRight, ArrowRight, History, Plus } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, ArrowRight, History, MoreHorizontal, Plus } from 'lucide-react';
 import { type Client, displayTime, errorText } from './api';
 import Directory from './directory';
 import { departmentName, put, useDirectory, type Rule, type RuleKind } from './directory-data';
@@ -28,9 +28,20 @@ function direction(mask: number) {
   const starts = mask & 5;
   if (starts === 5) return { label: '双向发起', detail: '双方可主动发起', tone: 'blue', icon: ArrowLeftRight };
   if (starts === 1 || starts === 4) return {
-    label: '单向发起', detail: (starts === 1 ? '正向' : '反向') + ((mask & (starts === 1 ? 8 : 2)) ? ' · 对方可回复' : ''), tone: 'amber', icon: ArrowRight,
+    label: '单向发起', detail: (starts === 1 ? '正向' : '反向') + ((mask & (starts === 1 ? 8 : 2)) ? ' · 对方可回复' : ''), tone: 'amber', icon: starts === 1 ? ArrowRight : ArrowLeft,
   };
-  return { label: mask ? '仅回复' : '禁止通信', detail: '', tone: 'amber', icon: undefined };
+  return { label: mask ? '仅回复' : '禁止通信', detail: '', tone: mask ? 'amber' : 'red', icon: undefined };
+}
+
+function ruleScope(rule: Rule) {
+  if (rule.kind === 'specified') return departmentName(rule.from) + ' → ' + departmentName(rule.to);
+  return rule.kind === 'lead' ? '同部门上级与成员' : '同部门成员';
+}
+
+function ruleDescription(rule: Rule) {
+  if (!rule.enabled) return '已停用';
+  const { label, detail } = direction(rule.mask);
+  return [label, detail].filter(Boolean).join(' · ');
 }
 
 const defaultRule = (kind: RuleKind): Rule => ({
@@ -119,8 +130,7 @@ function RuleConfiguration({ client, rules, canManage, auditReader, loadError, r
           return <tr key={rule.kind}>
             <td className="rule-priority">{priority[rule.kind]}</td>
             <th scope="row">{ruleNames[rule.kind]}</th>
-            <td>{rule.kind === 'specified' ? departmentName(rule.from) + ' → ' + departmentName(rule.to)
-              : rule.kind === 'lead' ? '同部门上级与成员' : '同部门成员'}</td>
+            <td>{ruleScope(rule)}</td>
             <td><span className={'pill rule-direction ' + mode.tone}>{DirectionIcon && <DirectionIcon size={13} />}{mode.label}</span>
               {mode.detail && <small className="rule-secondary">{mode.detail}</small>}</td>
             <td><div className="rule-enabled">{canManage && <button className="policy-switch" role="switch" aria-checked={rule.enabled}
@@ -129,9 +139,16 @@ function RuleConfiguration({ client, rules, canManage, auditReader, loadError, r
             {auditReader && <td>{latest ? <><span>{latest.actor}</span><time className="rule-secondary" dateTime={latest.createdAt}>{displayTime(latest.createdAt)}</time></>
               : <small>{audit?.error ? '读取失败' : audit?.data ? '暂无记录' : '读取中…'}</small>}</td>}
             {(canManage || auditReader) && <td><div className="detail-actions rule-actions">
-              {canManage && <><button className="text-button" disabled={pending} onClick={() => { setEditing(rule); setModal('rule'); }}>编辑</button>
-                <button className="text-button directory-delete" disabled={pending} onClick={() => { setEditing(rule); setModal('delete'); }}>删除</button></>}
-              {auditReader && <button className="text-button" onClick={() => setHistory(rule.kind)}>记录</button>}
+              {canManage && <button className="text-button" disabled={pending} onClick={() => { setEditing(rule); setModal('rule'); }}>编辑</button>}
+              {canManage && <details className="rule-more">
+                <summary className="text-button" aria-label={'更多操作 ' + ruleNames[rule.kind]}><MoreHorizontal size={15} />更多</summary>
+                <div className="rule-more-actions">
+                  {auditReader && <button className="text-button" onClick={() => setHistory(rule.kind)}>记录</button>}
+                  <button className="text-button directory-delete" disabled={pending}
+                    onClick={() => { setEditing(rule); setModal('delete'); }}>删除</button>
+                </div>
+              </details>}
+              {!canManage && auditReader && <button className="text-button" onClick={() => setHistory(rule.kind)}>记录</button>}
             </div></td>}
           </tr>;
         })}</tbody>
@@ -175,6 +192,15 @@ function RuleEditor({ initial, missing, close, save }: { initial: Rule; missing:
         right={rule.kind === 'lead' ? '成员 → 上级' : rule.kind === 'specified' ? '对端 → 起点' : '成员乙 → 成员甲'} />
       <label className="inline-field"><input type="checkbox" checked={rule.enabled}
         onChange={event => setRule({ ...rule, enabled: event.target.checked })} />启用规则</label>
+      <section className="rule-impact" aria-label="规则影响摘要">
+        <h3>影响摘要</h3>
+        <dl className="facts">
+          <div><dt>适用范围</dt><dd>{ruleScope(rule)}</dd></div>
+          <div><dt>执行优先级</dt><dd>第 {priority[rule.kind]} 顺位 · 单聊</dd></div>
+          {!missing.includes(initial.kind) && <div><dt>当前设置</dt><dd>{ruleScope(initial)} · {ruleDescription(initial)}</dd></div>}
+          <div><dt>保存后</dt><dd>{ruleDescription(rule)}</dd></div>
+        </dl>
+      </section>
       {error && <Notice>{error}</Notice>}
       <div className="detail-actions"><button type="button" className="button" onClick={close} disabled={busy}>取消</button>
         <button className="button primary" disabled={busy}>保存规则</button></div>

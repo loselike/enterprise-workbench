@@ -47,11 +47,11 @@ export function PageControls({ page, onPage, canNext, children }: {
   </div>;
 }
 
-export function SortHeading({ children, order, onClick }: {
-  children: ReactNode; order?: 'ascending' | 'descending'; onClick: () => void;
+export function SortHeading({ children, order, onClick, numeric }: {
+  children: ReactNode; order?: 'ascending' | 'descending'; onClick: () => void; numeric?: boolean;
 }) {
   const Icon = order === 'ascending' ? ArrowUp : order === 'descending' ? ArrowDown : ArrowDownUp;
-  return <th scope="col" aria-sort={order}><button className="sort-heading" onClick={onClick}>
+  return <th scope="col" aria-sort={order} className={numeric ? 'number' : undefined}><button className="sort-heading" onClick={onClick}>
     {children}<Icon size={13} aria-hidden="true" />
   </button></th>;
 }
@@ -72,6 +72,20 @@ export function useRows<T, K extends string>(rows: T[], initial: K, compare: (a:
       setPage(1);
     },
   };
+}
+
+export function useWideDetail() {
+  const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1400px)').matches);
+
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 1400px)');
+    const update = () => setWide(media.matches);
+    media.addEventListener('change', update);
+    update();
+    return () => media.removeEventListener('change', update);
+  }, []);
+
+  return wide;
 }
 
 export function Modal({ title, children, close, variant, initialFocus, id }: {

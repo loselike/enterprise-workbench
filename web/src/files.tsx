@@ -1,9 +1,9 @@
-import { useDeferredValue, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useDeferredValue, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ChevronRight, Clock, Copy, Download, Eye, File as FileOutline, FileSpreadsheet, FileText, Folder, FolderInput,
   FolderOpen, FolderPlus, Info, Network, Share2, Star, Trash2, Upload, X } from 'lucide-react';
 import { type Client, displayTime, downloadBlob, errorText, postJSON } from './api';
 import { FilePermissions, FileVersions, PDFReader, isPDF, type Permissions } from './modules/files/document';
-import { collator, Empty, Modal, Notice, PageControls, SearchInput, SortHeading, Tabs, useRows } from './ui';
+import { collator, Empty, Modal, Notice, PageControls, SearchInput, SortHeading, Tabs, useRows, useWideDetail } from './ui';
 
 type View = 'personal'|'department'|'recent'|'favorites'|'shared'|'received'|'trash'|'smb';
 type Space = 'personal'|'department';
@@ -15,7 +15,7 @@ type Details = { file: Entry; members: Member[]; activity: { actor: string; acti
 type SMB = { configured: boolean; writable: boolean; limited?: boolean; items: { name: string; path: string; kind: Entry['kind']; size: number; modifiedAt: string }[] };
 type SortKey = 'name'|'modifiedAt'|'size'|'kind';
 type Crumb = { id: string; name: string };
-type Window = 'upload'|'folder'|Action;
+type CreateAction = 'upload'|'folder';
 
 const views = [
   { id: 'personal', text: '我的文件', Icon: Folder }, { id: 'recent', text: '最近访问', Icon: Clock },
@@ -57,6 +57,7 @@ function contentPath(entry:Entry) {
 export default function Files({ client, department, target, startUpload }: {
   client: Client; department: string; target?: string; startUpload: boolean;
 }) {
+  const wideDetails = useWideDetail();
   const [view, setView] = useState<View>('department');
   const [crumbs, setCrumbs] = useState<Crumb[]>([]);
   const [entries, setEntries] = useState<Entry[] | null>(null);
@@ -72,7 +73,9 @@ export default function Files({ client, department, target, startUpload }: {
   const pdfPermissions = detail?.file.id === pdf?.id ? detail?.permissions : undefined;
   const [smbSelected, setSMBSelected] = useState<Entry>();
   const [checked, setChecked] = useState<string[]>([]);
-  const [modal, setModal] = useState<Window | null>(startUpload ? 'upload' : null);
+  const fileTable = useRef<HTMLTableElement>(null);
+  const [operation, setOperation] = useState<{ action: Action; items: Entry[] }>();
+  const [modal, setModal] = useState<CreateAction | null>(startUpload ? 'upload' : null);
   const [revision, setRevision] = useState(0);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -87,7 +90,7 @@ export default function Files({ client, department, target, startUpload }: {
   const actionEntries = chosen.length > 0 ? chosen : single ? [single] : [];
   const canCreate = view === 'personal' || view === 'department' || (view === 'smb' && smb?.writable);
   const canManage = actionEntries.length > 0 && actionEntries.every(item => item.canManage && item.space !== 'smb');
-  const canTransfer = canManage && actionEntries.every(item => item.space === actionEntries[0].space);
+  const canTransfer = canManage && actionEntries.every(item => item.space === actionEntries[0].space) && view !== 'trash';
   const canDownload = actionEntries.length > 0 && actionEntries.every(item => !item.deleted && item.kind === 'file' && item.canDownload) &&
     (actionEntries.length === 1 || actionEntries.every(item => item.space !== 'smb'));
   const base = rootName(view) + (view === 'department' ? ' / ' + department : '');
@@ -152,31 +155,35 @@ export default function Files({ client, department, target, startUpload }: {
     if (row.deleted) { openDetails(row); return; }
     const next = row.space as View;
     navigate(next, [...(view === next && parent === row.parent ? crumbs : []), {id:row.id,name:row.name}]);
-    openDetails(row);
+    if (wideDetails) openDetails(row);
   }
   function favorite(row:Entry) {
     void client.json('/file-center/' + row.id + '/favorite',put({favorite:!row.favorite}))
       .then(() => refresh(row.favorite ? '已取消收藏。' : '已添加到收藏。')).catch(cause => setError(errorText(cause)));
   }
   async function submitAction(action:Action,destination:string) {
-    await client.json('/file-center/actions',postJSON({action,ids:actionEntries.map(entry => entry.id),parent:destination}));
-    setModal(null); setChecked([]); setSelected(undefined);
+    if (!operation) return;
+    await client.json('/file-center/actions',postJSON({action,ids:operation.items.map(entry => entry.id),parent:destination}));
+    setOperation(undefined); setChecked([]); closeDetail();
     refresh(action === 'trash' ? '已移入回收站。' : '已' + operationNames[action] + '。');
   }
 
+  function openOperation(action: Action) {
+    setOperation({ action, items: actionEntries });
+  }
+
+  const managementActions = <>
+    {view !== 'trash' && <>
+      <button className="button" disabled={!canTransfer} onClick={() => openOperation('move')}><FolderInput size={16} />移动</button>
+      <button className="button" disabled={!canTransfer} onClick={() => openOperation('copy')}><Copy size={16} />复制</button>
+    </>}
+    <button className="button" disabled={!canManage} onClick={() => openOperation(view === 'trash' ? 'restore' : 'trash')}>
+      {view === 'trash' ? '恢复' : <><Trash2 size={16} />删除</>}
+    </button>
+  </>;
+
   return <section className="file-center" aria-label="文件工作区">
-    {!pdf && <header className="surface file-center-toolbar toolbar pane-inset">
-      <button className="button primary" disabled={!canCreate} onClick={() => setModal('upload')}><Upload size={16} />上传文件</button>
-      <button className="button" disabled={!canCreate} onClick={() => setModal('folder')}><FolderPlus size={16} />新建文件夹</button>
-      <button className="button" disabled={!canDownload || busyDownload} onClick={() => void download(actionEntries)}><Download size={16} />下载所选</button>
-      <button className="button" disabled={!canTransfer || view === 'trash'} onClick={() => setModal('move')}><FolderInput size={16} />移动</button>
-      <button className="button" disabled={!canTransfer || view === 'trash'} onClick={() => setModal('copy')}><Copy size={16} />复制</button>
-      {view === 'trash'
-        ? <button className="button" disabled={!canManage} onClick={() => setModal('restore')}>恢复</button>
-        : <button className="button" disabled={!canManage} onClick={() => setModal('trash')}><Trash2 size={16} />删除</button>}
-      {checked.length > 0 && <span className="muted">已选 {checked.length} 项</span>}
-    </header>}
-    <div className={'file-center-grid' + (selected ? ' with-details' : '') + (pdf ? ' pdf-workspace' : '')}>
+    <div className={'file-center-grid' + (selected && (wideDetails || pdf) ? ' with-details' : '') + (pdf ? ' pdf-workspace' : '')}>
       {pdf ? <PDFReader key={pdf.id + ':' + pdfVersion} id={pdf.id} client={client} name={pdf.name}
         description={fileSize(detail?.file.id === pdf.id ? detail.file.size : pdf.size) + ' · ' + displayTime(detail?.file.id === pdf.id ? detail.file.modifiedAt : pdf.modifiedAt)}
         permissions={pdfPermissions} version={pdfVersion} revision={pdfRevision} close={closeDetail} openTab={setTab}
@@ -204,7 +211,12 @@ export default function Files({ client, department, target, startUpload }: {
             <button className="text-button" aria-current={index === crumbs.length - 1 ? 'page' : undefined}
               onClick={() => navigate(view,crumbs.slice(0,index+1))}>{crumb.name}</button>
           </span>)}
-        </div></header>
+        </div>
+          {canCreate && <div className="toolbar push-end">
+            <button className="button primary" onClick={() => setModal('upload')}><Upload size={16} />上传文件</button>
+            <button className="button" onClick={() => setModal('folder')}><FolderPlus size={16} />新建文件夹</button>
+          </div>}
+        </header>
         <div className="toolbar pane-inset">
           <SearchInput label="按文件名搜索" value={filter} onChange={value => { setFilter(value); setChecked([]); table.setPage(1); }}
             placeholder="搜索当前目录或视图" />
@@ -213,7 +225,20 @@ export default function Files({ client, department, target, startUpload }: {
         {(notice || error) && <div className="pane-inset">{notice && <Notice tone="success">{notice}</Notice>}{error && <Notice>{error}</Notice>}</div>}
         {view === 'smb' && smb?.configured === false && <Empty>当前部门尚未配置 SMB 映射</Empty>}
         {view === 'smb' && smb?.limited && <div className="pane-inset"><Notice tone="info">目录最多显示 500 项。</Notice></div>}
-        {(view !== 'smb' || smb?.configured) && <div className="table-scroll"><table aria-label={view === 'department' ? '部门文件' : '文件列表'}>
+        {chosen.length > 0 && <div className="toolbar pane-inset selection-bar" role="region" aria-label="文件批量操作">
+          <strong role="status">已选 {chosen.length} 项</strong>
+          <button className="button" disabled={!canDownload || busyDownload} onClick={() => void download(chosen)}>
+            <Download size={16} />下载所选
+          </button>
+          {managementActions}
+          <button className="text-button push-end" onClick={() => {
+            const focus = fileTable.current?.querySelector<HTMLInputElement>('tbody input:checked')
+              ?? fileTable.current?.closest('.file-main')?.querySelector<HTMLInputElement>('input[type=search]');
+            setChecked([]);
+            focus?.focus({ preventScroll: true });
+          }}>取消选择</button>
+        </div>}
+        {(view !== 'smb' || smb?.configured) && <div className="table-scroll"><table ref={fileTable} aria-label={view === 'department' ? '部门文件' : '文件列表'}>
           <thead><tr>
             <th><input type="checkbox" aria-label="全选当前页" disabled={table.rows.length === 0}
               checked={table.rows.length > 0 && table.rows.every(row => checked.includes(row.id))}
@@ -223,7 +248,7 @@ export default function Files({ client, department, target, startUpload }: {
               }} /></th>
             <SortHeading order={table.order('name')} onClick={() => table.sort('name')}>名称</SortHeading>
             <SortHeading order={table.order('kind')} onClick={() => table.sort('kind')}>类型</SortHeading>
-            <SortHeading order={table.order('size')} onClick={() => table.sort('size')}>大小</SortHeading>
+            <SortHeading numeric order={table.order('size')} onClick={() => table.sort('size')}>大小</SortHeading>
             <th scope="col">修改人</th>
             <SortHeading order={table.order('modifiedAt')} onClick={() => table.sort('modifiedAt')}>修改时间</SortHeading>
             <th scope="col">操作</th>
@@ -232,9 +257,9 @@ export default function Files({ client, department, target, startUpload }: {
             <td><input type="checkbox" aria-label={'选择 ' + row.name} checked={checked.includes(row.id)} onChange={() =>
               setChecked(current => current.includes(row.id) ? current.filter(id => id !== row.id) : [...current,row.id])} /></td>
             <td><button className="file-link" aria-pressed={row.id === selected} onClick={() => row.kind === 'folder' ? openFolder(row) : row.space !== 'smb' && !row.deleted && isPDF(row.name) ? openPDF(row) : openDetails(row)}>
-              <FileIcon entry={row} /><span>{row.name}</span></button></td>
-            <td>{entryType(row)}</td><td>{row.kind === 'folder' ? '—' : fileSize(row.size)}</td>
-            <td>{row.modifiedBy || '—'}</td><td>{displayTime(row.modifiedAt)}</td>
+              <FileIcon entry={row} /><span title={row.name}>{row.name}</span></button></td>
+            <td>{entryType(row)}</td><td className="number">{row.kind === 'folder' ? '—' : fileSize(row.size)}</td>
+            <td><span className="file-actor" title={row.modifiedBy}>{row.modifiedBy || '—'}</span></td><td>{displayTime(row.modifiedAt)}</td>
             <td><div className="file-row-actions">
               <button className="icon-button" aria-label={'查看详情 ' + row.name} title="查看详情" onClick={() => openDetails(row)}><Info size={16} /></button>
               {row.space !== 'smb' && !row.deleted && <button className="icon-button" aria-label={(row.favorite ? '取消收藏 ' : '收藏 ') + row.name}
@@ -243,7 +268,7 @@ export default function Files({ client, department, target, startUpload }: {
           </tr>)}</tbody>
         </table></div>}
         {!entries && !error && <Empty loading>正在读取目录…</Empty>}
-        {entries && visible.length === 0 && (view !== 'smb' || smb?.configured) && <Empty>{filter ? '未找到匹配项' : '此视图暂无文件'}</Empty>}
+        {entries && visible.length === 0 && (view !== 'smb' || smb?.configured) && <Empty>{needle ? '未找到匹配的文件或文件夹' : crumbs.length ? '此文件夹为空' : '此视图暂无文件'}</Empty>}
         {entries && (view !== 'smb' || smb?.configured) && <PageControls page={table.page} onPage={table.setPage} canNext={table.canNext}>
           共 {visible.length} 项
         </PageControls>}
@@ -251,22 +276,22 @@ export default function Files({ client, department, target, startUpload }: {
       {selected && <FileDetails key={view + ':' + selected} client={client} id={selected} external={smbSelected} department={department}
         close={closeDetail} revision={revision} tab={tab} onTab={setTab} updateDetail={setDetail}
         auditRevision={auditRevision} previewPDF={(row, version) => openPDF(row, version, true)}
-        pdfVersion={pdfVersion} previewing={!!pdf} reload={refresh} refreshDocument={refreshDocument} download={row => void download([row])} />}
+        pdfVersion={pdfVersion} previewing={!!pdf} drawer={!wideDetails && !pdf} actions={!pdf && single && managementActions} reload={refresh} refreshDocument={refreshDocument} download={row => void download([row])} />}
     </div>
     {modal === 'upload' && <CreateDialog kind="file" client={client} view={view} parent={parent} close={() => setModal(null)}
       done={() => { setModal(null); setFilter(''); table.setPage(1); refresh('文件已上传。'); }} />}
     {modal === 'folder' && <CreateDialog kind="folder" client={client} view={view} parent={parent} close={() => setModal(null)}
       done={() => { setModal(null); setFilter(''); table.setPage(1); refresh('已新建文件夹。'); }} />}
-    {modal && modal in operationNames && <ActionDialog action={modal as Action} client={client} entries={actionEntries}
-      close={() => setModal(null)} submit={submitAction} />}
+    {operation && <ActionDialog action={operation.action} client={client} entries={operation.items}
+      close={() => setOperation(undefined)} submit={submitAction} />}
   </section>;
 }
 
 function FileDetails({ id, client, external, department, revision, close, reload, download, tab, onTab,
-  updateDetail, auditRevision, previewPDF, pdfVersion, previewing, refreshDocument }: {
+  updateDetail, auditRevision, previewPDF, pdfVersion, previewing, refreshDocument, drawer, actions }: {
   id:string; client:Client; external?:Entry; department:string; revision:number; close:()=>void; reload:(message:string)=>void;
   download:(row:Entry)=>void; tab:DetailTab; onTab:(tab:DetailTab)=>void; updateDetail:(detail:Details)=>void;
-  auditRevision:number; previewPDF:(row:Entry, version:number)=>void; pdfVersion:number; previewing:boolean; refreshDocument:()=>void;
+  auditRevision:number; previewPDF:(row:Entry, version:number)=>void; pdfVersion:number; previewing:boolean; refreshDocument:()=>void; drawer: boolean; actions?: ReactNode;
 }) {
   const [detail,setDetail] = useState<Details>();
   const [smbActivity,setSMBActivity] = useState<Details['activity']>([]);
@@ -343,8 +368,7 @@ function FileDetails({ id, client, external, department, revision, close, reload
 
   const records = external ? smbActivity : detail?.activity ?? [];
 
-  return <aside className="surface detail-pane" aria-label="文件详情">
-    <header className="detail-header"><h2>文件详情</h2><button className="icon-button" aria-label="关闭文件详情" onClick={close}><X size={17} /></button></header>
+  const content = <>
     {entry && <>
       <div className="pane-inset detail-title"><FileIcon entry={entry} /><strong>{entry.name}</strong></div>
       <div className="module-tabs"><Tabs items={pdf ? detailTabs : detailTabs.slice(0, 3)} value={tab} onChange={onTab} label="文件详情视图" /></div>
@@ -361,6 +385,7 @@ function FileDetails({ id, client, external, department, revision, close, reload
             {textTypes.test(entry.name) && <button className="button" disabled={busy} onClick={() => void previewText(entry)}>
               <Eye size={16} />{busy ? '读取中…' : '在线预览'}</button>}
           </div>}
+          {actions && <div className="detail-actions">{actions}</div>}
           {preview !== null && <pre className="text-preview">{preview || '空文本'}</pre>}
         </>}
         {tab === 'permissions' && <>
@@ -394,6 +419,12 @@ function FileDetails({ id, client, external, department, revision, close, reload
     </>}
     {error && <div className="pane-inset"><Notice>{error}</Notice></div>}
     {!entry && !error && <Empty loading>正在读取详情…</Empty>}
+  </>;
+
+  if (drawer) return <Modal title="文件详情" variant="side" close={close}>{content}</Modal>;
+  return <aside className="surface detail-pane" aria-label="文件详情">
+    <header className="detail-header"><h2>文件详情</h2><button className="icon-button" aria-label="关闭文件详情" onClick={close}><X size={17} /></button></header>
+    {content}
   </aside>;
 }
 

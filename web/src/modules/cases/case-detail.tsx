@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, BriefcaseBusiness, UserRound, X } from 'lucide-react';
 import { type Client, displayTime, errorText, postJSON } from '../../api';
-import { Empty, Modal, Notice } from '../../ui';
+import { Empty, Modal, Notice, useWideDetail } from '../../ui';
 import './case-detail.css';
 
 type Assignment = {
@@ -35,15 +35,7 @@ export default function CaseDetail({ id, client, department, revision, close, on
   const trace = result?.trace;
   const refreshing = result?.revision !== revision || result.retry !== retry;
 
-  const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1400px)').matches);
-
-  useEffect(() => {
-    const media = window.matchMedia('(min-width: 1400px)');
-    const update = () => setWide(media.matches);
-    media.addEventListener('change', update);
-    update();
-    return () => media.removeEventListener('change', update);
-  }, []);
+  const wide = useWideDetail();
 
   useEffect(() => {
     if (wide) closeButton.current?.focus({ preventScroll: true });
