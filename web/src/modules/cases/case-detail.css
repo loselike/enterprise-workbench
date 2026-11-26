@@ -14,7 +14,7 @@
 .case-detail-section + .case-detail-section { border-top: 1px solid var(--line); padding-top: 12px; }
 .case-detail-retry { display: grid; justify-items: start; gap: 8px; }
 .case-history-heading, .case-history-label { display: flex; align-items: baseline; justify-content: space-between; gap: 7px; flex-wrap: wrap; }
-.case-history-label strong { font-size: 13px; }
+.case-history-label strong { font-size: var(--text-compact); }
 .case-history-event { min-width: 0; overflow-wrap: anywhere; }
 .case-history-event p { display: block; }
 .case-history-event p svg { vertical-align: -2px; }

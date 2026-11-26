@@ -7,8 +7,8 @@
 }
 .settlement-totals div { min-width: 0; padding: 11px; border-inline-end: 1px solid var(--border); }
 .settlement-totals div:last-child { border-inline-end: 0; }
-.settlement-totals dt { color: var(--quiet); font-size: 12px; }
-.settlement-totals dd { margin-top: 3px; font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.settlement-totals dt { color: var(--quiet); font-size: var(--text-caption); }
+.settlement-totals dd { margin-top: 3px; font-size: var(--text-metric); font-weight: var(--weight-bold); line-height: var(--leading-heading); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .settlement-meta { display: flex; flex-wrap: wrap; gap: 5px 12px; overflow-wrap: anywhere; }
 .settlement-history { margin: var(--space); border: 1px solid var(--border); border-radius: var(--radius); overflow: clip; }
 .settlement-history h3, .settlement-reason { overflow-wrap: anywhere; }

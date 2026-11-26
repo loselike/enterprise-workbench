@@ -2,7 +2,7 @@
 .admin-role-badges { display: flex; flex-wrap: wrap; gap: 4px; }
 .admin-form { display: grid; gap: 12px; }
 .admin-form fieldset { min-width: 0; margin: 0; border: 1px solid var(--border); border-radius: var(--radius); padding: 9px 11px; }
-.admin-form legend { padding-inline: 4px; font-weight: 650; }
+.admin-form legend { padding-inline: 4px; font-weight: var(--weight-semibold); }
 .admin-role-choice { display: flex; gap: 8px; align-items: start; padding-block: 5px; }
 .admin-role-choice input { margin-top: 3px; }
 .admin-role-choice small { display: block; color: var(--quiet); margin-top: 2px; }
