@@ -6,6 +6,7 @@ import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
+from http.cookies import SimpleCookie
 from xml.etree import ElementTree
 from zipfile import ZIP_DEFLATED, ZipFile
 from urllib.error import HTTPError
@@ -32,6 +33,16 @@ def request(path, token=None, payload=None, expected=200, extra_headers=None, me
         assert response.status in statuses, (path, response.status, expected, response.read())
         data = response.read()
         return json.loads(data) if response.headers.get_content_type() == "application/json" else data
+
+
+def sign_in_cookie(token):
+    req = Request(base + "/api/login", headers={"Authorization": "Bearer " + token}, method="POST")
+    with urlopen(req, timeout=6) as response:
+        cookie = SimpleCookie(response.headers["Set-Cookie"])["__Secure-workbench-session"]
+        assert cookie["secure"] and cookie["httponly"] and cookie["samesite"] == "Strict"
+        assert int(cookie["max-age"]) == 30 * 24 * 60 * 60
+        assert not cookie["path"] and not cookie["domain"]
+        return {"Cookie": f"{cookie.key}={cookie.value}"}
 
 
 def fixture_workbook(template, rows):
@@ -208,6 +219,16 @@ if "--write" in sys.argv:
     assert request(sign_in, token_a, {}, method="POST")["systemAdmin"]
     assert not request(sign_in, token_b, {}, method="POST")["auditReader"]
     assert request(sign_in, token_a2, {}, method="POST")["department"] == "team-a"
+    cookie_a = sign_in_cookie(token_a)
+    cookie_a2 = sign_in_cookie(token_a2)
+    assert request("/api/me", extra_headers=cookie_a)["systemAdmin"]
+    assert request("/api/cases/case-a/trace", extra_headers=cookie_a)["batch"]["sourceBatchCode"] == "DEMO-BATCH-A"
+    request("/api/me", "invalid-pilot-code", expected=401, extra_headers=cookie_a)
+    for path in ("/api/directory/presence", "/api/logout"):
+        request(path, expected=403, extra_headers=cookie_a, method="POST")
+        request(path, expected=403, extra_headers={**cookie_a, "Origin": "https://other.example"}, method="POST")
+    request("/api/logout", extra_headers={**cookie_a, "Sec-Fetch-Site": "same-origin"}, method="POST")
+    request("/api/me", expected=401, extra_headers=cookie_a)
     request(sign_in, "invalid-pilot-code", {}, 401, method="POST")
     request(sign_in, "another-invalid-pilot-code", {}, 401, method="POST")
     current = request(admin_users + "?q=E002&status=enabled", token_a)["items"][0]
@@ -222,6 +243,7 @@ if "--write" in sys.argv:
     granted = next(row for row in updates if row.get("code") == "E002")
     assert granted["roles"] == ["performanceRules"] and granted["revision"] == current["revision"] + 1
     assert request(weight_rules, token_a2)["canManage"]
+    assert request(weight_rules, extra_headers=cookie_a2)["canManage"]
     request(logins, token_a2, expected=403)
     request(settlements + settlement_month, token_a2, expected=403)
     disabled = request(target, token_a, {**assign_roles, "enabled": False, "revision": granted["revision"]}, method="PUT")
@@ -229,6 +251,7 @@ if "--write" in sys.argv:
     assert request(admin_users + "?status=disabled", token_a)["items"][0]["code"] == "E002"
     for path in ("/api/me", "/api/chat", "/api/cases/case-a/trace"):
         request(path, token_a2, expected=401)
+        request(path, expected=401, extra_headers=cookie_a2)
     request(sign_in, token_a2, {}, 401, method="POST")
     failures = request(logins + "?result=failure&q=A2", token_a)["items"]
     assert failures[0]["outcome"] == "disabled" and failures[0]["actor"] == "演示员工 A2" and failures[0]["ip"]
@@ -245,6 +268,8 @@ if "--write" in sys.argv:
     restored = request(target, token_a, {"enabled": True, "roles": [], "revision": disabled["revision"]}, method="PUT")
     assert restored["enabled"] and not restored["roles"]
     assert request("/api/me", token_a2)["department"] == "team-a"
+    request("/api/me", expected=401, extra_headers=cookie_a2)
+    print("通过：浏览器会话、案件追溯、同源控制、权限更新和会话撤销")
     assert not request(weight_rules, token_a2)["canManage"]
     print("通过：账号状态、实时权限、跨部门隔离、并发改动、操作审计和登录审计")
     now = date.fromisoformat(access["today"])
