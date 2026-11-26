@@ -5,7 +5,14 @@ import { Empty, Notice, PageControls, SearchInput, Tabs } from '../../ui';
 import './import-center.css';
 
 const center = '/cases/import-center';
-const sections = [{ id: 'upload', text: '案件导入' }, { id: 'history', text: '导入记录' }] as const;
+const sections = [
+  { id: 'upload', text: '案件导入' }, { id: 'history', text: '导入记录' }, { id: 'template-check', text: 'CCDS 表头核对' },
+] as const;
+const ccdsTemplates = [
+  { id: 'standard', label: '标准案件' }, { id: 'cgi', label: 'CGI 案件' }, { id: 'car-loan', label: '车贷案件' },
+];
+type TemplateCheck = { matches: boolean; expectedCount: number; receivedCount: number; column?: number; expectedField?: string };
+
 const results = {
   ready: { label: '待提交', color: 'blue' },
   success: { label: '全部成功', color: 'green' },
@@ -35,7 +42,9 @@ function Result({ status }: { status: Status }) {
 export default function ImportCenter({ client, onImported, openBatch }: {
   client: Client; onImported: () => void; openBatch: (id: string) => void;
 }) {
-  const [section, setSection] = useState<'upload' | 'history'>('upload');
+  const [section, setSection] = useState<typeof sections[number]['id']>('upload');
+  const [template, setTemplate] = useState(ccdsTemplates[0].id);
+  const [templateResult, setTemplateResult] = useState<TemplateCheck | null>(null);
   const [selection, setSelection] = useState<FileSelection | null>(null);
   const [preview, setPreview] = useState<Detail | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -73,6 +82,17 @@ export default function ImportCenter({ client, onImported, openBatch }: {
         file, ...data, idColumn: data.headers.findIndex(value => value.trim() === '原案件ID'),
         serialColumn: data.headers.findIndex(value => value.trim() === '个案序列号'),
       });
+    });
+  }
+
+  function checkTemplate(file?: File) {
+    if (!file || busy) return;
+    setTemplateResult(null);
+    void run('template-check', async () => {
+      const params = new URLSearchParams({ template, name: file.name });
+      setTemplateResult(await client.json<TemplateCheck>(center + '/template-check?' + params, {
+        method: 'POST', body: file,
+      }));
     });
   }
 
@@ -125,7 +145,7 @@ export default function ImportCenter({ client, onImported, openBatch }: {
   return <div className="import-area" aria-busy={busy !== ''}>
     <header className="section-header">
       <h2>案件导入中心</h2>
-      <div className="toolbar push-end">
+      {section !== 'template-check' && <div className="toolbar push-end">
         <button className="button" disabled={!!busy} onClick={() => void run('template', async () => {
           await client.download('/cases/imports/template', '演示案件导入模板.xlsx');
         })}><Download size={16} />XLSX 模板</button>
@@ -133,12 +153,37 @@ export default function ImportCenter({ client, onImported, openBatch }: {
           new Blob(['\ufeff原案件ID,个案序列号\r\nDEMO-CASE-CSV-1,DEMO-SERIAL-CSV-1\r\n'], { type: 'text/csv;charset=utf-8' }),
           '演示案件导入模板.csv',
         )}><Download size={16} />CSV 模板</button>
-      </div>
+      </div>}
     </header>
     <div className="module-tabs"><Tabs label="导入中心视图" value={section} items={sections} onChange={value => {
       if (!busy) { setError(''); setSection(value); }
     }} /></div>
     {error && <div className="pane-inset"><Notice>{error}</Notice></div>}
+
+    {section === 'template-check' && <div className="pane-inset import-body">
+      <div className="toolbar">
+        <label className="inline-field">原系统模板
+          <select value={template} disabled={!!busy} onChange={event => {
+            setTemplate(event.target.value); setTemplateResult(null); setError('');
+          }}>
+            {ccdsTemplates.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
+        </label>
+      </div>
+      <label className="upload-target">
+        <span className="result-icon"><ListChecks size={21} /></span>
+        <strong>{busy ? '正在核对表头…' : '选择仅含表头的文件'}</strong>
+        <small>将原 XLS 模板的首行另存为单工作表 XLSX 或 UTF-8 CSV，核对字段名称和顺序。</small>
+        <span className="button">选择表头文件</span>
+        <input aria-label="选择 CCDS 表头文件" type="file" accept=".xlsx,.csv" disabled={!!busy}
+          onChange={event => { checkTemplate(event.target.files?.[0]); event.target.value = ''; }} />
+      </label>
+      {templateResult && <Notice tone={templateResult.matches ? 'success' : 'info'}>
+        {templateResult.matches ? `全部 ${templateResult.expectedCount} 列的名称和顺序一致。`
+          : `应有 ${templateResult.expectedCount} 列，读取到 ${templateResult.receivedCount} 列。第 ${templateResult.column} 列${templateResult.expectedField
+            ? `应为「${templateResult.expectedField}」。` : '超出原模板范围。'}`}
+      </Notice>}
+    </div>}
 
     {section === 'upload' && <>
       {!preview?.parentId && <div className="pane-inset import-body">

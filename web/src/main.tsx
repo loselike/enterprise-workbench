@@ -87,7 +87,7 @@ function App() {
     </Empty> : <Empty loading>正在确认登录状态…</Empty>}
   </main>;
   if (!session) return <Login onLogin={next => {
-    setDestination({ module: 'home' }); setHomeMonth(defaultPerformanceMonth); setDialog(null); setSignOutError(''); setSession(next);
+    setDestination({ module: 'home' }); setHomeMonth(defaultPerformanceMonth()); setDialog(null); setSignOutError(''); setSession(next);
   }} onUnauthorized={rejected => setSession(current => current?.client === rejected ? null : current)} />;
 
   const { identity, client } = session;
