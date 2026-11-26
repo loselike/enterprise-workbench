@@ -3,3 +3,31 @@
 //   sqlc v1.30.0
 
 package store
+
+import (
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+type PerformanceRuleSet struct {
+	ID           string
+	Department   string
+	Kind         string
+	Name         string
+	Principal    string
+	CaseType     string
+	Placement    string
+	PlacementSub string
+}
+
+type PerformanceRuleVersion struct {
+	RuleID      string
+	Version     int32
+	Revision    int32
+	EffectiveOn pgtype.Date
+	Enabled     bool
+	Settings    []byte
+	SavedAt     pgtype.Timestamptz
+	SavedBy     string
+	PublishedAt pgtype.Timestamptz
+	PublishedBy pgtype.Text
+}

@@ -5,6 +5,7 @@ import os
 import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
 from zipfile import ZIP_DEFLATED, ZipFile
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -108,6 +109,15 @@ if "--write" in sys.argv:
     assert monthly["trend"][2]["agentCount"] == 1 and monthly["trend"][2]["recoveredCents"] == 0
     assert monthly["trend"][-2]["recoveredCents"] == 475000
 print("通过：业绩总览月度汇总、回款趋势、排名筛选、明细联动与部门隔离")
+rules = "/api/performance/rules"
+weight_rules = rules + "?kind=weight"
+request(weight_rules, expected=401)
+request(rules + "?kind=unexpected", token_a, expected=400)
+request(weight_rules + "&asOf=2026-02-30", token_a, expected=400)
+access = request(weight_rules, token_a)
+assert access["canManage"]
+assert not request(weight_rules, token_a2)["canManage"]
+assert not request(weight_rules, token_b)["canManage"]
 assert request("/api/cases/imports/template", token_a).startswith(b"PK")
 imports = "/api/cases/import-center"
 jobs = imports + "/jobs"
@@ -155,6 +165,68 @@ if os.getenv("WB_TEST_SMB_FIXTURE"):
 print("通过：页面入口、数据库健康、四模块鉴权、案件追溯、跨部门隔离、业绩双排序和分页合计")
 
 if "--write" in sys.argv:
+    now = date.fromisoformat(access["today"])
+    scheduled = (now + timedelta(days=1)).isoformat()
+    yesterday = (now - timedelta(days=1)).isoformat()
+    rule_suffix = uuid.uuid4().hex[:8]
+    rule_label = "验收权重-" + rule_suffix
+    enabled = {"effectiveOn": now.isoformat(), "enabled": True, "settings": {"weight": 65}}
+    weight_payload = {"kind": "weight", "name": rule_label, "principal": "验收委托方-" + rule_suffix,
+                      "caseType": "信用卡", "placement": "一手", "placementSub": "B；A", "draft": enabled}
+    request(rules, token_a2, weight_payload, 403)
+    request(rules, token_a, {**weight_payload, "draft": {**enabled, "settings": {"weight": 101}}}, 400)
+    weight_change = request(rules, token_a, weight_payload, 201)
+    rule_url = rules + "/" + weight_change["id"]
+    request(rules, token_a, {**weight_payload, "placementSub": "A;B"}, 409)
+    private_draft = request(rule_url, token_a)
+    assert private_draft["activeVersion"] == 0 and private_draft["rule"]["placementSub"] == "A;B"
+    assert private_draft["versions"][0]["settings"] == {"weight": 65}
+    request(rule_url, token_a2, expected=404)
+    request(rule_url, token_b, expected=404)
+    assert request(weight_rules + "&q=" + rule_suffix, token_a2)["items"] == []
+    v1 = {"version": 1, "revision": 1}
+    request(rule_url + "/publish", token_a2, v1, 403)
+    request(rule_url + "/publish", token_a, v1)
+    assert request(rule_url, token_a2)["activeVersion"] == 1
+    request(rule_url + "/publish", token_a, v1, 409)
+    paused = {"effectiveOn": scheduled, "enabled": False, "settings": {"weight": 72}, "version": 1, "revision": 0}
+    with ThreadPoolExecutor() as pool:
+        new_drafts = list(pool.map(lambda _: request(rule_url + "/draft", token_a, paused, (200, 409), method="PUT"), range(2)))
+    assert sum(row.get("version") == 2 for row in new_drafts) == 1
+    assert [row["version"] for row in request(rule_url, token_a2)["versions"]] == [1]
+    revised = {**paused, "version": 2, "revision": 1, "settings": {"weight": 73}}
+    request(rule_url + "/draft", token_a, revised, method="PUT")
+    request(rule_url + "/draft", token_a, revised, 409, method="PUT")
+    request(rule_url + "/publish", token_a, {"version": 2, "revision": 1}, 409)
+    request(rule_url + "/publish", token_a, {"version": 2, "revision": 2})
+    still_active = request(weight_rules + "&q=" + rule_suffix, token_a2)["items"][0]
+    assert still_active["activeVersion"] == 1 and still_active["nextOn"] == scheduled and still_active["draftVersion"] == 0
+    later = request(weight_rules + "&asOf=" + scheduled + "&q=" + rule_suffix, token_a2)["items"][0]
+    assert later["activeVersion"] == 2 and not later["activeEnabled"]
+    assert request(weight_rules + "&q=" + rule_suffix, token_b)["items"] == []
+    history = request(rule_url + "?asOf=" + scheduled, token_a2)
+    assert [row["settings"]["weight"] for row in history["versions"]] == [73, 65]
+    assert request(rule_url + "?asOf=" + yesterday, token_a2)["activeVersion"] == 0
+    overlapping = {**paused, "version": 2, "revision": 0}
+    request(rule_url + "/draft", token_a, overlapping, method="PUT")
+    request(rule_url + "/publish", token_a, {"version": 3, "revision": 1}, 409)
+    request(rule_url + "/draft", token_a, {**overlapping, "version": 3, "revision": 1, "effectiveOn": yesterday}, method="PUT")
+    request(rule_url + "/publish", token_a, {"version": 3, "revision": 2}, 400)
+    commission = {"tierBy": "recoveryRate", "cycle": "quarterly", "capCents": 120000,
+                  "tiers": [{"threshold": 0, "rateBps": 200}, {"threshold": 500, "rateBps": 350}],
+                  "shares": [{"employee": "E001", "shareBps": 6500}, {"employee": "E002", "shareBps": 3500}]}
+    def commission_request(config):
+        return {"kind": "commission", "name": "验收佣金-" + rule_suffix, "principal": "验收委托方-" + rule_suffix,
+                "draft": {**enabled, "settings": {"commission": config}}}
+    assert [person["code"] for person in request(rules + "?kind=commission", token_a)["people"]] == ["E001", "E002"]
+    request(rules, token_a, commission_request({**commission, "tiers": list(reversed(commission["tiers"]))}), 400)
+    request(rules, token_a, commission_request({**commission, "shares": [{"employee": "E003", "shareBps": 10000}]}), 400)
+    saved_commission = request(rules, token_a, commission_request(commission), 201)
+    commission_url = rules + "/" + saved_commission["id"]
+    request(commission_url + "/publish", token_a, v1)
+    assert request(commission_url, token_a2)["versions"][0]["settings"]["commission"] == commission
+    assert request(overview + october_overview, token_a) == monthly
+    print("通过：权重与佣金规则、草稿权限、并发版本、日期生效、历史值及现有报表")
     sample = "验收 " + uuid.uuid4().hex[:8]
     message = request("/api/messages", token_a, {"body": sample}, 201)
     assert any(row["id"] == message["id"] for row in request("/api/messages", token_a2))

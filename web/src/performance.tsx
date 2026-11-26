@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
 import { type Client, defaultPerformanceMonth, downloadBlob, errorText, money } from './api';
 import type { WorkbenchView } from './main';
 import PerformanceOverview, { type PerformanceSort } from './modules/performance/overview';
 import { collator, Empty, Notice, PageControls, SearchInput, SortHeading, Tabs, useRows } from './ui';
+
+const PerformanceRules = lazy(() => import('./modules/performance/rules'));
 
 type Totals = { principalCents: number; recoveredCents: number; commissionCents: number };
 type Row = Totals & { agent: string; recoveryBps: number; weightScore: number };
@@ -12,7 +14,7 @@ type Result = { totals: Totals; rows: Row[]; imports: ImportRow[]; hasNext: bool
 const percentage = (bps: number) => (bps / 100).toFixed(2) + '%';
 const tabs = [
   { id: 'overview', text: '业绩总览' }, { id: 'ratio', text: '业务员比例' },
-  { id: 'commission', text: '佣金表' }, { id: 'history', text: '导入历史' },
+  { id: 'commission', text: '佣金表' }, { id: 'rules', text: '规则配置' }, { id: 'history', text: '导入历史' },
 ] as const;
 type Tab = typeof tabs[number]['id'];
 
@@ -44,18 +46,19 @@ export default function Performance({ client, department, initialView }: { clien
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const overview = tab === 'overview';
+  const rules = tab === 'rules';
   const commission = tab === 'commission';
   const rows = (result?.rows ?? []).filter(row => row.agent.toLowerCase().includes(agent.trim().toLowerCase()));
 
   useEffect(() => {
-    if (!month || overview) return;
+    if (!month || overview || rules) return;
     const controller = new AbortController();
     const query = new URLSearchParams({ month, sort, page: String(page), agent: detailAgent });
     client.json<Result>('/performance?' + query, { signal: controller.signal })
       .then(value => { if (!controller.signal.aborted) setResult(value); })
       .catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
     return () => controller.abort();
-  }, [client, month, sort, page, revision, overview, detailAgent]);
+  }, [client, month, sort, page, revision, overview, rules, detailAgent]);
 
   function resetResults() {
     setError('');
@@ -87,12 +90,14 @@ export default function Performance({ client, department, initialView }: { clien
       if (next === tab) return;
       setTab(next);
       setAgent('');
-      if (detailAgent || overview || next === 'overview') {
+      if (detailAgent || overview || rules || next === 'overview' || next === 'rules') {
         resetResults(); setDetailAgent(''); setPage(1);
       }
     }} /></div>
     {overview ? <PerformanceOverview client={client} department={department} month={month} sort={sort} agent={overviewAgent}
-      onMonth={updateMonth} onSort={updateSort} onAgent={setOverviewAgent} openDetails={openDetails} /> : <>
+      onMonth={updateMonth} onSort={updateSort} onAgent={setOverviewAgent} openDetails={openDetails} /> : rules ? <Suspense fallback={<Empty loading>正在打开规则配置…</Empty>}>
+      <PerformanceRules client={client} department={department} />
+    </Suspense> : <>
       <div className="toolbar pane-inset performance-filter">
         <label className="inline-field">数据月<input type="month" value={month} onChange={event => updateMonth(event.target.value)} /></label>
         {tab !== 'history' && <label className="inline-field">排序<select value={sort} onChange={event => updateSort(event.target.value as PerformanceSort)}>
