@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from zipfile import ZIP_DEFLATED, ZipFile
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -25,9 +26,26 @@ def request(path, token=None, payload=None, expected=200, extra_headers=None, me
     except HTTPError as exc:
         response = exc
     with response:
-        assert response.status == expected, (path, response.status, expected, response.read())
+        statuses = expected if isinstance(expected, tuple) else (expected,)
+        assert response.status in statuses, (path, response.status, expected, response.read())
         data = response.read()
         return json.loads(data) if response.headers.get_content_type() == "application/json" else data
+
+
+def fixture_workbook(template, rows):
+    sheet = '<?xml version="1.0" encoding="UTF-8"?>' + (
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+        + "".join(
+            f'<row r="{n}"><c r="A{n}" t="inlineStr"><is><t>{first}</t></is></c>'
+            f'<c r="B{n}" t="inlineStr"><is><t>{second}</t></is></c></row>'
+            for n, (first, second) in enumerate(rows, start=1)
+        ) + "</sheetData></worksheet>"
+    )
+    output = io.BytesIO()
+    with ZipFile(io.BytesIO(template)) as source, ZipFile(output, "w", ZIP_DEFLATED) as target:
+        for name in source.namelist():
+            target.writestr(name, sheet.encode() if name == "xl/worksheets/sheet1.xml" else source.read(name))
+    return output.getvalue()
 
 
 assert "企业综合协同工作台".encode() in request("/")
@@ -62,6 +80,14 @@ assert [row["kind"] for row in recovery["imports"]] == ["委案", "还款"]
 assert request("/api/performance?month=2026-10&sort=weight&page=2", token_a)["rows"] == []
 assert request("/api/performance?month=2026-10&sort=weight", token_b)["rows"][0]["agent"] == "DEMO-AGENT-3"
 assert request("/api/cases/imports/template", token_a).startswith(b"PK")
+tasks = "/api/cases/assignment-tasks"
+roster = "/api/cases/assignment-roster"
+request(tasks, expected=401)
+request("/api/cases/assignment-workspace", expected=401)
+assert request(tasks + "/DEMO-TASK-2", token_a)["rows"][0]["assignee"] == "DEMO-AGENT-2"
+request(tasks + "/DEMO-TASK-2", token_b, expected=404)
+assert [person["code"] for person in request("/api/cases/assignment-workspace", token_b)["people"]] == ["DEMO-AGENT-3", "DEMO-AGENT-4"]
+
 assert [row["key"] for row in request("/api/chat", token_a)] == ["department", "direct", "system"]
 assert [row["key"] for row in request("/api/chat", token_b)] == ["department", "system"]
 assert request("/api/chat/direct", token_a)["rows"] is not None
@@ -137,19 +163,7 @@ if "--write" in sys.argv:
         rows = [("原案件ID", "个案序列号")] + [
             (f"{prefix}-CASE-{i:03d}", f"{prefix}-SERIAL-{i:03d}") for i in range(first, first + count)
         ]
-        sheet = '<?xml version="1.0" encoding="UTF-8"?>' + (
-            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
-            + "".join(
-                f'<row r="{n}"><c r="A{n}" t="inlineStr"><is><t>{ident}</t></is></c>'
-                f'<c r="B{n}" t="inlineStr"><is><t>{serial}</t></is></c></row>'
-                for n, (ident, serial) in enumerate(rows, start=1)
-            ) + "</sheetData></worksheet>"
-        )
-        output = io.BytesIO()
-        with ZipFile(io.BytesIO(template)) as source, ZipFile(output, "w", ZIP_DEFLATED) as target:
-            for name in source.namelist():
-                target.writestr(name, sheet.encode() if name == "xl/worksheets/sheet1.xml" else source.read(name))
-        assert request("/api/cases/imports", token_a, output.getvalue(), 201)["count"] == count
+        assert request("/api/cases/imports", token_a, fixture_workbook(template, rows), 201)["count"] == count
 
     paged = workspace + "?q=" + prefix + "&size=48&sort=serial&direction=desc"
     first = request(paged, token_a)
@@ -162,6 +176,60 @@ if "--write" in sys.argv:
     assert [row["serial"] for row in all_rows] == [f"{prefix}-SERIAL-{i:03d}" for i in range(100, -1, -1)]
     assert request(paged, token_b)["total"] == 0
     print("通过：案件高级筛选、来源和归属选项隔离、101 条案件的服务端排序与翻页")
+
+    def item(row, assignee="DEMO-AGENT-1"):
+        return {"caseId": row["id"], "assignee": assignee}
+
+    def batch_payload(items, mode="batch"):
+        return {"items": items, "mode": mode, "requestId": str(uuid.uuid4())}
+
+    plan = batch_payload([item(row) for row in all_rows[:2]])
+    preview = request(tasks + "/preview", token_a, plan)
+    assert len(preview) == 2 and all(not row.get("error") for row in preview)
+    result = request(tasks, token_a, plan, 201)
+    assert result["total"] == 2
+    assert request(tasks, token_a, {**plan, "items": list(reversed(plan["items"]))}, 201) == result
+    request(tasks, token_a, {**plan, "items": [item(all_rows[2])]}, 409)
+    request(tasks, token_a, batch_payload([item(all_rows[0]), item(all_rows[2])]), 409)
+    request(tasks, token_a, batch_payload([item(all_rows[2]), {"caseId": "case-b", "assignee": "DEMO-AGENT-1"}]), 404)
+    request(tasks, token_a, batch_payload([item(all_rows[2], "DEMO-AGENT-3")]), 400)
+    request(tasks, token_a, batch_payload([item(all_rows[2]), item(all_rows[2])]), 400)
+    trace_path = "/api/cases/" + all_rows[2]["id"] + "/trace"
+    assert not request(trace_path, token_a)["assignments"]
+    task_path = tasks + "/" + result["taskId"]
+    request(task_path, token_b, expected=404)
+    detail = request(task_path, token_a)
+    assert detail["mode"] == "batch" and detail["actor"] == request("/api/me", token_a)["name"]
+    assert len(detail["rows"]) == 2 and all(row["previous"] == "" for row in detail["rows"])
+    reassigned = all_rows[0]["id"]
+    request("/api/cases/" + reassigned + "/assignments", token_a, {"assignee": "DEMO-AGENT-2"}, 201)
+    original = next(row for row in request(task_path, token_a)["rows"] if row["caseId"] == reassigned)
+    assert original["previous"] == "" and original["assignee"] == "DEMO-AGENT-1" and original["current"] == "DEMO-AGENT-2"
+    assert result["taskId"] in [row["id"] for row in request(tasks + "?q=" + all_rows[0]["serial"], token_a)["rows"]]
+
+    roster_template = request(roster + "/template", token_a)
+    headers = [("个案序列号", "员工编号")]
+    duplicate = (all_rows[2]["serial"], "DEMO-AGENT-1")
+    roster_invalid = fixture_workbook(roster_template, headers + [duplicate, duplicate, ("DEMO-SERIAL-B", "DEMO-AGENT-3")])
+    invalid = request(roster + "/preview", token_a, roster_invalid)
+    assert all(row.get("error") for row in invalid) and invalid[0]["line"] == 2
+    roster_valid = fixture_workbook(roster_template, headers + [
+        (all_rows[2]["serial"], "DEMO-AGENT-1"), (all_rows[3]["serial"], "DEMO-AGENT-2")
+    ])
+    preview = request(roster + "/preview", token_a, roster_valid)
+    assert len(preview) == 2 and all(not row.get("error") for row in preview)
+    planned = [{"caseId": row["caseId"], "assignee": row["assignee"]} for row in preview]
+    uploaded = request(tasks, token_a, batch_payload(planned, "roster"), 201)
+    assert request(tasks + "/" + uploaded["taskId"], token_a)["mode"] == "roster"
+
+    plans = [batch_payload([item(all_rows[4], agent)]) for agent in ("DEMO-AGENT-1", "DEMO-AGENT-2")]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(lambda variant: request(tasks, token_a, variant, (201, 409)), plans))
+    assert sum("taskId" in row for row in outcomes) == 1
+    race_trace = request("/api/cases/" + all_rows[4]["id"] + "/trace", token_a)
+    assert len(race_trace["assignments"]) == 1
+    print("通过：批量及名单分案预览、同单重试、并发互斥、整批回滚、分案任务和历史归属核对")
+
 
     boundary = "verify-" + uuid.uuid4().hex
     private = "私聊隔离验收 " + uuid.uuid4().hex

@@ -25,5 +25,6 @@ cp migrations/0004_directory.sql "$stage/init/04-directory-schema.sql"
 cp migrations/0005_file_center.sql "$stage/init/05-file-center-schema.sql"
 cp migrations/0006_file_documents.sql "$stage/init/06-file-documents-schema.sql"
 cp testdata/case_trace_seed.sql "$stage/init/07-case-fixture.sql"
-cp testdata/pilot_seed.sql "$stage/init/08-pilot-fixture.sql"
+cp migrations/0007_case_assignment.sql "$stage/init/08-case-assignment-schema.sql"
+cp testdata/pilot_seed.sql "$stage/init/09-pilot-fixture.sql"
 COPYFILE_DISABLE=1 tar -czf "$output" -C "$stage" .

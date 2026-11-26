@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/xuri/excelize/v2"
@@ -44,57 +43,6 @@ func (s service) listCases(w http.ResponseWriter, req *http.Request, user cases.
 		return
 	}
 	reply(w, http.StatusOK, items)
-}
-
-var errUnchanged = errors.New("ownership unchanged")
-
-func (s service) assign(w http.ResponseWriter, req *http.Request, user cases.Identity) {
-	var input struct {
-		Assignee string `json:"assignee"`
-	}
-	if !readJSON(w, req, &input) {
-		return
-	}
-	switch {
-	case user.Department == "team-a" && (input.Assignee == "DEMO-AGENT-1" || input.Assignee == "DEMO-AGENT-2"):
-	case user.Department == "team-b" && (input.Assignee == "DEMO-AGENT-3" || input.Assignee == "DEMO-AGENT-4"):
-	default:
-		failure(w, http.StatusBadRequest, "请选择本部门的演示人员")
-		return
-	}
-	ctx := req.Context()
-	caseID := chi.URLParam(req, "caseID")
-	task := "PILOT-TASK-" + newUUID().String()
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		var previous *string
-		if err := tx.QueryRow(ctx, `
-		    SELECT current_assignee FROM collection_case WHERE id = $1 AND scope_key = $2 FOR UPDATE`,
-			caseID, user.Department).Scan(&previous); err != nil {
-			return err
-		}
-		if previous != nil && *previous == input.Assignee {
-			return errUnchanged
-		}
-		if _, err := tx.Exec(ctx, "UPDATE collection_case SET current_assignee = $2 WHERE id = $1", caseID, input.Assignee); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO assignment_history
-		    (id, case_id, source_task_id, previous_assignee, assigned_assignee, assigned_at)
-		    VALUES ($1, $2, $1, $3, $4, clock_timestamp())`, task, caseID, previous, input.Assignee); err != nil {
-			return err
-		}
-		return audit(ctx, tx, user, "case_assign", task)
-	})
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		failure(w, http.StatusNotFound, "案件不存在")
-	case errors.Is(err, errUnchanged):
-		failure(w, http.StatusConflict, "案件已分配给此人")
-	case err != nil:
-		unavailable(w, "assign case")
-	default:
-		reply(w, http.StatusCreated, map[string]string{"taskId": task})
-	}
 }
 
 type importRow struct {
