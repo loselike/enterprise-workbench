@@ -115,7 +115,7 @@ func TestRTXGroups(t *testing.T) {
 	} {
 		err := identityCommand(ctx, db, []string{
 			"provision", "--source-id", ids[i], "--name", person.name, "--department", person.dept,
-		}, strings.NewReader("synthetic-password-for-test"))
+		}, strings.NewReader("synthetic-password-for-test1"))
 		if err != nil {
 			t.Fatal(err)
 		}

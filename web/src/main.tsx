@@ -344,10 +344,11 @@ function PasswordChange({ client, required = false, onChange, onClose }: {
     <form className="login-form" onSubmit={submit}>
       <label htmlFor="current-password">{required ? '初始密码' : '当前密码'}</label>
       <input id="current-password" name="current" type="password" autoComplete="current-password" disabled={busy} required />
-      <label htmlFor="next-password">新密码（15 至 128 个字符）</label>
-      <input id="next-password" name="next" type="password" autoComplete="new-password" maxLength={256} disabled={busy} required />
+      <label htmlFor="next-password">新密码</label>
+      <small id="password-requirements" className="muted">8 至 128 个字符，包含大写字母、小写字母、数字、符号中的至少三类。</small>
+      <input id="next-password" name="next" type="password" aria-describedby="password-requirements" autoComplete="new-password" minLength={8} maxLength={256} disabled={busy} required />
       <label htmlFor="confirm-password">确认新密码</label>
-      <input id="confirm-password" name="confirm" type="password" autoComplete="new-password" maxLength={256} disabled={busy} required />
+      <input id="confirm-password" name="confirm" type="password" autoComplete="new-password" minLength={8} maxLength={256} disabled={busy} required />
       {error && <Notice>{error}</Notice>}
       <button className="button primary" disabled={busy}>{busy ? '保存中…' : '保存密码'}</button>
       {required && <button className="button" type="button" disabled={busy} onClick={onClose}>退出登录</button>}
