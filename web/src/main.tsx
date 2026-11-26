@@ -1,10 +1,10 @@
 import { createRoot } from 'react-dom/client';
 import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import { Bell, BriefcaseBusiness, ChartNoAxesColumnIncreasing, ChevronDown, ChevronRight, FolderOpen, House, Layers3,
-  LogOut, MessageSquare, Search, Settings } from 'lucide-react';
-import { ApiError, createClient, defaultPerformanceMonth, errorText, type Client } from './api';
+  KeyRound, LogOut, MessageSquare, RefreshCw, Search, Settings } from 'lucide-react';
+import { ApiError, createClient, defaultPerformanceMonth, errorText, postJSON, type Client } from './api';
 import { WorkspaceSearch, WorkspaceUpdates } from './workspace-tools';
-import { Empty, Notice } from './ui';
+import { Empty, Modal, Notice } from './ui';
 import './styles.css';
 
 const Home = lazy(() => import('./home'));
@@ -14,7 +14,7 @@ const Casework = lazy(() => import('./casework'));
 const Performance = lazy(() => import('./performance'));
 const Administration = lazy(() => import('./modules/admin/admin'));
 
-type Identity = { department: string; name: string; systemAdmin: boolean; auditReader: boolean };
+type Identity = { department: string; name: string; systemAdmin: boolean; auditReader: boolean; formal: boolean; mustChangePassword: boolean };
 type Session = { client: Client; identity: Identity };
 
 function sessionClient(onUnauthorized: (client: Client) => void) {
@@ -46,7 +46,7 @@ function App() {
   const [signOutError, setSignOutError] = useState('');
   const [destination, setDestination] = useState<AppDestination & { revision?: number }>({ module: 'home' });
   const [homeMonth, setHomeMonth] = useState(defaultPerformanceMonth);
-  const [dialog, setDialog] = useState<'search' | 'updates' | null>(null);
+  const [dialog, setDialog] = useState<'search' | 'updates' | 'password' | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -62,7 +62,7 @@ function App() {
   }, [restoreAttempt]);
 
   useEffect(() => {
-    if (!session) return;
+    if (!session || session.identity.mustChangePassword) return;
     const controller = new AbortController();
     const update = () => {
       if (!document.hidden) void session.client.json('/directory/presence', { method: 'POST', signal: controller.signal }).catch(() => {});
@@ -103,6 +103,14 @@ function App() {
       setSigningOut(false);
     }
   }
+  const changedPassword = () => {
+    setDialog(null);
+    setSession(current => current?.client === client ? null : current);
+  };
+  if (identity.mustChangePassword) return <main className="password-required">
+    <PasswordChange client={client} required onChange={changedPassword} onClose={() => void signOut()} />
+    {signOutError && <Notice>{signOutError}</Notice>}
+  </main>;
   const module = destination.module;
   const title = module === 'home' ? '首页工作台' : module === 'files' ? '文件中心' : module === 'admin' ? '系统管理' : navigation.find(item => item.key === module)?.title;
   const department = departmentName(identity.department);
@@ -134,7 +142,7 @@ function App() {
             <Settings size={18} aria-hidden="true" /><span>系统管理</span>
           </button>
         </nav>}
-        <div className="sidebar-footer"><span className="environment-dot" />试运行 · 合成数据</div>
+        <div className="sidebar-footer"><span className="environment-dot" />{identity.formal ? '正式账号' : '试运行 · 合成数据'}</div>
       </aside>
       <header className="topbar">
         <div className="breadcrumbs"><span>工作台</span><ChevronRight size={13} aria-hidden="true" /><strong>{title}</strong></div>
@@ -153,6 +161,10 @@ function App() {
             </summary>
             <div className="profile-menu"><strong>{identity.name}</strong><small>{department}</small>
               {signOutError && <Notice>{signOutError}</Notice>}
+              {identity.formal && <button className="button" onClick={event => {
+                event.currentTarget.closest('details')?.removeAttribute('open');
+                setDialog('password');
+              }}><KeyRound size={15} />修改密码</button>}
               <button className="button" disabled={signingOut} onClick={() => void signOut()}>
                 <LogOut size={15} />{signingOut ? '正在退出…' : '退出登录'}
               </button>
@@ -171,6 +183,7 @@ function App() {
           {module === 'admin' && <Administration client={client} department={department} systemAdmin={identity.systemAdmin} auditReader={identity.auditReader} />}
         </Suspense>
       </main>
+      {dialog === 'password' && <PasswordChange client={client} onChange={changedPassword} onClose={() => setDialog(null)} />}
       {dialog === 'search' && <WorkspaceSearch client={client} close={() => setDialog(null)} navigate={navigate} />}
       {dialog === 'updates' && <WorkspaceUpdates client={client} close={() => setDialog(null)} navigate={navigate} />}
     </div>
@@ -183,14 +196,62 @@ function Login({ onLogin, onUnauthorized }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  const [config, setConfig] = useState<{ formal: boolean }>();
+  const [configFailure, setConfigFailure] = useState(false);
+  const [configRevision, setConfigRevision] = useState(0);
+  const [captcha, setCaptcha] = useState<{ id: string; url: string }>();
+  const [captchaFailure, setCaptchaFailure] = useState('');
+  const [captchaRevision, setCaptchaRevision] = useState(0);
+  const [answer, setAnswer] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void createClient().json<{ formal: boolean }>('/login/config', { signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted) setConfig(data); })
+      .catch(() => { if (!controller.signal.aborted) setConfigFailure(true); });
+    return () => controller.abort();
+  }, [configRevision]);
+
+  useEffect(() => {
+    if (!config?.formal) return;
+    const controller = new AbortController();
+    let url = '';
+    void createClient().json<{ id: string; image: string }>('/login/captcha', { method: 'POST', signal: controller.signal })
+      .then(data => {
+        if (controller.signal.aborted) return;
+        const bytes = Uint8Array.from(atob(data.image), char => char.charCodeAt(0));
+        url = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+        setCaptcha({ id: data.id, url });
+      })
+      .catch(cause => { if (!controller.signal.aborted) setCaptchaFailure(errorText(cause)); });
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [config, captchaRevision]);
+
+  function refreshCaptcha() {
+    setCaptcha(undefined);
+    setCaptchaFailure('');
+    setAnswer('');
+    setCaptchaRevision(revision => revision + 1);
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const token = String(new FormData(event.currentTarget).get('token') ?? '').trim();
-    if (!token) return;
+    const values = new FormData(event.currentTarget);
+    if (!config || (config.formal && !captcha)) return;
     setError('');
     setBusy(true);
     try {
-      await createClient(token).json('/login', { method: 'POST' });
+      if (config.formal) {
+        await createClient().json('/login', postJSON({
+          username: values.get('username'), password: values.get('password'), challenge: captcha?.id, captcha: answer,
+        }));
+      } else {
+        const token = String(values.get('token') ?? '').trim();
+        await createClient(token).json('/login', { method: 'POST' });
+      }
       const client = sessionClient(onUnauthorized);
       const identity = await client.json<Identity>('/me').catch(cause => {
         if (cause instanceof ApiError && cause.status === 401) {
@@ -201,6 +262,7 @@ function Login({ onLogin, onUnauthorized }: {
       onLogin({ client, identity });
     } catch (cause) {
       setError(errorText(cause));
+      if (config.formal) refreshCaptcha();
       setBusy(false);
     }
   }
@@ -216,18 +278,81 @@ function Login({ onLogin, onUnauthorized }: {
     </section>
     <section className="login-form-area">
       <div className="login-panel">
-        <span className="pill blue">测试环境</span>
+        {config && !config.formal && <span className="pill blue">测试环境</span>}
         <h2>登录工作台</h2>
-        <p>请输入管理员提供的试运行访问码。</p>
-        <form onSubmit={submit} className="login-form">
-          <label htmlFor="token">试运行访问码</label>
-          <input id="token" name="token" type="password" autoComplete="off" required disabled={busy} />
-          {error && <Notice>{error}</Notice>}
-          <button className="button primary" disabled={busy}>{busy ? '登录中…' : '登录'}</button>
-        </form>
+        {config ? <>
+          <p>{config.formal ? '使用管理员开通的工作台账号。' : '请输入管理员提供的试运行访问码。'}</p>
+          <form onSubmit={submit} className="login-form">
+            {config.formal ? <>
+              <label htmlFor="username">用户名</label>
+              <input id="username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={64} required disabled={busy} />
+              <label htmlFor="password">密码</label>
+              <input id="password" name="password" type="password" autoComplete="current-password" maxLength={256} required disabled={busy} />
+              <label htmlFor="captcha">图形验证码</label>
+              <div className="login-captcha">
+                <input id="captcha" name="captcha" autoComplete="off" inputMode="numeric" pattern="[0-9]{4}" placeholder="4 位数字"
+                  value={answer} onChange={event => setAnswer(event.target.value.replace(/[^0-9]/g, ''))} maxLength={4} required disabled={busy || !captcha} />
+                {captcha && <img src={captcha.url} alt="图形验证码" />}
+                <button type="button" className="button" title="刷新验证码" aria-label="刷新验证码" onClick={refreshCaptcha}
+                  disabled={busy || (!captcha && !captchaFailure)}><RefreshCw size={16} aria-hidden="true" /></button>
+              </div>
+              {captchaFailure && <Notice>{captchaFailure}</Notice>}
+            </> : <>
+              <label htmlFor="token">试运行访问码</label>
+              <input id="token" name="token" type="password" autoComplete="off" required disabled={busy} />
+            </>}
+            {error && <Notice>{error}</Notice>}
+            <button className="button primary" disabled={busy || (config.formal && !captcha)}>{busy ? '登录中…' : '登录'}</button>
+          </form>
+        </> : configFailure ? <>
+          <Notice>暂时无法读取登录配置。</Notice>
+          <button className="button" onClick={() => {
+            setConfigFailure(false);
+            setConfigRevision(revision => revision + 1);
+          }}>重试</button>
+        </> : <Empty loading>正在加载登录配置…</Empty>}
       </div>
     </section>
   </main>;
+}
+
+function PasswordChange({ client, required = false, onChange, onClose }: {
+  client: Client; required?: boolean; onChange: () => void; onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    const next = values.get('next');
+    if (next !== values.get('confirm')) {
+      setError('两次输入的新密码不一致。');
+      return;
+    }
+    setError('');
+    setBusy(true);
+    try {
+      await client.json('/me/password', postJSON({ current: values.get('current'), next }));
+      onChange();
+    } catch (cause) {
+      setError(errorText(cause));
+      setBusy(false);
+    }
+  }
+  return <Modal title={required ? '设置正式密码' : '修改密码'} close={onClose}>
+    <p>{required ? '首次登录请先设置新密码。保存后用新密码重新登录。' : '保存后，所有设备须使用新密码重新登录。'}</p>
+    <form className="login-form" onSubmit={submit}>
+      <label htmlFor="current-password">{required ? '初始密码' : '当前密码'}</label>
+      <input id="current-password" name="current" type="password" autoComplete="current-password" disabled={busy} required />
+      <label htmlFor="next-password">新密码（15 至 128 个字符）</label>
+      <input id="next-password" name="next" type="password" autoComplete="new-password" maxLength={256} disabled={busy} required />
+      <label htmlFor="confirm-password">确认新密码</label>
+      <input id="confirm-password" name="confirm" type="password" autoComplete="new-password" maxLength={256} disabled={busy} required />
+      {error && <Notice>{error}</Notice>}
+      <button className="button primary" disabled={busy}>{busy ? '保存中…' : '保存密码'}</button>
+      {required && <button className="button" type="button" disabled={busy} onClick={onClose}>退出登录</button>}
+    </form>
+  </Modal>;
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

@@ -59,7 +59,12 @@ func availableThreads(policies policySet, user cases.Identity, showRestricted bo
 	if !ok {
 		return nil
 	}
-	members := cases.DemoMembers(user.Department)
+	members := make([]cases.Identity, 0)
+	for _, member := range policies.people {
+		if member.Department == user.Department {
+			members = append(members, cases.Identity{Name: member.Name, Department: member.Department})
+		}
+	}
 	out := []chatThread{{Key: "department", Kind: "group", Title: "部门会话", Members: members, storage: user.Department, sqlKey: "department", CanStart: true, CanReply: true}}
 	for _, person := range policies.people {
 		if person.Code == me.Code {

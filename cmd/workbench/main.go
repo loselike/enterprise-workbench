@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -30,14 +31,9 @@ func main() {
 		probeHealth(port)
 		return
 	}
-	tokenA2 := os.Getenv("WB_DEMO_TEAM_A_SECOND_TOKEN")
-	tokenA, tokenB := os.Getenv("WB_DEMO_TEAM_A_TOKEN"), os.Getenv("WB_DEMO_TEAM_B_TOKEN")
-	if len(tokenA) < 16 || len(tokenB) < 16 || len(tokenA2) < 16 || tokenA == tokenB || tokenA == tokenA2 || tokenB == tokenA2 {
-		log.Fatal("set three distinct demo tokens of at least 16 characters")
-	}
 	dsn := os.Getenv("WB_DATABASE_URL")
 	if dsn == "" {
-		log.Fatal("set WB_DATABASE_URL to the local synthetic-data database")
+		log.Fatal("set WB_DATABASE_URL to the workbench database")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -46,6 +42,29 @@ func main() {
 		log.Fatal("invalid database configuration")
 	}
 	defer pool.Close()
+	mode := os.Getenv("WB_AUTH_MODE")
+	if mode == "" {
+		mode = "demo"
+	}
+	if mode != "demo" && mode != "formal" {
+		log.Fatal("WB_AUTH_MODE must be demo or formal")
+	}
+	check, cancel := context.WithTimeout(ctx, 5*time.Second)
+	var schemaReady bool
+	err = pool.QueryRow(check, "SELECT to_regclass('workbench_password') IS NOT NULL").Scan(&schemaReady)
+	cancel()
+	if err != nil || !schemaReady {
+		log.Fatal("workbench database unavailable or missing migration 0014")
+	}
+	if len(os.Args) > 1 && os.Args[1] == "identity" {
+		if mode != "formal" {
+			log.Fatal("identity management requires WB_AUTH_MODE=formal")
+		}
+		if err := identityCommand(ctx, pool, os.Args[2:], os.Stdin); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	webDir := os.Getenv("WB_WEB_DIR")
 	if webDir == "" {
 		webDir = "web/dist"
@@ -53,9 +72,27 @@ func main() {
 	if _, err := os.Stat(webDir + "/index.html"); err != nil {
 		log.Fatal("build the frontend or set WB_WEB_DIR")
 	}
+	var handler http.Handler
+	if mode == "formal" {
+		key, err := readAuthKey(os.Getenv("WB_AUTH_KEY_FILE"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		handler, err = pilot.NewFormalRouter(pool, os.DirFS(webDir), os.Getenv("WB_AUTH_ORIGIN"), key)
+		if err != nil {
+			log.Fatal(err)
+		}
+	} else {
+		tokenA2 := os.Getenv("WB_DEMO_TEAM_A_SECOND_TOKEN")
+		tokenA, tokenB := os.Getenv("WB_DEMO_TEAM_A_TOKEN"), os.Getenv("WB_DEMO_TEAM_B_TOKEN")
+		if len(tokenA) < 16 || len(tokenB) < 16 || len(tokenA2) < 16 || tokenA == tokenB || tokenA == tokenA2 || tokenB == tokenA2 {
+			log.Fatal("set three distinct demo tokens of at least 16 characters")
+		}
+		handler = pilot.NewRouter(pool, cases.DemoAccess{TeamAToken: tokenA, TeamASecondToken: tokenA2, TeamBToken: tokenB}, os.DirFS(webDir))
+	}
 	server := &http.Server{
 		Addr:              listenAddress(port),
-		Handler:           pilot.NewRouter(pool, cases.DemoAccess{TeamAToken: tokenA, TeamASecondToken: tokenA2, TeamBToken: tokenB}, os.DirFS(webDir)),
+		Handler:           handler,
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -69,7 +106,7 @@ func main() {
 			log.Print("HTTP server shutdown was incomplete")
 		}
 	}()
-	log.Printf("workbench demo listening on %s", server.Addr)
+	log.Printf("workbench %s listening on %s", mode, server.Addr)
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
@@ -96,4 +133,21 @@ func probeHealth(port int) {
 	if response.StatusCode != http.StatusOK {
 		log.Fatalf("health endpoint returned %d", response.StatusCode)
 	}
+}
+
+func readAuthKey(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New("set WB_AUTH_KEY_FILE to a private auth key")
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() != 32 {
+		return nil, errors.New("auth key must be a private 32-byte file")
+	}
+	key, err := io.ReadAll(io.LimitReader(file, 33))
+	if err != nil || len(key) != 32 {
+		return nil, errors.New("could not read auth key")
+	}
+	return key, nil
 }

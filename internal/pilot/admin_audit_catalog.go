@@ -18,6 +18,9 @@ var auditModules = []auditModule{
 }
 
 var auditActionLabels = map[string]string{
+	"admin_account_provisioned":       "登记正式账号",
+	"admin_password_reset":            "重置初始密码",
+	"admin_password_changed":          "修改密码",
 	"admin_account_changed":           "修改账号设置",
 	"admin_audit_export":              "导出审计日志",
 	"case_import":                     "导入案件",

@@ -59,7 +59,10 @@ func loadPolicies(ctx context.Context, db policyReader) (policySet, error) {
 	var result policySet
 	rows, err := db.Query(ctx, `SELECT code,name,department,job,extension,supervisor,communication_admin,
 	    COALESCE(last_seen > now() - interval '90 seconds', false),chat_preview,chat_download,chat_watermark,chat_create_group
-	    FROM pilot_directory_person ORDER BY code`)
+	    FROM pilot_directory_person p
+	    WHERE (EXISTS (SELECT 1 FROM workbench_password w WHERE w.account_code = p.code)) = $1
+	        AND (NOT $1 OR p.account_enabled)
+	    ORDER BY code`, formalIdentity(ctx))
 	if err != nil {
 		return result, err
 	}

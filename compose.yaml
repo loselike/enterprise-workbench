@@ -26,6 +26,7 @@ services:
       - ./migrations/0011_system_administration.sql:/docker-entrypoint-initdb.d/13-system-administration-schema.sql:ro
       - ./migrations/0012_browser_session.sql:/docker-entrypoint-initdb.d/14-browser-session-schema.sql:ro
       - ./migrations/0013_chat_access.sql:/docker-entrypoint-initdb.d/15-chat-access-schema.sql:ro
+      - ./migrations/0014_formal_identity.sql:/docker-entrypoint-initdb.d/16-formal-identity-schema.sql:ro
     networks: [database]
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "workbench", "-d", "workbench"]
