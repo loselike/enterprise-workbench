@@ -22,6 +22,7 @@ services:
       - ./testdata/pilot_seed.sql:/docker-entrypoint-initdb.d/09-pilot-fixtures.sql:ro
       - ./migrations/0008_case_import_center.sql:/docker-entrypoint-initdb.d/10-case-import-center-schema.sql:ro
       - ./migrations/0009_performance_rules.sql:/docker-entrypoint-initdb.d/11-performance-rule-schema.sql:ro
+      - ./migrations/0010_performance_settlement.sql:/docker-entrypoint-initdb.d/12-performance-settlement-schema.sql:ro
     networks: [database]
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "workbench", "-d", "workbench"]

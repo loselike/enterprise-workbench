@@ -29,4 +29,5 @@ cp migrations/0007_case_assignment.sql "$stage/init/08-case-assignment-schema.sq
 cp testdata/pilot_seed.sql "$stage/init/09-pilot-fixture.sql"
 cp migrations/0008_case_import_center.sql "$stage/init/10-case-import-center-schema.sql"
 cp migrations/0009_performance_rules.sql "$stage/init/11-performance-rule-schema.sql"
+cp migrations/0010_performance_settlement.sql "$stage/init/12-performance-settlement-schema.sql"
 COPYFILE_DISABLE=1 tar -czf "$output" -C "$stage" .

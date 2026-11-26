@@ -111,6 +111,12 @@ func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS) http.Handle
 	r.Post("/api/performance/rules", auth(s.createPerformanceRule))
 	r.Put("/api/performance/rules/{ruleID}/draft", auth(s.savePerformanceRuleDraft))
 	r.Post("/api/performance/rules/{ruleID}/publish", auth(s.publishPerformanceRule))
+	r.Get("/api/performance/settlements", auth(s.settlementWorkspace))
+	r.Post("/api/performance/settlements", auth(s.createSettlement))
+	r.Get("/api/performance/settlements/payroll", auth(s.exportSettlementPayroll))
+	r.Get("/api/performance/settlements/{settlementID}/adjustments", auth(s.settlementAdjustmentHistory))
+	r.Post("/api/performance/settlements/{settlementID}/adjustments", auth(s.addSettlementAdjustment))
+	r.Post("/api/performance/settlements/{settlementID}/lock", auth(s.lockSettlement))
 
 	static := http.FileServer(http.FS(web))
 	r.Get("/", static.ServeHTTP)
