@@ -118,7 +118,7 @@ export default function Messaging({ client, identity, department, target, initia
     return () => { controller.abort(); window.clearTimeout(handle); };
   }, [client, refresh]);
 
-  return <section className={'chat-workspace' + (showDetails ? '' : ' chat-wide')} aria-label="即时通讯工作区">
+  return <section className={'surface chat-workspace' + (showDetails ? '' : ' chat-wide')} aria-label="即时通讯工作区">
     <aside className="chat-list" aria-label="会话导航">
       <header className="chat-list-header">
         <h2 className="sr-only">会话列表</h2>

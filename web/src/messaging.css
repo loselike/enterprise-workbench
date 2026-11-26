@@ -2,6 +2,7 @@
 .communication-main-nav > .tabs { gap: 18px; }
 .communication-main-nav > .tabs button { min-height: 42px; padding-inline: 9px; }
 .chat-view .communication-main-nav { margin-bottom: 8px; }
+.surface.chat-workspace { border: 0; background: transparent; overflow: visible; }
 .chat-workspace {
   position: relative;
   display: grid;
