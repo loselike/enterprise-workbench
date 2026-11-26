@@ -88,8 +88,9 @@ export function useWideDetail() {
   return wide;
 }
 
-export function Modal({ title, children, close, variant, initialFocus, id }: {
+export function Modal({ title, children, close, variant, initialFocus, id, titleIcon, closeLabel = '关闭', closeDisabled }: {
   title: string; children: ReactNode; close: () => void; variant?: 'side'; initialFocus?: string; id?: string;
+  titleIcon?: ReactNode; closeLabel?: string; closeDisabled?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -103,10 +104,16 @@ export function Modal({ title, children, close, variant, initialFocus, id }: {
     };
   }, [initialFocus]);
 
-  return <dialog ref={ref} id={id} className={variant === 'side' ? 'modal modal-side' : 'modal'} aria-label={title} onCancel={event => { event.preventDefault(); close(); }}
-    onClick={event => { if (event.target === event.currentTarget) close(); }}>
+  return <dialog ref={ref} id={id} className={variant === 'side' ? 'modal modal-side' : 'modal'} aria-label={title}
+    onCancel={event => { event.preventDefault(); if (!closeDisabled) close(); }}
+    onClick={event => { if (event.target === event.currentTarget && !closeDisabled) close(); }}>
     <div className="modal-content">
-      <header className="detail-header"><h2>{title}</h2><button className="icon-button" aria-label="关闭" onClick={close}><X size={18} /></button></header>
+      <header className="detail-header">
+        <h2>{titleIcon}{title}</h2>
+        <button type="button" className="icon-button" aria-label={closeLabel} onClick={close} disabled={closeDisabled}>
+          <X size={18} aria-hidden="true" />
+        </button>
+      </header>
       {children}
     </div>
   </dialog>;

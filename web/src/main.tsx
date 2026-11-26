@@ -4,7 +4,8 @@ import { Bell, BriefcaseBusiness, ChartNoAxesColumnIncreasing, ChevronDown, Chev
   KeyRound, LogOut, MessageSquare, RefreshCw, Search, Settings } from 'lucide-react';
 import { ApiError, createClient, defaultPerformanceMonth, errorText, postJSON, type Client } from './api';
 import { WorkspaceSearch, WorkspaceUpdates } from './workspace-tools';
-import { Empty, Modal, Notice } from './ui';
+import { Empty, Notice } from './ui';
+import { PasswordChange } from './password-change';
 import { workspaceHref, workspaceLocation, type AppDestination } from './workspace-location';
 import './styles.css';
 export type { Module, WorkbenchView, Destination } from './workspace-location';
@@ -172,8 +173,8 @@ function App() {
     setSession(current => current?.client === client ? null : current);
   };
   if (identity.mustChangePassword) return <main className="password-required">
-    <PasswordChange client={client} required onChange={changedPassword} onClose={() => void signOut()} />
-    {signOutError && <Notice>{signOutError}</Notice>}
+    <PasswordChange client={client} required onChange={changedPassword} onClose={() => void signOut()}
+      closing={signingOut} closeError={signOutError} />
   </main>;
   const mayManage = identity.systemAdmin || identity.auditReader;
   const module = destination.module === 'admin' && !mayManage ? 'home' : destination.module;
@@ -235,7 +236,9 @@ function App() {
             <div className="profile-menu"><strong>{identity.name}</strong><small>{department}</small>
               {signOutError && <Notice>{signOutError}</Notice>}
               {identity.formal && <button className="button" onClick={event => {
-                event.currentTarget.closest('details')?.removeAttribute('open');
+                const profile = event.currentTarget.closest('details');
+                profile?.removeAttribute('open');
+                profile?.querySelector('summary')?.focus({ preventScroll: true });
                 setDialog('password');
               }}><KeyRound size={15} />修改密码</button>}
               <button className="button" disabled={signingOut} onClick={() => void signOut()}>
@@ -392,46 +395,6 @@ function Login({ onLogin, onUnauthorized }: {
       </div>
     </section>
   </main>;
-}
-
-function PasswordChange({ client, required = false, onChange, onClose }: {
-  client: Client; required?: boolean; onChange: () => void; onClose: () => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const values = new FormData(event.currentTarget);
-    const next = values.get('next');
-    if (next !== values.get('confirm')) {
-      setError('两次输入的新密码不一致。');
-      return;
-    }
-    setError('');
-    setBusy(true);
-    try {
-      await client.json('/me/password', postJSON({ current: values.get('current'), next }));
-      onChange();
-    } catch (cause) {
-      setError(errorText(cause));
-      setBusy(false);
-    }
-  }
-  return <Modal title={required ? '设置正式密码' : '修改密码'} close={onClose}>
-    <p>{required ? '首次登录请先设置新密码。保存后用新密码重新登录。' : '保存后，所有设备须使用新密码重新登录。'}</p>
-    <form className="login-form" onSubmit={submit}>
-      <label htmlFor="current-password">{required ? '初始密码' : '当前密码'}</label>
-      <input id="current-password" name="current" type="password" autoComplete="current-password" disabled={busy} required />
-      <label htmlFor="next-password">新密码</label>
-      <small id="password-requirements" className="muted">8 至 128 个字符，包含大写字母、小写字母、数字、符号中的至少三类。</small>
-      <input id="next-password" name="next" type="password" aria-describedby="password-requirements" autoComplete="new-password" minLength={8} maxLength={256} disabled={busy} required />
-      <label htmlFor="confirm-password">确认新密码</label>
-      <input id="confirm-password" name="confirm" type="password" autoComplete="new-password" minLength={8} maxLength={256} disabled={busy} required />
-      {error && <Notice>{error}</Notice>}
-      <button className="button primary" disabled={busy}>{busy ? '保存中…' : '保存密码'}</button>
-      {required && <button className="button" type="button" disabled={busy} onClick={onClose}>退出登录</button>}
-    </form>
-  </Modal>;
 }
 
 createRoot(document.getElementById('root')!).render(<App />);
