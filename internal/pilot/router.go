@@ -59,6 +59,8 @@ func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS) http.Handle
 	r.Post("/api/chat/groups", auth(s.createChatGroup))
 	r.Put("/api/directory/people/chat-access", auth(s.setChatAccess))
 	r.Get("/api/chat/{thread}", auth(s.chatMessages))
+	r.Get("/api/chat/{thread}/history", auth(s.chatHistory))
+	r.Get("/api/chat/{thread}/context", auth(s.chatMessageContext))
 	r.Post("/api/chat/{thread}", auth(s.postChat))
 	r.Post("/api/chat/{thread}/read", auth(s.readChat))
 	r.Get("/api/chat/{thread}/attachments/{messageID}", auth(s.chatAttachment))

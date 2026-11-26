@@ -36,3 +36,12 @@ sql:
         out: "internal/admin/store"
         sql_package: "pgx/v5"
         omit_unused_structs: true
+  - engine: "postgresql"
+    schema: "migrations"
+    queries: "internal/pilot/chatstore/queries"
+    gen:
+      go:
+        package: "chatstore"
+        out: "internal/pilot/chatstore"
+        sql_package: "pgx/v5"
+        omit_unused_structs: true

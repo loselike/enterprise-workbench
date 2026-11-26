@@ -79,7 +79,7 @@ CCDS 验收 U03 待确认候选资格、权重、按件或按金额均衡、优�
 
 会话、企业通讯录和通信规则共用模块导航。会话页的左栏将搜索、筛选和未读标识放在列表上方，按最近消息排序。会话收藏按账号保存在当前浏览器。中栏按日期分隔消息，同一发送人在五分钟内的连续消息合并头像和时间栏，逐条保留回复及收发状态。输入栏固定在消息列表下方，提供附件、图片和 @ 提醒。 [Teams 会话筛选](https://support.microsoft.com/en-us/teams/teams-channels/explore-the-new-chat-and-channels-experience-in-microsoft-teams) · [Discord 紧凑消息显示](https://support.discord.com/hc/en-us/articles/207260127-How-to-Change-Discord-Color-Themes-and-Customize-Appearance-Settings)
 
-右栏展示会话详情，并可切换到文件与记录。搜索覆盖已载入消息和文件，结果按消息和文件分别显示。选择结果可定位原消息。窄屏的详情以覆盖面板打开，定位时收起。聊天附件按会话成员授权，已读进度保存在服务端。 [Teams 会话详情](https://support.microsoft.com/en-us/teams/chat/show-chat-info-in-microsoft-teams)
+右栏提供会话信息、聊天记录和共享文件三个视图。聊天记录支持搜索当前会话的完整历史。共享文件支持按文件名或发送人搜索，并按图片、PDF、文档、表格、演示、音视频、压缩包和其他类型筛选。点击结果会定位并高亮原消息，历史定位会加载上下文，可从顶部回到最新消息。窄屏的详情以覆盖面板打开，定位时收起。聊天附件按会话成员授权，已读进度保存在服务端。 [腾讯云会话内搜索与定位](https://cloud.tencent.com/document/product/269/105927) · [Teams 会话内搜索](https://support.microsoft.com/en-gb/teams/chat/search-for-messages-and-more-in-microsoft-teams)
 
 ## 文件中心
 
