@@ -25,9 +25,11 @@ export default function Directory({ client, data, error, reload: refresh, permis
   const canEdit = permissions && data?.canManage;
 
   const people = data?.people ?? [];
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const visible = people.filter(person => (!department || person.department === department) && (!job || person.job === job) &&
     (!status || person.online === (status === 'online')) &&
-    [person.name, person.code].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+    terms.every(term => [person.name, person.code, departmentName(person.department), '分机' + person.extension]
+      .some(value => value.toLowerCase().replaceAll(' ', '').includes(term))));
   const selected = visible.find(person => person.code === picked) ?? visible.find(person => person.code !== data?.self) ?? visible[0];
   const editable = visible.filter(person => person.code !== data?.self);
   const allChecked = editable.length > 0 && editable.every(person => checked.includes(person.code));
@@ -51,8 +53,6 @@ export default function Directory({ client, data, error, reload: refresh, permis
     <div className="directory-workspace">
       <aside className="surface directory-tree" aria-labelledby="org-title">
         <header className="section-header"><h2 id="org-title">组织架构</h2></header>
-        <div className="pane-inset"><SearchInput label="搜索姓名或工号" value={query} onChange={value => { setQuery(value); setChecked([]); }}
-          placeholder="搜索姓名或工号" /></div>
         <div className="directory-org" role="group" aria-label="组织筛选">
           <button className="org-company" aria-current={!department ? 'true' : undefined} onClick={() => changeDepartment('')}>
             <Building2 size={17} />企业总公司 <span>{people.length}</span>
@@ -84,9 +84,11 @@ export default function Directory({ client, data, error, reload: refresh, permis
         </div>
       </aside>
       <div className="directory-columns">
-        <section className="surface" aria-labelledby="staff-title">
+        <section className="surface directory-staff" aria-labelledby="staff-title">
           <header className="section-header"><h2 id="staff-title">人员列表</h2><span className="muted">{visible.length} 人</span></header>
-          <div className="toolbar pane-inset">
+          <div className="toolbar pane-inset directory-toolbar">
+            <SearchInput label="搜索联系人" value={query} onChange={value => { setQuery(value); setChecked([]); }}
+              placeholder="姓名、工号、部门或分机号" />
             <select aria-label="岗位筛选" value={job} onChange={event => { setJob(event.target.value); setChecked([]); }}>
               <option value="">全部岗位</option>{jobs.map(role => <option key={role}>{role}</option>)}
             </select>
@@ -96,18 +98,21 @@ export default function Directory({ client, data, error, reload: refresh, permis
             {canEdit && <><span className="muted">已选 {checked.length} 人</span>
               <button className="button push-end" disabled={!checked.length} onClick={() => setBatch(true)}>批量设置权限</button></>}
           </div>
-          <div className="table-scroll"><table aria-label="人员列表">
+          <div className="table-scroll"><table className="directory-table" aria-label="人员列表">
             <thead><tr>{canEdit && <th><input type="checkbox" aria-label="全选可管理员工" checked={allChecked} disabled={!editable.length}
               onChange={() => setChecked(allChecked ? [] : editable.map(person => person.code))} /></th>}
-              <th>姓名</th><th>工号</th><th>岗位</th><th>联系方式</th><th>在线状态</th>{permissions && <th>通信权限</th>}
+              <th scope="col">姓名</th><th scope="col">工号</th><th scope="col">岗位</th><th scope="col">分机号</th><th scope="col">在线状态</th>{permissions && <th>通信权限</th>}
             </tr></thead>
             <tbody>{visible.map(person => <tr key={person.code} className={selected?.code === person.code ? 'selected-row' : undefined}>
               {canEdit && <td><input type="checkbox" aria-label={'选择 ' + person.name} disabled={person.code === data.self}
                 checked={checked.includes(person.code)} onChange={() => setChecked(list => list.includes(person.code)
                   ? list.filter(code => code !== person.code) : [...list, person.code])} /></td>}
-              <td><button className="text-button directory-name" onClick={() => setPicked(person.code)}>
-                <span className="avatar message-avatar" aria-hidden="true">{person.name.slice(-2)}</span>{person.name}</button></td>
-              <td>{person.code}</td><td>{person.job}</td><td>分机 {person.extension}</td>
+              <td><button className="text-button directory-name" aria-label={person.name} aria-current={selected?.code === person.code ? 'true' : undefined}
+                onClick={() => setPicked(person.code)}>
+                <span className="avatar message-avatar" aria-hidden="true">{person.name.slice(-2)}</span>
+                <span className="directory-name-copy"><strong>{person.name}</strong><small>{departmentName(person.department)}</small></span>
+              </button></td>
+              <td>{person.code}</td><td>{person.job}</td><td className="directory-extension">分机 {person.extension || "—"}</td>
               <td><span className={'presence-dot' + (person.online ? ' online' : '')} />{person.online ? '在线' : '离线'}</td>
               {permissions && <td><span className={'pill ' + (person.mask ? 'blue' : 'amber')}>{person.code === data.self ? '本人' : maskLabel(person.mask)}</span></td>}
             </tr>)}</tbody>
@@ -182,6 +187,7 @@ function ContactDetail({ employee, onChat }: { employee: Employee; onChat?: (key
     <dl className="contact-facts">
       <div><dt>联系方式</dt><dd>分机 {employee.extension}</dd></div>
       <div><dt>在线状态</dt><dd><span className={'presence-dot' + (employee.online ? ' online' : '')} />{employee.online ? '在线' : '离线'}</dd></div>
+      {employee.chatKey && <div><dt>通信权限</dt><dd>{maskLabel(employee.mask)}</dd></div>}
     </dl>
     {employee.chatKey && <button className="button primary" disabled={!employee.mask} onClick={() => onChat?.(employee.chatKey)}>
       <MessageSquare size={15} />打开会话

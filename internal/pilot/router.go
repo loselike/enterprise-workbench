@@ -54,6 +54,7 @@ func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS) http.Handle
 	r.Get("/api/messages", auth(s.messages))
 	r.Post("/api/messages", auth(s.sendMessage))
 	r.Get("/api/directory", auth(s.directory))
+	r.Get("/api/directory/rule-activity", auth(s.communicationRuleAudit))
 	r.Post("/api/directory/presence", auth(s.presence))
 	r.Put("/api/directory/people/permissions", auth(s.setPersonCommunication))
 	r.Put("/api/directory/rules/{kind}", auth(s.saveCommunicationRule))

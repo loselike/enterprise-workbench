@@ -164,7 +164,7 @@ function App() {
         <div className={module === 'home' || module === 'messages' ? 'page-heading sr-only' : 'page-heading'}><h1>{title}</h1></div>
         <Suspense fallback={<Empty loading>正在加载模块…</Empty>} key={destination.revision}>
           {module === 'home' && <Home client={client} name={identity.name} department={department} month={homeMonth} onMonth={setHomeMonth} navigate={navigate} />}
-          {module === 'messages' && <Messaging client={client} identity={identity.name} department={department} target={destination.item} />}
+          {module === 'messages' && <Messaging client={client} identity={identity.name} department={department} target={destination.item} auditReader={identity.auditReader} />}
           {module === 'files' && <Files client={client} department={department} target={destination.item} startUpload={destination.view === 'files-upload'} />}
           {module === 'cases' && <Casework client={client} department={identity.department} target={destination.item} initialView={destination.view} />}
           {module === 'performance' && <Performance client={client} department={department} initialView={destination.view} initialMonth={destination.month} />}

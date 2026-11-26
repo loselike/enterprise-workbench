@@ -40,6 +40,100 @@ func (q *Queries) AccountAccess(ctx context.Context, arg AccountAccessParams) (A
 	return i, err
 }
 
+const communicationRuleAuditHistory = `-- name: CommunicationRuleAuditHistory :many
+SELECT id, target, action, actor, created_at
+FROM pilot_audit
+WHERE department = $1 AND result = 'success'
+  AND action IN ('communication_rule_save', 'communication_rule_delete')
+  AND target IN ('specified', 'lead', 'same')
+  AND ($2::text = '' OR target = $2)
+  AND ($3::bigint = 0 OR id < $3)
+ORDER BY id DESC LIMIT 21
+`
+
+type CommunicationRuleAuditHistoryParams struct {
+	Department string
+	RuleKind   string
+	BeforeID   int64
+}
+
+type CommunicationRuleAuditHistoryRow struct {
+	ID        int64
+	Target    string
+	Action    string
+	Actor     string
+	CreatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) CommunicationRuleAuditHistory(ctx context.Context, arg CommunicationRuleAuditHistoryParams) ([]CommunicationRuleAuditHistoryRow, error) {
+	rows, err := q.db.Query(ctx, communicationRuleAuditHistory, arg.Department, arg.RuleKind, arg.BeforeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CommunicationRuleAuditHistoryRow
+	for rows.Next() {
+		var i CommunicationRuleAuditHistoryRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Target,
+			&i.Action,
+			&i.Actor,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const latestCommunicationRuleAudit = `-- name: LatestCommunicationRuleAudit :many
+SELECT DISTINCT ON (target) id, target, action, actor, created_at
+FROM pilot_audit
+WHERE department = $1 AND result = 'success'
+  AND action IN ('communication_rule_save', 'communication_rule_delete')
+  AND target IN ('specified', 'lead', 'same')
+ORDER BY target, id DESC
+`
+
+type LatestCommunicationRuleAuditRow struct {
+	ID        int64
+	Target    string
+	Action    string
+	Actor     string
+	CreatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) LatestCommunicationRuleAudit(ctx context.Context, department string) ([]LatestCommunicationRuleAuditRow, error) {
+	rows, err := q.db.Query(ctx, latestCommunicationRuleAudit, department)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LatestCommunicationRuleAuditRow
+	for rows.Next() {
+		var i LatestCommunicationRuleAuditRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Target,
+			&i.Action,
+			&i.Actor,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLoginAudit = `-- name: ListLoginAudit :many
 SELECT id, actor, outcome, COALESCE(host(source_ip),'')::text AS ip, created_at
 FROM pilot_login_event
