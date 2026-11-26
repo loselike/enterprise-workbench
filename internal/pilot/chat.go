@@ -24,6 +24,7 @@ type chatThread struct {
 	Key             string           `json:"key"`
 	Kind            string           `json:"kind"`
 	Title           string           `json:"title"`
+	LiveMessages    bool             `json:"liveMessages,omitempty"`
 	RosterOnly      bool             `json:"rosterOnly,omitempty"`
 	Imported        bool             `json:"imported,omitempty"`
 	CrossDepartment bool             `json:"crossDepartment,omitempty"`
@@ -94,33 +95,42 @@ func availableThreads(policies policySet, user cases.Identity, showRestricted bo
 }
 
 func (s service) requestedThread(w http.ResponseWriter, req *http.Request, user cases.Identity) (chatThread, bool) {
+	thread, err := s.resolveThread(req, user)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		failure(w, http.StatusNotFound, "会话不存在")
+	case err != nil:
+		unavailable(w, "find chat thread")
+	default:
+		return thread, true
+	}
+	return chatThread{}, false
+}
+
+func (s service) resolveThread(req *http.Request, user cases.Identity) (chatThread, error) {
 	policies, err := loadPolicies(req.Context(), s.db)
 	if err != nil {
-		unavailable(w, "find chat thread")
-		return chatThread{}, false
+		return chatThread{}, err
 	}
 	key := chi.URLParam(req, "thread")
 	if id, custom := strings.CutPrefix(key, "group-"); custom {
 		if id != "" {
 			groups, err := s.groupThreads(req.Context(), user, id)
 			if err != nil {
-				unavailable(w, "find group chat")
-				return chatThread{}, false
+				return chatThread{}, err
 			}
 			if len(groups) == 1 {
-				return groups[0], true
+				return groups[0], nil
 			}
 		}
-		failure(w, http.StatusNotFound, "会话不存在")
-		return chatThread{}, false
+		return chatThread{}, pgx.ErrNoRows
 	}
 	for _, thread := range availableThreads(policies, user, true) {
 		if thread.Key == key {
-			return thread, true
+			return thread, nil
 		}
 	}
-	failure(w, http.StatusNotFound, "会话不存在")
-	return chatThread{}, false
+	return chatThread{}, pgx.ErrNoRows
 }
 
 var errInvalidReply = errors.New("invalid reply target")
@@ -170,6 +180,11 @@ func (s service) chatThreads(w http.ResponseWriter, req *http.Request, user case
 		if err != nil {
 			unavailable(w, "list chat threads")
 			return
+		}
+	}
+	if s.chatDelivery != nil {
+		for index := range threads {
+			threads[index].LiveMessages = !threads[index].RosterOnly && threads[index].Kind != "system"
 		}
 	}
 	reply(w, http.StatusOK, threads)
@@ -418,6 +433,7 @@ func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.I
 	case err != nil:
 		unavailable(w, "send chat message")
 	default:
+		s.publishChatUpdate(thread.storage, thread.sqlKey, result.ID)
 		reply(w, http.StatusCreated, result)
 	}
 }

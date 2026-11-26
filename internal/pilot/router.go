@@ -11,26 +11,28 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"workbench.local/workbench/internal/cases"
+	"workbench.local/workbench/internal/openim"
 )
 
 type service struct {
 	db              *pgxpool.Pool
 	formal          *formalAuth
 	rtxReviewerCode string
+	chatDelivery    *openim.Bridge
 }
 
 type action func(http.ResponseWriter, *http.Request, cases.Identity)
 
-func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS) http.Handler {
-	return newRouter(service{db: db}, access, web)
+func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS, delivery *openim.Bridge) http.Handler {
+	return newRouter(service{db: db, chatDelivery: delivery}, access, web)
 }
 
-func NewFormalRouter(db *pgxpool.Pool, web fs.FS, origin string, key []byte, rtxReviewerCode string) (http.Handler, error) {
+func NewFormalRouter(db *pgxpool.Pool, web fs.FS, origin string, key []byte, rtxReviewerCode string, delivery *openim.Bridge) (http.Handler, error) {
 	formal, err := newFormalAuth(origin, key)
 	if err != nil {
 		return nil, err
 	}
-	return newRouter(service{db: db, formal: formal, rtxReviewerCode: rtxReviewerCode}, cases.DemoAccess{}, web), nil
+	return newRouter(service{db: db, formal: formal, rtxReviewerCode: rtxReviewerCode, chatDelivery: delivery}, cases.DemoAccess{}, web), nil
 }
 
 func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
@@ -94,6 +96,10 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Post("/api/chat/groups", auth(s.createChatGroup))
 	r.Put("/api/directory/people/chat-access", auth(s.setChatAccess))
 	r.Get("/api/chat/{thread}", auth(s.chatMessages))
+	if s.chatDelivery != nil {
+		r.Get("/api/chat/{thread}/events", auth(s.chatEvents))
+		r.Post("/api/openim/callback/callbackAfterSendSingleMsgCommand", s.chatDelivery.Callback)
+	}
 	r.Get("/api/chat/{thread}/group-management", auth(s.getGroupManagement))
 	r.Put("/api/chat/{thread}/group-management", auth(s.setGroupManagement))
 	r.Get("/api/chat/{thread}/group-management/candidates", auth(s.groupInviteCandidates))

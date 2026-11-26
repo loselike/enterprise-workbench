@@ -133,7 +133,7 @@ func TestRTXGroups(t *testing.T) {
 	exec("UPDATE pilot_directory_person SET chat_download=true WHERE code=$1", codes[1])
 
 	const origin = "https://workbench.test"
-	app, err := pilot.NewFormalRouter(db, fstest.MapFS{}, origin, bytes.Repeat([]byte{9}, 32), codes[0])
+	app, err := pilot.NewFormalRouter(db, fstest.MapFS{}, origin, bytes.Repeat([]byte{9}, 32), codes[0], nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +488,7 @@ func TestRTXGroups(t *testing.T) {
 		t.Fatal("activated account did not become an eligible member of its original group")
 	}
 	const demoToken = "synthetic-demo-access-token"
-	demo := pilot.NewRouter(db, cases.DemoAccess{TeamAToken: demoToken}, fstest.MapFS{})
+	demo := pilot.NewRouter(db, cases.DemoAccess{TeamAToken: demoToken}, fstest.MapFS{}, nil)
 	req := httptest.NewRequest("GET", origin+groupPath, nil)
 	req.Header.Set("Authorization", "Bearer "+demoToken)
 	rec := httptest.NewRecorder()
