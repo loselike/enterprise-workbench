@@ -20,6 +20,8 @@ import (
 	"workbench.local/workbench/internal/cases"
 )
 
+var errFileRenderLimit = errors.New("file exceeds render limit")
+
 type fileEntry struct {
 	ID          string    `json:"id"`
 	Name        string    `json:"name"`
@@ -37,7 +39,7 @@ type fileEntry struct {
 	CanManage   bool      `json:"canManage"`
 }
 
-const fileCenterFields = `f.id::text, f.name, f.kind, f.space, COALESCE(f.parent_id::text,''), COALESCE(octet_length(f.contents),0),
+const fileCenterFields = `f.id::text, f.name, f.kind, f.space, COALESCE(f.parent_id::text,''), COALESCE(f.object_size,octet_length(f.contents),0),
     f.uploaded_by, COALESCE(f.modified_by,f.uploaded_by), f.created_at, f.modified_at, f.deleted_at IS NOT NULL,
     EXISTS (SELECT 1 FROM pilot_file_favorite v WHERE v.file_id=f.id AND v.member=$2), access.allow_download, f.uploaded_by=$2`
 const fileCenterJoin = ` CROSS JOIN LATERAL pilot_file_access(f.id,$1,$2) access `
@@ -55,6 +57,10 @@ func respondFileError(w http.ResponseWriter, err error, operation string) {
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		failure(w, http.StatusNotFound, "文件或目录不存在")
+	case errors.Is(err, errFileRenderLimit):
+		failure(w, http.StatusUnprocessableEntity, "在线预览文件最多 32 MB")
+	case errors.Is(err, errOfficeRate):
+		failure(w, http.StatusTooManyRequests, "预览操作频繁，请稍后重试")
 	case errors.Is(err, errUnsupportedPDF):
 		failure(w, http.StatusUnprocessableEntity, "请选择有效的 PDF 文件。水印仅支持 PDF")
 	case errors.Is(err, errVersionLimit):
@@ -179,9 +185,13 @@ func (s service) fileCenterDetail(w http.ResponseWriter, req *http.Request, user
 		}
 		if entry.Space == "department" || entry.CanManage {
 			rows, err := tx.Query(ctx, `WITH RECURSIVE chain(id,parent_id,name,depth) AS (
-			    SELECT id,parent_id,name,0 FROM pilot_file WHERE id=NULLIF($1,'')::uuid UNION ALL
+			    SELECT f.id,f.parent_id,f.name,0 FROM pilot_file f
+			    CROSS JOIN LATERAL pilot_file_access(f.id,$2,$3) access
+			    WHERE f.id=NULLIF($1,'')::uuid AND access.level<>'deny'
+			    UNION ALL
 			    SELECT f.id,f.parent_id,f.name,c.depth+1 FROM pilot_file f JOIN chain c ON f.id=c.parent_id
-			) SELECT name FROM chain ORDER BY depth DESC`, entry.Parent)
+			    CROSS JOIN LATERAL pilot_file_access(f.id,$2,$3) access WHERE access.level<>'deny'
+			) SELECT name FROM chain ORDER BY depth DESC`, entry.Parent, user.Department, user.Name)
 			if err != nil {
 				return err
 			}
@@ -191,7 +201,7 @@ func (s service) fileCenterDetail(w http.ResponseWriter, req *http.Request, user
 			}
 		}
 		if entry.Kind == "folder" && !entry.Deleted {
-			if err := tx.QueryRow(ctx, descendants+`SELECT COALESCE(sum(octet_length(f.contents)),0) FROM tree t
+			if err := tx.QueryRow(ctx, descendants+`SELECT COALESCE(sum(COALESCE(f.object_size,octet_length(f.contents))),0) FROM tree t
 			    JOIN pilot_file f ON t.id=f.id`, entry.ID).Scan(&entry.Size); err != nil {
 				return err
 			}
@@ -281,7 +291,17 @@ func storageCapacityFor(ctx context.Context, tx pgx.Tx, dept string, increment i
 	return nil
 }
 
-func (s service) addCenterEntry(w http.ResponseWriter, req *http.Request, user cases.Identity, space, parent, name, kind string, contents []byte) {
+func (s service) checkFileDestination(ctx context.Context, tx pgx.Tx, user cases.Identity, space, parent, name string) error {
+	if err := destination(ctx, tx, user, space, parent); err != nil {
+		return err
+	}
+	if err := uniqueName(ctx, tx, user, space, parent, name, ""); err != nil {
+		return err
+	}
+	return storageCapacityFor(ctx, tx, user.Department, 1)
+}
+
+func (s service) addCenterEntry(w http.ResponseWriter, req *http.Request, user cases.Identity, space, parent, name, kind string, content fileContent) {
 	name = strings.TrimSpace(name)
 	if !validFilename(name) {
 		failure(w, http.StatusBadRequest, "请输入有效的名称")
@@ -293,17 +313,24 @@ func (s service) addCenterEntry(w http.ResponseWriter, req *http.Request, user c
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", storageLock); err != nil {
 			return err
 		}
-		if err := destination(ctx, tx, user, space, parent); err != nil {
+		if err := s.checkFileDestination(ctx, tx, user, space, parent, name); err != nil {
 			return err
 		}
-		if err := uniqueName(ctx, tx, user, space, parent, name, ""); err != nil {
-			return err
+		if content.Object != "" {
+			if err := s.recheckUploadAccount(req, tx, user); err != nil {
+				return err
+			}
+			result, err := tx.Exec(ctx, `DELETE FROM pilot_pending_file_object WHERE object_key=$1 AND expires_at>now()`, content.Object)
+			if err != nil {
+				return err
+			}
+			if result.RowsAffected() != 1 {
+				return errFileScope
+			}
 		}
-		if err := storageCapacityFor(ctx, tx, user.Department, 1); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `INSERT INTO pilot_file (id,department,space,parent_id,name,kind,uploaded_by,modified_by,contents)
-		    VALUES ($1::uuid,$2,$3,NULLIF($4,'')::uuid,$5,$6,$7,$7,$8)`, id, user.Department, space, parent, name, kind, user.Name, contents)
+		_, err := tx.Exec(ctx, `INSERT INTO pilot_file (id,department,space,parent_id,name,kind,uploaded_by,modified_by,contents,object_key,object_size)
+		    VALUES ($1::uuid,$2,$3,NULLIF($4,'')::uuid,$5,$6,$7,$7,$8,NULLIF($9,''),NULLIF($10,0))`,
+			id, user.Department, space, parent, name, kind, user.Name, content.Bytes, content.Object, content.Size)
 		if err != nil {
 			return err
 		}
@@ -321,13 +348,22 @@ func (s service) addCenterEntry(w http.ResponseWriter, req *http.Request, user c
 }
 
 func (s service) fileCenterUpload(w http.ResponseWriter, req *http.Request, user cases.Identity) {
-	contents, err := io.ReadAll(http.MaxBytesReader(w, req.Body, fileLimit))
-	if err != nil || len(contents) == 0 {
-		failure(w, http.StatusBadRequest, "请选择非空文件，单个文件限 5 MB")
+	params := req.URL.Query()
+	if req.ContentLength > fileLimit && s.filesConfig.bucket != nil {
+		s.uploadFileObject(w, req, user, params.Get("view"), params.Get("parent"), params.Get("name"))
 		return
 	}
-	params := req.URL.Query()
-	s.addCenterEntry(w, req, user, params.Get("view"), params.Get("parent"), params.Get("name"), "file", contents)
+	contents, err := io.ReadAll(http.MaxBytesReader(w, req.Body, fileLimit))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		failure(w, http.StatusRequestEntityTooLarge, "当前请求的上传限额为 5 MB")
+		return
+	}
+	if err != nil || len(contents) == 0 {
+		failure(w, http.StatusBadRequest, "请选择可读取的非空文件")
+		return
+	}
+	s.addCenterEntry(w, req, user, params.Get("view"), params.Get("parent"), params.Get("name"), "file", fileContent{Bytes: contents})
 }
 
 func (s service) fileCenterFolder(w http.ResponseWriter, req *http.Request, user cases.Identity) {
@@ -339,7 +375,7 @@ func (s service) fileCenterFolder(w http.ResponseWriter, req *http.Request, user
 	if !readJSON(w, req, &input) {
 		return
 	}
-	s.addCenterEntry(w, req, user, input.View, input.Parent, input.Name, "folder", nil)
+	s.addCenterEntry(w, req, user, input.View, input.Parent, input.Name, "folder", fileContent{})
 }
 
 func (s service) fileCenterFavorite(w http.ResponseWriter, req *http.Request, user cases.Identity) {
@@ -571,8 +607,8 @@ func copyFileTree(ctx context.Context, tx pgx.Tx, user cases.Identity, entry fil
 		if node.ID == entry.ID {
 			parentID, override = parent, name
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO pilot_file(id,department,space,parent_id,name,kind,uploaded_by,modified_by,contents)
-		  SELECT $1::uuid,department,space,NULLIF($2,'')::uuid,COALESCE(NULLIF($3,''),name),kind,$4,$4,contents FROM pilot_file WHERE id=$5::uuid`,
+		_, err := tx.Exec(ctx, `INSERT INTO pilot_file(id,department,space,parent_id,name,kind,uploaded_by,modified_by,contents,object_key,object_size)
+		  SELECT $1::uuid,department,space,NULLIF($2,'')::uuid,COALESCE(NULLIF($3,''),name),kind,$4,$4,contents,object_key,object_size FROM pilot_file WHERE id=$5::uuid`,
 			id, parentID, override, user.Name, node.ID)
 		if err != nil {
 			return err
@@ -630,19 +666,25 @@ func (s service) bulkFileContent(w http.ResponseWriter, req *http.Request, user 
 				name = entry.ID[:8] + "-" + name
 			}
 			names[strings.ToLower(name)] = true
-			var contents []byte
-			if err := tx.QueryRow(ctx, "SELECT contents FROM pilot_file WHERE id=$1::uuid", entry.ID).Scan(&contents); err != nil {
-				return err
-			}
-			total += len(contents)
+			total += int(entry.Size)
 			if total > 40<<20 {
 				return errQuota
 			}
-			file, err := bundle.Create(name)
+			var content fileContent
+			if err := tx.QueryRow(ctx, `SELECT contents,COALESCE(object_key,''),COALESCE(object_size,0)
+				FROM pilot_file WHERE id=$1::uuid`, entry.ID).Scan(&content.Bytes, &content.Object, &content.Size); err != nil {
+				return err
+			}
+			body, err := s.openFileContent(ctx, content)
 			if err != nil {
 				return err
 			}
-			if _, err = file.Write(contents); err != nil {
+			file, err := bundle.Create(name)
+			if err == nil {
+				_, err = io.Copy(file, body)
+			}
+			body.Close()
+			if err != nil {
 				return err
 			}
 			if err := saveVisit(ctx, tx, entry.ID, user.Name); err != nil {

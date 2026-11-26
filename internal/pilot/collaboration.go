@@ -131,7 +131,7 @@ func (s service) files(w http.ResponseWriter, req *http.Request, user cases.Iden
 	}
 	rows, err := s.db.Query(req.Context(), `
 	    SELECT id::text, name, uploaded_by, size, created_at FROM (
-	        SELECT f.id, name, uploaded_by, octet_length(contents) AS size, created_at
+	        SELECT f.id, name, uploaded_by, COALESCE(object_size,octet_length(contents)) AS size, created_at
 	        FROM pilot_file f CROSS JOIN LATERAL pilot_file_access(f.id,$1,$2) access
 	        WHERE department = $1 AND access.level<>'deny' AND space='department' AND kind='file' AND deleted_at IS NULL
 	        ORDER BY created_at DESC, f.id LIMIT $3

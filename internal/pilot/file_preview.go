@@ -3,6 +3,8 @@ package pilot
 import (
 	"context"
 	"errors"
+	"io"
+	"log"
 	"mime"
 	"net/http"
 	"strconv"
@@ -21,7 +23,7 @@ var pdfEngine pdfdoc.Engine
 type documentBytes struct {
 	Name       string
 	Version    int
-	Bytes      []byte
+	Content    fileContent
 	Watermark  bool
 	MemberCode string
 }
@@ -78,10 +80,11 @@ func readDocument(ctx context.Context, tx pgx.Tx, user cases.Identity, id string
 			return document, err
 		}
 	}
-	err = tx.QueryRow(ctx, `SELECT f.version_no, f.contents FROM pilot_file f
+	err = tx.QueryRow(ctx, `SELECT f.version_no,f.contents,COALESCE(f.object_key,''),COALESCE(f.object_size,octet_length(f.contents)) FROM pilot_file f
 		WHERE f.id=$1::uuid AND ($2=0 OR f.version_no=$2) UNION ALL
-		SELECT v.version_no, v.contents FROM pilot_file_version v
-		WHERE v.file_id=$1::uuid AND v.version_no=$2`, id, version).Scan(&document.Version, &document.Bytes)
+		SELECT v.version_no,v.contents,COALESCE(v.object_key,''),COALESCE(v.object_size,octet_length(v.contents)) FROM pilot_file_version v
+		WHERE v.file_id=$1::uuid AND v.version_no=$2`, id, version).
+		Scan(&document.Version, &document.Content.Bytes, &document.Content.Object, &document.Content.Size)
 	return document, err
 }
 
@@ -126,6 +129,7 @@ func (s service) serveFileBytes(w http.ResponseWriter, req *http.Request, user c
 		return err
 	})
 	var output []byte
+	var stream io.ReadCloser
 	var pages int
 	contentType := "application/octet-stream"
 	if err == nil {
@@ -133,20 +137,28 @@ func (s service) serveFileBytes(w http.ResponseWriter, req *http.Request, user c
 		if document.Watermark {
 			mark = document.MemberCode + " | " + time.Now().UTC().Format("2006-01-02 15:04 UTC")
 		}
-		switch operation {
-		case "info":
-			pages, err = pdfEngine.Info(ctx, document.Bytes)
-		case "page":
-			contentType = "image/jpeg"
-			output, err = pdfEngine.Page(ctx, document.Bytes, page, width, mark)
-		case "print":
-			contentType = "application/pdf"
-			output, err = pdfEngine.Export(ctx, document.Bytes, mark)
-		case "download":
-			output = document.Bytes
-			if document.Watermark {
+		if operation == "download" && !document.Watermark {
+			if document.Content.Object != "" {
+				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(fileTransferTimeout))
+				stream, err = s.openFileContent(req.Context(), document.Content)
+				if stream != nil {
+					defer stream.Close()
+				}
+			} else {
+				output = document.Content.Bytes
+			}
+		} else if source, readErr := s.loadFileContent(ctx, document.Content, renderedFileLimit); readErr != nil {
+			err = readErr
+		} else {
+			switch operation {
+			case "info":
+				pages, err = pdfEngine.Info(ctx, source)
+			case "page":
+				contentType = "image/jpeg"
+				output, err = pdfEngine.Page(ctx, source, page, width, mark)
+			case "print", "download":
 				contentType = "application/pdf"
-				output, err = pdfEngine.Export(ctx, document.Bytes, mark)
+				output, err = pdfEngine.Export(ctx, source, mark)
 			}
 		}
 	}
@@ -194,5 +206,16 @@ func (s service) serveFileBytes(w http.ResponseWriter, req *http.Request, user c
 	if operation == "download" {
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": document.Name}))
 	}
+	if stream != nil {
+		writeStoredFile(w, stream, document.Content.Size)
+		return
+	}
 	_, _ = w.Write(output)
+}
+
+func writeStoredFile(w http.ResponseWriter, body io.Reader, size int64) {
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	if _, err := io.CopyN(w, body, size); err != nil {
+		log.Print("file response did not complete")
+	}
 }

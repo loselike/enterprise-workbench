@@ -19,24 +19,34 @@ type service struct {
 	formal          *formalAuth
 	rtxReviewerCode string
 	chatDelivery    *openim.Bridge
+	filesConfig     FileServices
 }
 
 type action func(http.ResponseWriter, *http.Request, cases.Identity)
 
-func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS, delivery *openim.Bridge) http.Handler {
-	return newRouter(service{db: db, chatDelivery: delivery}, access, web)
+func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS, delivery *openim.Bridge, files ...FileServices) http.Handler {
+	return newRouter(service{db: db, chatDelivery: delivery, filesConfig: firstFileServices(files)}, access, web)
 }
 
-func NewFormalRouter(db *pgxpool.Pool, web fs.FS, origin string, key []byte, rtxReviewerCode string, delivery *openim.Bridge) (http.Handler, error) {
+func NewFormalRouter(db *pgxpool.Pool, web fs.FS, origin string, key []byte, rtxReviewerCode string, delivery *openim.Bridge, files ...FileServices) (http.Handler, error) {
 	formal, err := newFormalAuth(origin, key)
 	if err != nil {
 		return nil, err
 	}
-	return newRouter(service{db: db, formal: formal, rtxReviewerCode: rtxReviewerCode, chatDelivery: delivery}, cases.DemoAccess{}, web), nil
+	return newRouter(service{db: db, formal: formal, rtxReviewerCode: rtxReviewerCode, chatDelivery: delivery, filesConfig: firstFileServices(files)}, cases.DemoAccess{}, web), nil
+}
+
+func firstFileServices(files []FileServices) FileServices {
+	var config FileServices
+	if len(files) > 0 {
+		config = files[0]
+	}
+	return config
 }
 
 func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	db := s.db
+	contentPolicy := s.filesConfig.contentPolicy()
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -45,7 +55,7 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 			if s.formal != nil {
 				w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 			}
-			w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+			w.Header().Set("Content-Security-Policy", contentPolicy)
 			w.Header().Set("Cache-Control", "no-store")
 			next.ServeHTTP(w, req)
 		})
@@ -112,7 +122,13 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Get("/api/chat/{thread}/attachments/{messageID}", auth(s.chatAttachment))
 	r.Get("/api/chat/{thread}/attachments/{messageID}/preview", auth(s.chatAttachmentPreview))
 	r.Get("/api/file-center", authDepartment(s.fileCenterList))
+	r.Get("/api/file-center/config", authDepartment(s.fileCenterConfig))
+	r.Get("/api/file-center/search", authDepartment(s.fileCenterSearch))
+	if s.filesConfig.office != nil {
+		r.Post("/api/file-center/{id}/office", authDepartment(s.openOfficeDocument))
+	}
 	r.Post("/api/file-center/upload", authDepartment(s.fileCenterUpload))
+	r.Post("/api/file-center/upload-check", authDepartment(s.fileCenterUploadCheck))
 	r.Post("/api/file-center/folders", authDepartment(s.fileCenterFolder))
 	r.Post("/api/file-center/download", authDepartment(s.bulkFileContent))
 	r.Get("/api/file-center/smb", authDepartment(s.smbList))

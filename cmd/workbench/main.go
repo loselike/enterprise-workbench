@@ -52,10 +52,10 @@ func main() {
 	}
 	check, cancel := context.WithTimeout(ctx, 5*time.Second)
 	var schemaReady bool
-	err = pool.QueryRow(check, "SELECT to_regclass('workbench_chat_group_member') IS NOT NULL").Scan(&schemaReady)
+	err = pool.QueryRow(check, "SELECT to_regclass('pilot_pending_file_object') IS NOT NULL").Scan(&schemaReady)
 	cancel()
 	if err != nil || !schemaReady {
-		log.Fatal("workbench database unavailable or missing migration 0015")
+		log.Fatal("workbench database unavailable or missing migration 0018")
 	}
 	if len(os.Args) > 1 && os.Args[1] == "identity" {
 		if mode != "formal" {
@@ -77,13 +77,23 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	files, err := pilot.NewFileServices(pilot.FileServiceSettings{
+		S3Endpoint: os.Getenv("WB_FILE_S3_ENDPOINT"), S3Bucket: os.Getenv("WB_FILE_S3_BUCKET"),
+		S3AccessKey: os.Getenv("WB_FILE_S3_ACCESS_KEY"), S3SecretKey: os.Getenv("WB_FILE_S3_SECRET_KEY"),
+		OfficeURL: os.Getenv("WB_FILE_OFFICE_URL"), OfficeSourceURL: os.Getenv("WB_FILE_OFFICE_SOURCE_URL"),
+		OfficeSecret: os.Getenv("WB_FILE_OFFICE_SECRET"), TikaURL: os.Getenv("WB_FILE_TIKA_URL"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	files.StartMaintenance(ctx, pool)
 	var handler http.Handler
 	if mode == "formal" {
 		key, err := readAuthKey(os.Getenv("WB_AUTH_KEY_FILE"))
 		if err != nil {
 			log.Fatal(err)
 		}
-		handler, err = pilot.NewFormalRouter(pool, os.DirFS(webDir), os.Getenv("WB_AUTH_ORIGIN"), key, os.Getenv("WB_RTX_ROSTER_REVIEWER_CODE"), delivery)
+		handler, err = pilot.NewFormalRouter(pool, os.DirFS(webDir), os.Getenv("WB_AUTH_ORIGIN"), key, os.Getenv("WB_RTX_ROSTER_REVIEWER_CODE"), delivery, files)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -93,7 +103,7 @@ func main() {
 		if len(tokenA) < 16 || len(tokenB) < 16 || len(tokenA2) < 16 || tokenA == tokenB || tokenA == tokenA2 || tokenB == tokenA2 {
 			log.Fatal("set three distinct demo tokens of at least 16 characters")
 		}
-		handler = pilot.NewRouter(pool, cases.DemoAccess{TeamAToken: tokenA, TeamASecondToken: tokenA2, TeamBToken: tokenB}, os.DirFS(webDir), delivery)
+		handler = pilot.NewRouter(pool, cases.DemoAccess{TeamAToken: tokenA, TeamASecondToken: tokenA2, TeamBToken: tokenB}, os.DirFS(webDir), delivery, files)
 	}
 	server := &http.Server{
 		Addr:              listenAddress(port),
@@ -103,10 +113,25 @@ func main() {
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       30 * time.Second,
 	}
+	var officeServer *http.Server
+	if office := files.OfficeSourceHandler(pool, mode == "formal"); office != nil {
+		officeServer = &http.Server{
+			Addr: listenAddress(8081), Handler: office, ReadHeaderTimeout: 3 * time.Second,
+			ReadTimeout: 8 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: 30 * time.Second,
+		}
+		go func() {
+			if err := officeServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Fatal("private Office listener failed: ", err)
+			}
+		}()
+	}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
+		if officeServer != nil {
+			_ = officeServer.Shutdown(shutdown)
+		}
 		if err := server.Shutdown(shutdown); err != nil {
 			log.Print("HTTP server shutdown was incomplete")
 		}

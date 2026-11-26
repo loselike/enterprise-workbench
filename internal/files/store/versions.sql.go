@@ -13,25 +13,34 @@ import (
 
 const advancePDFVersion = `-- name: AdvancePDFVersion :exec
 UPDATE pilot_file
-SET contents = $1, version_no = version_no + 1,
-    modified_by = $2, modified_at = clock_timestamp()
-WHERE id = $3
+SET contents = $1, object_key = NULLIF($2::text,''),
+    object_size = NULLIF($3::bigint,0), version_no = version_no + 1,
+    modified_by = $4, modified_at = clock_timestamp()
+WHERE id = $5
 `
 
 type AdvancePDFVersionParams struct {
-	Contents []byte
-	Author   pgtype.Text
-	FileID   pgtype.UUID
+	Contents   []byte
+	ObjectKey  string
+	ObjectSize int64
+	Author     pgtype.Text
+	FileID     pgtype.UUID
 }
 
 func (q *Queries) AdvancePDFVersion(ctx context.Context, arg AdvancePDFVersionParams) error {
-	_, err := q.db.Exec(ctx, advancePDFVersion, arg.Contents, arg.Author, arg.FileID)
+	_, err := q.db.Exec(ctx, advancePDFVersion,
+		arg.Contents,
+		arg.ObjectKey,
+		arg.ObjectSize,
+		arg.Author,
+		arg.FileID,
+	)
 	return err
 }
 
 const archiveCurrentPDF = `-- name: ArchiveCurrentPDF :exec
-INSERT INTO pilot_file_version (file_id, version_no, contents, author, created_at)
-SELECT id, version_no, contents, COALESCE(modified_by,uploaded_by), modified_at
+INSERT INTO pilot_file_version (file_id, version_no, contents, author, created_at, object_key, object_size)
+SELECT id, version_no, contents, COALESCE(modified_by,uploaded_by), modified_at, object_key, object_size
 FROM pilot_file WHERE id = $1
 `
 
@@ -52,7 +61,7 @@ func (q *Queries) LockCurrentPDF(ctx context.Context, fileID pgtype.UUID) (int32
 }
 
 const readArchivedPDF = `-- name: ReadArchivedPDF :one
-SELECT contents FROM pilot_file_version
+SELECT contents, COALESCE(object_key,'') AS object_key, COALESCE(object_size,0)::bigint AS object_size FROM pilot_file_version
 WHERE file_id = $1 AND version_no = $2
 `
 
@@ -61,9 +70,15 @@ type ReadArchivedPDFParams struct {
 	VersionNo int32
 }
 
-func (q *Queries) ReadArchivedPDF(ctx context.Context, arg ReadArchivedPDFParams) ([]byte, error) {
+type ReadArchivedPDFRow struct {
+	Contents   []byte
+	ObjectKey  string
+	ObjectSize int64
+}
+
+func (q *Queries) ReadArchivedPDF(ctx context.Context, arg ReadArchivedPDFParams) (ReadArchivedPDFRow, error) {
 	row := q.db.QueryRow(ctx, readArchivedPDF, arg.FileID, arg.VersionNo)
-	var contents []byte
-	err := row.Scan(&contents)
-	return contents, err
+	var i ReadArchivedPDFRow
+	err := row.Scan(&i.Contents, &i.ObjectKey, &i.ObjectSize)
+	return i, err
 }
