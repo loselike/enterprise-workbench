@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"workbench.local/workbench/internal/cases"
+	"workbench.local/workbench/internal/openim"
 	"workbench.local/workbench/internal/pilot"
 )
 
@@ -72,13 +73,17 @@ func main() {
 	if _, err := os.Stat(webDir + "/index.html"); err != nil {
 		log.Fatal("build the frontend or set WB_WEB_DIR")
 	}
+	delivery, err := openim.New(ctx, os.Getenv("WB_OPENIM_API_URL"), os.Getenv("WB_OPENIM_ADMIN_ID"), os.Getenv("WB_OPENIM_SECRET"))
+	if err != nil {
+		log.Fatal(err)
+	}
 	var handler http.Handler
 	if mode == "formal" {
 		key, err := readAuthKey(os.Getenv("WB_AUTH_KEY_FILE"))
 		if err != nil {
 			log.Fatal(err)
 		}
-		handler, err = pilot.NewFormalRouter(pool, os.DirFS(webDir), os.Getenv("WB_AUTH_ORIGIN"), key, os.Getenv("WB_RTX_ROSTER_REVIEWER_CODE"))
+		handler, err = pilot.NewFormalRouter(pool, os.DirFS(webDir), os.Getenv("WB_AUTH_ORIGIN"), key, os.Getenv("WB_RTX_ROSTER_REVIEWER_CODE"), delivery)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -88,7 +93,7 @@ func main() {
 		if len(tokenA) < 16 || len(tokenB) < 16 || len(tokenA2) < 16 || tokenA == tokenB || tokenA == tokenA2 || tokenB == tokenA2 {
 			log.Fatal("set three distinct demo tokens of at least 16 characters")
 		}
-		handler = pilot.NewRouter(pool, cases.DemoAccess{TeamAToken: tokenA, TeamASecondToken: tokenA2, TeamBToken: tokenB}, os.DirFS(webDir))
+		handler = pilot.NewRouter(pool, cases.DemoAccess{TeamAToken: tokenA, TeamASecondToken: tokenA2, TeamBToken: tokenB}, os.DirFS(webDir), delivery)
 	}
 	server := &http.Server{
 		Addr:              listenAddress(port),

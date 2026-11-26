@@ -15,8 +15,9 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/init"
 env CGO_ENABLED=0 GOOS=linux GOARCH="${WB_BUILD_ARCH:-amd64}" go build -trimpath -o "$stage/workbench" ./cmd/workbench
 cp -R web/dist "$stage/public"
-cp deploy/Dockerfile deploy/compose.yaml deploy/.dockerignore .env.example "$stage/"
+cp deploy/Dockerfile deploy/compose.yaml deploy/compose.openim.yaml deploy/.dockerignore .env.example "$stage/"
 mkdir -p "$stage/deploy"
+cp -R deploy/openim "$stage/openim"
 cp deploy/init-demo-env.sh deploy/verify.py "$stage/deploy/"
 cp migrations/0001_case_trace.sql "$stage/init/01-case-schema.sql"
 cp migrations/0002_pilot.sql "$stage/init/02-pilot-schema.sql"

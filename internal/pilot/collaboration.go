@@ -104,6 +104,7 @@ func (s service) sendMessage(w http.ResponseWriter, req *http.Request, user case
 		unavailable(w, "send message")
 		return
 	}
+	s.publishChatUpdate(user.Department, "department", result.ID)
 	reply(w, http.StatusCreated, result)
 }
 

@@ -11,7 +11,7 @@ import { useVisiblePolling } from './use-visible-polling';
 import type { Message } from './workspace-tools';
 
 type Member = { name: string; department: string };
-type Thread = { key: string; kind: 'group' | 'direct' | 'system'; title: string; members: Member[]; imported?: boolean; crossDepartment?: boolean; rosterOnly?: boolean;
+type Thread = { key: string; kind: 'group' | 'direct' | 'system'; title: string; members: Member[]; imported?: boolean; crossDepartment?: boolean; rosterOnly?: boolean; liveMessages?: boolean;
   contact?: { department: string; job: string; extension: string; online: boolean };
   last: string; lastAt: string | null; unread: number; mentions: number; canStart: boolean; canReply: boolean };
 type ChatMessage = Message & { mentions: string[]; readBy: number; fileName: string; mediaType: string; fileSize: number; replyTo: number | null; replyText: string };
@@ -275,7 +275,8 @@ function Conversation({ client, thread, identity, department, target, showDetail
       if (!signal.aborted) setError(errorText(cause));
     }
   }, [client, path]);
-  useVisiblePolling(loadMessages, 2200, { enabled: !thread.rosterOnly });
+  const eventURL = thread.liveMessages ? new URL('api' + path + '/events', window.location.href).href : undefined;
+  useVisiblePolling(loadMessages, 2200, { enabled: !thread.rosterOnly, eventURL });
 
   const focusMessage = useCallback((id: string) => {
     const area = scroller.current;
