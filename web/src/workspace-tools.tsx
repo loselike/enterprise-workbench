@@ -42,26 +42,25 @@ export function WorkspaceSearch({ client, close, navigate }: {
   useEffect(() => {
     if (!request) return;
     const controller = new AbortController();
-    const needle = request.query.toLowerCase();
+    const params = new URLSearchParams({ q: request.query, limit: '10' });
     const { signal } = controller;
     void Promise.allSettled([
-      client.json<CaseRow[]>('/cases?q=' + encodeURIComponent(request.query), { signal }),
-      client.json<SharedFile[]>('/files', { signal }),
-      client.json<Message[]>('/messages', { signal }),
+      client.json<CaseRow[]>('/cases?' + params, { signal }),
+      client.json<SharedFile[]>('/files?' + params, { signal }),
+      client.json<Message[]>('/messages?' + params, { signal }),
     ] as const).then(([cases, files, messages]) => {
       if (signal.aborted) return;
       const issueNames = [cases.status === 'rejected' ? '案件' : '', files.status === 'rejected' ? '文件' : '',
         messages.status === 'rejected' ? '消息' : ''].filter(Boolean);
       setErrors(issueNames);
       setResults([
-        ...(cases.status === 'fulfilled' ? cases.value.slice(0, 10).map(row => ({
+        ...(cases.status === 'fulfilled' ? cases.value.map(row => ({
           title: row.sourceId, description: row.serial + ' · ' + row.batch, target: { module: 'cases' as const, item: row.id },
         })) : []),
-        ...(files.status === 'fulfilled' ? files.value.filter(row => row.name.toLowerCase().includes(needle)).slice(0, 10).map(row => ({
+        ...(files.status === 'fulfilled' ? files.value.map(row => ({
           title: row.name, description: row.uploader + ' · ' + displayTime(row.createdAt), target: { module: 'files' as const, item: row.id },
         })) : []),
-        ...(messages.status === 'fulfilled' ? [...messages.value].reverse().filter(row =>
-          row.body.toLowerCase().includes(needle) || row.sender.toLowerCase().includes(needle)).slice(0, 10).map(row => ({
+        ...(messages.status === 'fulfilled' ? [...messages.value].reverse().map(row => ({
           title: row.body, description: row.sender + ' · ' + displayTime(row.createdAt), target: { module: 'messages' as const, item: String(row.id) },
         })) : []),
       ]);

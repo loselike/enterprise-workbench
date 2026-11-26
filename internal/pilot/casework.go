@@ -24,9 +24,12 @@ type caseRow struct {
 }
 
 func (s service) listCases(w http.ResponseWriter, req *http.Request, user cases.Identity) {
-	search := strings.TrimSpace(req.URL.Query().Get("q"))
-	if len(search) > 160 {
-		failure(w, http.StatusBadRequest, "查询条件过长")
+	search, ok := recentSearch(w, req)
+	if !ok {
+		return
+	}
+	limit, ok := recentLimit(w, req)
+	if !ok {
 		return
 	}
 	rows, err := s.db.Query(req.Context(), `SELECT c.id, c.source_case_id, c.case_serial,
@@ -34,7 +37,7 @@ func (s service) listCases(w http.ResponseWriter, req *http.Request, user cases.
 	    FROM collection_case c JOIN import_batch b ON b.id = c.batch_id
 	    WHERE c.scope_key = $1 AND ($2 = '' OR strpos(lower(c.case_serial), lower($2)) > 0
 	        OR strpos(lower(c.source_case_id), lower($2)) > 0 OR strpos(lower(b.source_batch_code), lower($2)) > 0)
-	    ORDER BY c.id LIMIT 100`, user.Department, search)
+	    ORDER BY c.id LIMIT $3`, user.Department, search, limit)
 	if err != nil {
 		unavailable(w, "list cases")
 		return

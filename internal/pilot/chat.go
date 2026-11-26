@@ -1,8 +1,12 @@
 package pilot
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"slices"
 	"strconv"
@@ -224,7 +228,31 @@ func (s service) chatMessages(w http.ResponseWriter, req *http.Request, user cas
 		messages = messages[:50]
 	}
 	slices.Reverse(messages)
-	reply(w, http.StatusOK, map[string]any{"rows": messages, "more": more})
+	writeChatPage(w, req, messages, more)
+}
+
+func writeChatPage(w http.ResponseWriter, req *http.Request, messages []chatMessage, more bool) {
+	page := map[string]any{"rows": messages, "more": more}
+	body, err := json.Marshal(page)
+	if err != nil {
+		unavailable(w, "encode chat messages")
+		return
+	}
+	hash := sha256.Sum256(body)
+	etag := `"` + hex.EncodeToString(hash[:]) + `"`
+	w.Header().Set("ETag", etag)
+	for _, header := range req.Header.Values("If-None-Match") {
+		for _, candidate := range strings.Split(header, ",") {
+			if value := strings.TrimPrefix(strings.TrimSpace(candidate), "W/"); value == etag || value == "*" {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if _, err := w.Write(body); err != nil {
+		log.Print("pilot response could not be written")
+	}
 }
 
 func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.Identity) {

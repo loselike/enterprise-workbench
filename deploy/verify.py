@@ -141,6 +141,11 @@ for department_token in (token_a, token_b):
         request(path + "?limit=0", department_token, expected=400)
         request(path + "?limit=101", department_token, expected=400)
         request(path + "?limit=4", expected=401)
+    cases = request("/api/cases", department_token)
+    assert request("/api/cases?limit=1", department_token) == cases[:1]
+for path in ("/api/cases", "/api/files", "/api/messages"):
+    request(path + "?q=%00", token_a, expected=400)
+    request(path + "?q=demo&limit=10", expected=401)
 request(workspace + "?sort=unexpected", token_a, expected=400)
 request(workspace + "?size=0", token_a, expected=400)
 request(workspace + "?page=2147483648", token_a, expected=400)
@@ -454,13 +459,19 @@ if "--write" in sys.argv:
     assert all(row[-1] == batch_id for row in workbook[1:])
     assert request(overview + october_overview, token_a) == monthly
     print("通过：佣金结算快照、差异调整、并发保护、锁定、权限与整月 XLSX 工资表")
-    sample = "验收 " + uuid.uuid4().hex[:8]
+    search_marker = "search%_" + uuid.uuid4().hex[:8]
+    sample = "验收 " + search_marker
     message = request("/api/messages", token_a, {"body": sample}, 201)
     assert any(row["id"] == message["id"] for row in request("/api/messages", token_a2))
     assert all(row["body"] != sample for row in request("/api/messages", token_b))
-    created = request("/api/files?name=demo-check.txt", token_a, sample.encode(), 201)
+    search_params = "?limit=1&q=" + quote(search_marker.upper())
+    assert request("/api/messages" + search_params, token_a2) == [message]
+    assert request("/api/messages" + search_params, token_b) == []
+    created = request("/api/files?name=" + quote(search_marker + ".txt"), token_a, sample.encode(), 201)
     assert request("/api/files/" + created["id"], token_a2) == sample.encode()
     request("/api/files/" + created["id"], token_b, expected=404)
+    assert [row["id"] for row in request("/api/files" + search_params, token_a2)] == [created["id"]]
+    assert request("/api/files" + search_params, token_b) == []
     template = request("/api/cases/imports/template", token_a)
     serial = "DEMO-SERIAL-CHECK-" + uuid.uuid4().hex[:8].upper()
     output = io.BytesIO()
@@ -633,10 +644,18 @@ if "--write" in sys.argv:
     request("/api/chat/department/attachments/" + str(chat["id"]), token_a, expected=404)
     assert request(attachment, token_a2) == b"private file"
     assert all(row["body"] != private for row in request("/api/messages", token_a))
+    assert request("/api/messages?q=" + quote(private), token_a) == []
+    get_chat = Request(base + "/api/chat/direct", headers={"Authorization": "Bearer " + token_a})
+    with urlopen(get_chat, timeout=6) as response:
+        conditional = {"If-None-Match": response.headers["ETag"]}
+        assert response.headers["Cache-Control"] == "no-store"
+    assert request("/api/chat/direct", token_a, expected=304, extra_headers=conditional) == b""
+    request("/api/chat/direct", token_b, expected=404, extra_headers=conditional)
     summary = next(row for row in request("/api/chat", token_a2) if row["key"] == "direct")
     assert summary["mentions"] > 0 and summary["unread"] > 0
     request("/api/chat/direct/read", token_a2, {"through": chat["id"]})
-    assert next(row for row in request("/api/chat/direct", token_a)["rows"] if row["id"] == chat["id"])["readBy"] == 1
+    after_read = request("/api/chat/direct", token_a, extra_headers=conditional)
+    assert next(row for row in after_read["rows"] if row["id"] == chat["id"])["readBy"] == 1
     request("/api/chat/system", token_a, payload, 403, form_headers)
     def post_chat(path, token, content, expected=201, reply_to=None):
         form = f"--{boundary}\r\nContent-Disposition: form-data; name=\"body\"\r\n\r\n{content}\r\n"
@@ -766,7 +785,7 @@ if "--write" in sys.argv:
     bundle = request(center + "/download", token_a, {"ids": [cent_file, created["id"]]})
     with ZipFile(io.BytesIO(bundle)) as archive:
         assert archive.read("case-center.txt") == b"file center"
-        assert archive.read("demo-check.txt") == sample.encode()
+        assert archive.read(search_marker + ".txt") == sample.encode()
     request(center + "/actions", token_a, {"action":"move","ids":[folder],"parent":subfolder}, 400)
     request(center + "/actions", token_a, {"action":"move","ids":[cent_file],"parent":subfolder})
     item = request(center + "/" + cent_file, token_a)

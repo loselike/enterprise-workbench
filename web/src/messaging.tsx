@@ -7,6 +7,7 @@ import { ChatAttachmentPreview, CreateChatGroup, StartPrivateChat } from './chat
 import { ChatHistory, chatFileSize } from './chat-history';
 import { ChatGroupDetails } from './chat-group-details';
 import { Empty, Notice, SearchInput, Tabs } from './ui';
+import { useVisiblePolling } from './use-visible-polling';
 import type { Message } from './workspace-tools';
 
 type Member = { name: string; department: string };
@@ -123,29 +124,21 @@ export default function Messaging({ client, identity, department, target, initia
     return () => document.removeEventListener('pointerdown', closeOutsideMenu);
   }, []);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let handle = 0;
-    async function load() {
-      try {
-        const [rows, permissions] = await Promise.all([
-          client.json<Thread[]>('/chat', { signal: controller.signal }),
-          client.json<ChatAccess>('/chat/access', { signal: controller.signal }),
-        ]);
-        if (!controller.signal.aborted) {
-          setThreads(rows);
-          setAccess(permissions);
-          setError('');
-        }
-      } catch (cause) {
-        if (!controller.signal.aborted) setError(errorText(cause));
-      } finally {
-        if (!controller.signal.aborted) handle = window.setTimeout(load, 3000);
-      }
+  const loadThreads = useCallback(async (signal: AbortSignal) => {
+    try {
+      const [rows, permissions] = await Promise.all([
+        client.json<Thread[]>('/chat', { signal }),
+        client.json<ChatAccess>('/chat/access', { signal }),
+      ]);
+      if (signal.aborted) return;
+      setThreads(rows);
+      setAccess(permissions);
+      setError('');
+    } catch (cause) {
+      if (!signal.aborted) setError(errorText(cause));
     }
-    void load();
-    return () => { controller.abort(); window.clearTimeout(handle); };
-  }, [client, refresh]);
+  }, [client]);
+  useVisiblePolling(loadThreads, 3000, { refresh });
 
   return <section className={'surface chat-workspace' + (showDetails ? '' : ' chat-wide')} aria-label="即时通讯工作区">
     <aside className="chat-list" aria-label="会话导航">
@@ -243,6 +236,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
   const [historyMore, setHistoryMore] = useState<boolean | undefined>(undefined);
   const [pendingLatest, setPendingLatest] = useState(false);
   const scroller = useRef<HTMLOListElement>(null);
+  const pageTag = useRef('');
   const detailsButton = useRef<HTMLButtonElement>(null);
   const atBottom = useRef(true);
   const through = useRef(0);
@@ -262,32 +256,26 @@ function Conversation({ client, thread, identity, department, target, showDetail
   const subtitle = thread.kind === 'system' ? '来自工作台 · 只读'
     : thread.kind === 'group' ? (thread.crossDepartment || thread.imported ? '跨部门群' : department) + ' · ' + thread.members.length + ' 位成员'
       : contact ? (contact.online ? '在线' : '离线') + ' · ' + peerDepartment : peerDepartment;
-  useEffect(() => {
-    if (thread.rosterOnly) return;
-    const controller = new AbortController();
-    let handle = 0;
-    async function load() {
-      try {
-        const result = await client.json<ChatPage>(path, { signal: controller.signal });
-        if (!controller.signal.aborted) {
-          setPage(previous => {
-            if (!previous) return result;
-            if ((previous.rows.at(-1)?.id ?? 0) > (result.rows.at(-1)?.id ?? 0)) return previous;
-            const start = result.rows[0]?.id;
-            if (start === undefined || !previous.rows.some(row => row.id === start)) return result;
-            return { rows: [...previous.rows.filter(row => row.id < start), ...result.rows], more: previous.more };
-          });
-          setError('');
-        }
-      } catch (cause) {
-        if (!controller.signal.aborted) setError(errorText(cause));
-      } finally {
-        if (!controller.signal.aborted) handle = window.setTimeout(load, 2200);
-      }
+  const loadMessages = useCallback(async (signal: AbortSignal) => {
+    try {
+      const update = await client.revalidate<ChatPage>(path, pageTag.current, signal);
+      if (signal.aborted) return;
+      setError('');
+      if (!update) return;
+      pageTag.current = update.etag;
+      const result = update.data;
+      setPage(previous => {
+        if (!previous) return result;
+        if ((previous.rows.at(-1)?.id ?? 0) > (result.rows.at(-1)?.id ?? 0)) return previous;
+        const start = result.rows[0]?.id;
+        if (start === undefined || !previous.rows.some(row => row.id === start)) return result;
+        return { rows: [...previous.rows.filter(row => row.id < start), ...result.rows], more: previous.more };
+      });
+    } catch (cause) {
+      if (!signal.aborted) setError(errorText(cause));
     }
-    void load();
-    return () => { controller.abort(); window.clearTimeout(handle); };
-  }, [client, path, thread.rosterOnly]);
+  }, [client, path]);
+  useVisiblePolling(loadMessages, 2200, { enabled: !thread.rosterOnly });
 
   const focusMessage = useCallback((id: string) => {
     const area = scroller.current;
