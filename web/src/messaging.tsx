@@ -1,9 +1,9 @@
 import { Fragment, useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowDown, AtSign, Bell, Check, CheckCheck, ChevronRight, Download, FileText, ImagePlus,
-  Eye, PanelRight, Paperclip, Reply, Search, Send, SquarePen, Star, UsersRound, X } from 'lucide-react';
+import { ArrowDown, AtSign, Bell, Check, CheckCheck, ChevronDown, ChevronRight, Download, FileText, ImagePlus,
+  Eye, PanelRight, Paperclip, Reply, Search, Send, Smile, SquarePen, Star, UsersRound, X } from 'lucide-react';
 import { type Client, errorText, postJSON } from './api';
 import { departmentName, type ChatAccess } from './directory-data';
-import { ChatAttachmentPreview, CreateChatGroup } from './chat-dialogs';
+import { ChatAttachmentPreview, CreateChatGroup, StartPrivateChat } from './chat-dialogs';
 import { ChatHistory, chatFileSize } from './chat-history';
 import { Empty, Notice, SearchInput, Tabs } from './ui';
 import type { Message } from './workspace-tools';
@@ -28,6 +28,7 @@ const calendar = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', d
 const isImage = (row: ChatMessage) => ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(row.mediaType);
 const chatPath = (key: string) => '/chat/' + encodeURIComponent(key);
 const detailsOverlay = '(max-width: 979px)';
+const emojiOptions = ['😀', '😊', '👍', '👏', '🙌', '🙏', '💡', '🎉', '✅', '👀', '🤔', '❤️'];
 
 function dateLabel(value: string, showTime = false) {
   const date = new Date(value);
@@ -45,13 +46,14 @@ function loadFavorites(key: string): string[] {
   }
 }
 
-export default function Messaging({ client, identity, department, target, initialThread, onContacts, onThreadChange }: {
+export default function Messaging({ client, identity, department, target, initialThread, onThreadChange }: {
   client: Client; identity: string; department: string; target?: string; initialThread?: string;
-  onContacts: () => void; onThreadChange: (key: string) => void;
+  onThreadChange: (key: string) => void;
 }) {
   const [threads, setThreads] = useState<Thread[] | null>(null);
   const [access, setAccess] = useState<ChatAccess>();
-  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [newConversation, setNewConversation] = useState<'private' | 'group'>();
+  const newConversationMenu = useRef<HTMLDetailsElement>(null);
   const [threadKey, setThreadKey] = useState(initialThread ?? 'department');
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
@@ -62,7 +64,7 @@ export default function Messaging({ client, identity, department, target, initia
   const [favorites, setFavorites] = useState(() => loadFavorites(favoriteKey));
   const reloadThreads = useCallback(() => setRefresh(value => value + 1), []);
   const needle = useDeferredValue(search.trim().toLowerCase());
-  const active = threads?.find(row => row.key === threadKey) ?? threads?.find(row => row.key === 'department');
+  const active = threads?.find(row => row.key === threadKey);
   const unread = threads?.reduce((sum, thread) => sum + thread.unread, 0) ?? 0;
   const list = (threads ?? []).filter(thread =>
     (filter === 'all' || (filter === 'unread' && thread.unread > 0) ||
@@ -84,6 +86,23 @@ export default function Messaging({ client, identity, department, target, initia
     onThreadChange(key);
   }
 
+  function startConversation(kind: 'private' | 'group') {
+    const menu = newConversationMenu.current;
+    if (menu?.open) {
+      menu.querySelector('summary')?.focus();
+      menu.open = false;
+    }
+    setNewConversation(kind);
+  }
+
+  function selectNewThread(key: string) {
+    setNewConversation(undefined);
+    setFilter('all');
+    setSearch('');
+    openThread(key);
+    reloadThreads();
+  }
+
   function toggleFavorite(key: string) {
     const next = favorites.includes(key) ? favorites.filter(item => item !== key) : [...favorites, key];
     setFavorites(next);
@@ -93,6 +112,15 @@ export default function Messaging({ client, identity, department, target, initia
       // Browser storage can be disabled; keep the current view usable.
     }
   }
+
+  useEffect(() => {
+    function closeOutsideMenu(event: PointerEvent) {
+      const menu = newConversationMenu.current;
+      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+    }
+    document.addEventListener('pointerdown', closeOutsideMenu);
+    return () => document.removeEventListener('pointerdown', closeOutsideMenu);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -123,9 +151,24 @@ export default function Messaging({ client, identity, department, target, initia
       <header className="chat-list-header">
         <h2 className="sr-only">会话列表</h2>
         <div className="chat-list-actions" role="group" aria-label="开始会话">
-          <button className="button primary new-chat" onClick={onContacts}><SquarePen size={16} />新建会话</button>
-          {access?.createGroup && <button className="button primary new-group" aria-label="创建群聊" title="创建群聊"
-            onClick={() => setCreatingGroup(true)}><UsersRound size={17} /></button>}
+          <button className="button primary new-chat" onClick={() => startConversation('private')}><SquarePen size={16} />新建会话</button>
+          <details className="new-chat-menu" ref={newConversationMenu} onBlur={event => {
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+          }} onKeyDown={event => {
+            if (event.key === 'Escape' && event.currentTarget.open) {
+              event.currentTarget.open = false;
+              event.currentTarget.querySelector('summary')?.focus();
+            }
+          }}>
+            <summary className="button primary" aria-label="新建会话选项" title="新建会话选项"><ChevronDown size={17} /></summary>
+            <div className="new-chat-options">
+              <button type="button" onClick={() => startConversation('private')}><SquarePen size={16} />发起私聊</button>
+              <button type="button" disabled={!access?.createGroup} onClick={() => startConversation('group')}>
+                <UsersRound size={16} />创建群聊
+              </button>
+              {!access?.createGroup && <small>{access ? '请联系通信管理员开通同部门建群权限' : '正在确认建群权限…'}</small>}
+            </div>
+          </details>
         </div>
       </header>
       <div className="chat-search"><SearchInput label="搜索会话、联系人或群组" value={search} onChange={setSearch}
@@ -161,17 +204,14 @@ export default function Messaging({ client, identity, department, target, initia
         </Fragment>)}
       </ul>
     </aside>
-    {active && <Conversation key={active.key} client={client} thread={active} identity={identity} department={department}
+    {active ? <Conversation key={active.key} client={client} thread={active} identity={identity} department={department}
       target={active.key === 'department' ? target : undefined} showDetails={showDetails} setDetails={setShowDetails}
       refresh={reloadThreads} favorite={favorites.includes(active.key)} toggleFavorite={() => toggleFavorite(active.key)}
-      groups={groups} openThread={openThread} access={access} />}
-    {creatingGroup && <CreateChatGroup client={client} close={() => setCreatingGroup(false)} created={key => {
-      setCreatingGroup(false);
-      setFilter('all');
-      setSearch('');
-      openThread(key);
-      reloadThreads();
-    }} />}
+      groups={groups} openThread={openThread} access={access} /> : <div className="chat-content">
+      <Empty loading={!threads && !error}>{!threads && !error ? '正在读取会话…' : '请从左侧选择会话'}</Empty>
+    </div>}
+    {newConversation === 'private' && <StartPrivateChat client={client} close={() => setNewConversation(undefined)} open={selectNewThread} />}
+    {newConversation === 'group' && <CreateChatGroup client={client} close={() => setNewConversation(undefined)} created={selectNewThread} />}
   </section>;
 }
 
@@ -433,7 +473,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
           returnToLatest();
           setPage(previous => ({ rows: [...(previous?.rows ?? []).filter(previous => previous.id !== row.id), row], more: previous?.more ?? false }));
           refresh();
-        }} /> : <div className="chat-readonly"><Bell size={15} />{thread.kind === 'system' ? '系统通知为只读' : thread.rosterOnly ? '群成员管理视图' : '当前通信规则禁止发送和回复'}</div>}
+        }} /> : <div className="chat-readonly"><Bell size={15} />{thread.kind === 'system' ? '系统通知为只读' : thread.rosterOnly ? '已启用的群成员可从自己的会话列表发消息' : '当前通信规则禁止发送和回复'}</div>}
     </div>
     {showDetails && <aside id="conversation-details" className="chat-info" aria-label="会话详情">
       <header className="section-header"><Tabs items={thread.rosterOnly ? details.slice(0, 1) : details} value={detailTab} onChange={setDetailTab}
@@ -542,7 +582,7 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
   const [draft, setDraft] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [mentions, setMentions] = useState<string[]>([]);
-  const [showMentions, setShowMentions] = useState(false);
+  const [picker, setPicker] = useState<'emoji' | 'mentions'>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const attachment = useRef<HTMLInputElement>(null);
@@ -562,6 +602,20 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
     setFile(value);
   }
 
+  function insertText(text: string) {
+    const field = textarea.current;
+    if (!field) return;
+    if (field.value.length - (field.selectionEnd - field.selectionStart) + text.length > field.maxLength) {
+      setError('消息最多 1000 字符。');
+      return;
+    }
+    field.setRangeText(text, field.selectionStart, field.selectionEnd, 'end');
+    setDraft(field.value);
+    setPicker(undefined);
+    setError('');
+    field.focus();
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!allowed || busy || (!draft.trim() && !file && !mentions.length)) return;
@@ -578,7 +632,7 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
       setDraft('');
       setFile(null);
       setMentions([]);
-      setShowMentions(false);
+      setPicker(undefined);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -594,10 +648,14 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
         <button className="icon-button" type="button" aria-label="取消回复" onClick={cancelReply}><X size={15} /></button>
       </div>}
       {!allowed && <p className="chat-permission-note">{reply ? '当前规则禁止回复' : '当前规则仅允许回复，请从对方的消息选择「回复」。'}</p>}
-      <textarea ref={textarea} aria-label="消息内容" value={draft} onChange={event => setDraft(event.target.value)} maxLength={1000} disabled={busy}
+      <textarea ref={textarea} aria-label="消息内容" value={draft} onChange={event => setDraft(event.target.value)} maxLength={1000} disabled={busy || !allowed}
         placeholder="输入消息…" onKeyDown={event => {
-          if (event.key === 'Escape') setShowMentions(false);
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+          if (event.key === 'Escape') setPicker(undefined);
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          if (event.metaKey || event.ctrlKey) {
+            event.preventDefault();
+            insertText('\n');
+          } else if (!event.shiftKey && !event.altKey) {
             event.preventDefault();
             event.currentTarget.form?.requestSubmit();
           }
@@ -606,25 +664,32 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
         <input type="file" ref={attachment} hidden onChange={event => { choose(event.target.files?.[0]); event.target.value = ''; }} />
         <input type="file" ref={image} accept="image/png,image/jpeg,image/webp,image/gif" hidden
           onChange={event => { choose(event.target.files?.[0]); event.target.value = ''; }} />
-        <button className="icon-button" type="button" aria-label="添加附件" title="添加附件" disabled={busy}
-          onClick={() => attachment.current?.click()}><Paperclip size={18} /></button>
-        <button className="icon-button" type="button" aria-label="添加图片" title="添加图片" disabled={busy}
-          onClick={() => image.current?.click()}><ImagePlus size={18} /></button>
-        {members.length > 0 && <button className="icon-button" type="button" aria-label="@提醒" title="@提醒" aria-expanded={showMentions}
-          disabled={busy} onClick={() => setShowMentions(value => !value)}><AtSign size={18} /></button>}
-        {showMentions && <div className="mention-picker" role="group" aria-label="选择提醒成员" onKeyDown={event => {
-          if (event.key === 'Escape') { setShowMentions(false); textarea.current?.focus(); }
+        <button className="icon-button" type="button" aria-label="表情" title="表情" aria-expanded={picker === 'emoji'}
+          disabled={busy || !allowed} onClick={() => setPicker(value => value === 'emoji' ? undefined : 'emoji')}><Smile size={18} /></button>
+        {members.length > 0 && <button className="icon-button" type="button" aria-label="@提醒" title="@提醒" aria-expanded={picker === 'mentions'}
+          disabled={busy || !allowed} onClick={() => setPicker(value => value === 'mentions' ? undefined : 'mentions')}><AtSign size={18} /></button>}
+        <button className="icon-button" type="button" aria-label="添加附件" title="添加附件" disabled={busy || !allowed}
+          onClick={() => { setPicker(undefined); attachment.current?.click(); }}><Paperclip size={18} /></button>
+        <button className="icon-button" type="button" aria-label="添加图片" title="添加图片" disabled={busy || !allowed}
+          onClick={() => { setPicker(undefined); image.current?.click(); }}><ImagePlus size={18} /></button>
+        {allowed && picker === 'emoji' && <div className="mention-picker emoji-picker" role="group" aria-label="选择表情" onKeyDown={event => {
+          if (event.key === 'Escape') { setPicker(undefined); textarea.current?.focus(); }
+        }}>
+          {emojiOptions.map(emoji => <button type="button" key={emoji} onClick={() => insertText(emoji)}>{emoji}</button>)}
+        </div>}
+        {allowed && picker === 'mentions' && <div className="mention-picker" role="group" aria-label="选择提醒成员" onKeyDown={event => {
+          if (event.key === 'Escape') { setPicker(undefined); textarea.current?.focus(); }
         }}>
           {members.map(member => <button key={member.name} type="button" aria-label={'@' + member.name}
             aria-pressed={mentions.includes(member.name)} disabled={busy} onClick={() => {
               setMentions(current => current.includes(member.name) ? current.filter(name => name !== member.name) : [...current, member.name]);
-              setShowMentions(false);
+              setPicker(undefined);
               textarea.current?.focus();
             }}>
             <span>{member.name}</span>{mentions.includes(member.name) && <Check size={15} aria-hidden="true" />}
           </button>)}
         </div>}
-      </div><small>Ctrl / ⌘ + Enter</small>
+      </div><small>Enter 发送 · Ctrl / ⌘ + Enter 换行</small>
         <button className="button primary" disabled={!allowed || busy || (!draft.trim() && !file && !mentions.length)}>
           <Send size={16} />{busy ? '发送中…' : '发送'}
         </button></div>
