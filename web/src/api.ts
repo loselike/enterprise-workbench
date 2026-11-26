@@ -1,5 +1,6 @@
 export type Client = {
   json: <T>(path: string, options?: RequestInit) => Promise<T>;
+  revalidate: <T>(path: string, etag: string, signal: AbortSignal) => Promise<{ data: T; etag: string } | null>;
   blob: (path: string, options?: RequestInit) => Promise<Blob>;
   download: (path: string, filename: string) => Promise<void>;
 };
@@ -16,6 +17,7 @@ export function createClient(token?: string, onUnauthorized?: () => void): Clien
     if (token) headers.set('Authorization', 'Bearer ' + token);
     const url = new URL('api' + path, window.location.href);
     const response = await fetch(url, { ...init, headers });
+    if (response.status === 304 && headers.has('If-None-Match')) return response;
     if (!response.ok) {
       if (response.status === 401) onUnauthorized?.();
       const body = await response.json().catch(() => null);
@@ -28,6 +30,11 @@ export function createClient(token?: string, onUnauthorized?: () => void): Clien
   return {
     async json<T>(path: string, options?: RequestInit) {
       return (await request(path, options)).json() as Promise<T>;
+    },
+    async revalidate<T>(path: string, etag: string, signal: AbortSignal) {
+      const response = await request(path, { signal, headers: etag ? { 'If-None-Match': etag } : undefined });
+      if (response.status === 304) return null;
+      return { data: await response.json() as T, etag: response.headers.get('ETag') ?? '' };
     },
     async blob(path, options) {
       return (await request(path, options)).blob();

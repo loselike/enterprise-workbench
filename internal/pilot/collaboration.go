@@ -24,17 +24,28 @@ type message struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
+const recentWindow = 100
+
 func recentLimit(w http.ResponseWriter, req *http.Request) (int, bool) {
 	raw := req.URL.Query().Get("limit")
 	if raw == "" {
-		return 100, true
+		return recentWindow, true
 	}
 	limit, err := strconv.Atoi(raw)
-	if err != nil || limit < 1 || limit > 100 {
+	if err != nil || limit < 1 || limit > recentWindow {
 		failure(w, http.StatusBadRequest, "读取条数必须为 1 至 100")
 		return 0, false
 	}
 	return limit, true
+}
+
+func recentSearch(w http.ResponseWriter, req *http.Request) (string, bool) {
+	search := strings.TrimSpace(req.URL.Query().Get("q"))
+	if len(search) > 160 || !utf8.ValidString(search) || strings.ContainsRune(search, 0) {
+		failure(w, http.StatusBadRequest, "查询条件无效或过长")
+		return "", false
+	}
+	return search, true
 }
 
 func (s service) messages(w http.ResponseWriter, req *http.Request, user cases.Identity) {
@@ -42,11 +53,24 @@ func (s service) messages(w http.ResponseWriter, req *http.Request, user cases.I
 	if !ok {
 		return
 	}
+	search, ok := recentSearch(w, req)
+	if !ok {
+		return
+	}
+	window := limit
+	if search != "" {
+		window = recentWindow
+	}
 	rows, err := s.db.Query(req.Context(), `
-	    SELECT id, sender, CASE WHEN body = '' THEN '[附件]' ELSE body END, created_at FROM (
-	        SELECT id, sender, body, created_at FROM pilot_message
-	        WHERE department = $1 AND thread_key = 'department' ORDER BY id DESC LIMIT $2
-	    ) AS recent ORDER BY id`, user.Department, limit)
+	    SELECT id, sender, body, created_at FROM (
+	        SELECT id, sender, body, created_at FROM (
+	            SELECT id, sender, CASE WHEN body = '' THEN '[附件]' ELSE body END AS body, created_at
+	            FROM pilot_message WHERE department = $1 AND thread_key = 'department'
+	            ORDER BY id DESC LIMIT $2
+	        ) AS recent
+	        WHERE $3 = '' OR strpos(lower(body), lower($3)) > 0 OR strpos(lower(sender), lower($3)) > 0
+	        ORDER BY id DESC LIMIT $4
+	    ) AS matches ORDER BY id`, user.Department, window, search, limit)
 	if err != nil {
 		unavailable(w, "list messages")
 		return
@@ -96,10 +120,23 @@ func (s service) files(w http.ResponseWriter, req *http.Request, user cases.Iden
 	if !ok {
 		return
 	}
+	search, ok := recentSearch(w, req)
+	if !ok {
+		return
+	}
+	window := limit
+	if search != "" {
+		window = recentWindow
+	}
 	rows, err := s.db.Query(req.Context(), `
-	    SELECT id::text, name, uploaded_by, octet_length(contents), created_at
-	    FROM pilot_file f CROSS JOIN LATERAL pilot_file_access(f.id,$1,$2) access
-	    WHERE department = $1 AND access.level<>'deny' AND space='department' AND kind='file' AND deleted_at IS NULL ORDER BY created_at DESC, id LIMIT $3`, user.Department, user.Name, limit)
+	    SELECT id::text, name, uploaded_by, size, created_at FROM (
+	        SELECT f.id, name, uploaded_by, octet_length(contents) AS size, created_at
+	        FROM pilot_file f CROSS JOIN LATERAL pilot_file_access(f.id,$1,$2) access
+	        WHERE department = $1 AND access.level<>'deny' AND space='department' AND kind='file' AND deleted_at IS NULL
+	        ORDER BY created_at DESC, f.id LIMIT $3
+	    ) AS recent
+	    WHERE $4 = '' OR strpos(lower(name), lower($4)) > 0
+	    ORDER BY created_at DESC, id LIMIT $5`, user.Department, user.Name, window, search, limit)
 	if err != nil {
 		unavailable(w, "list files")
 		return
