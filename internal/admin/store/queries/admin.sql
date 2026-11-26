@@ -95,3 +95,21 @@ WHERE (department = sqlc.arg(department) OR department = '')
     AND (sqlc.arg(keyword)::text = '' OR strpos(lower(actor),lower(sqlc.arg(keyword))) > 0
         OR host(source_ip) = sqlc.arg(keyword))
 ORDER BY created_at DESC, id DESC LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(start_at);
+
+-- name: LatestCommunicationRuleAudit :many
+SELECT DISTINCT ON (target) id, target, action, actor, created_at
+FROM pilot_audit
+WHERE department = sqlc.arg(department) AND result = 'success'
+  AND action IN ('communication_rule_save', 'communication_rule_delete')
+  AND target IN ('specified', 'lead', 'same')
+ORDER BY target, id DESC;
+
+-- name: CommunicationRuleAuditHistory :many
+SELECT id, target, action, actor, created_at
+FROM pilot_audit
+WHERE department = sqlc.arg(department) AND result = 'success'
+  AND action IN ('communication_rule_save', 'communication_rule_delete')
+  AND target IN ('specified', 'lead', 'same')
+  AND (sqlc.arg(rule_kind)::text = '' OR target = sqlc.arg(rule_kind))
+  AND (sqlc.arg(before_id)::bigint = 0 OR id < sqlc.arg(before_id))
+ORDER BY id DESC LIMIT 21;

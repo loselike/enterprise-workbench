@@ -217,6 +217,13 @@ directory = request("/api/directory", token_a)
 assert directory["canManage"] and len(directory["people"]) >= 3
 assert not request("/api/directory", token_a2)["canManage"]
 
+rule_audit = "/api/directory/rule-activity"
+request(rule_audit, expected=401)
+request(rule_audit, token_a2, expected=403)
+request(rule_audit + "?view=latest", token_b, expected=403)
+request(rule_audit + "?kind=unknown", token_a, expected=400)
+request(rule_audit + "?before=-1", token_a, expected=400)
+
 
 
 center = "/api/file-center"
@@ -637,6 +644,8 @@ if "--write" in sys.argv:
     request("/api/directory/people/permissions", token_a, {"targets": ["E002", "E003"], "inherit": True}, method="PUT")
     post_chat("/api/chat/peer-E003", token_a, "跨部门默认拒绝", 403)
     cross_rule = {"kind": "specified", "enabled": True, "mask": 11, "from": "team-a", "to": "team-b"}
+    request("/api/directory/rules/specified", token_a2, cross_rule, 403, method="PUT")
+    request("/api/directory/rules/specified", token_b, expected=403, method="DELETE")
     request("/api/directory/rules/specified", token_a, cross_rule, method="PUT")
     cross = post_chat("/api/chat/peer-E003", token_a, "指定部门通信")
     post_chat("/api/chat/peer-E001", token_b, "跨部门只允许回复", reply_to=cross["id"])
@@ -645,6 +654,13 @@ if "--write" in sys.argv:
     request("/api/directory/rules/specified", token_a, method="DELETE")
     post_chat("/api/chat/peer-E003", token_a, "规则删除后拒绝", 403)
     request("/api/directory/rules/specified", token_a, {**cross_rule, "enabled": False, "mask": 3}, method="PUT")
+    rule_events = request(rule_audit + "?kind=specified", token_a)["items"]
+    assert [row["action"] for row in rule_events[:3]] == [
+        "communication_rule_save", "communication_rule_delete", "communication_rule_save"]
+    assert all(row["kind"] == "specified" and row["actor"] == "演示员工 A1" and row["createdAt"] for row in rule_events)
+    assert next(row for row in request(rule_audit + "?view=latest", token_a)["items"] if row["kind"] == "specified") == rule_events[0]
+    assert [row["id"] for row in request(rule_audit + "?kind=specified&before=" + str(rule_events[0]["id"]), token_a)["items"]] == [
+        row["id"] for row in rule_events[1:]]
     print("通过：发起和回复独立校验、管理权限、跨部门双向语义、权限继承及规则删除")
 
     policy_path = "/api/directory/people/chat-access"

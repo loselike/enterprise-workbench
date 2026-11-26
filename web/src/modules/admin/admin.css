@@ -27,12 +27,6 @@
 .admin-ip { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .admin-event-facts { gap: 9px; }
 
-.admin-workspace .modal-side {
-  position: fixed; inset: 0 0 0 auto; margin: 0; max-height: none; height: 100dvh;
-  width: min(484px, 100vw); max-width: 100vw; border-radius: 12px 0 0 12px; overflow: auto; overscroll-behavior: contain;
-}
-.admin-workspace .modal-side .detail-header { position: sticky; top: 0; z-index: 1; background: var(--surface); }
-
 @media (max-width: 600px) {
   .admin-workspace .modal-side { border-radius: 0; }
   .admin-log-tools .push-end { margin-inline-start: 0; }

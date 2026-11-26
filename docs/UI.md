@@ -78,7 +78,7 @@ CCDS 验收 U03 待确认候选资格、权重、按件或按金额均衡、优�
 
 即时通讯参考图在源码包的 `docs/reference/messaging-visual-reference.png`。
 
-会话、企业通讯录和通信规则共用模块导航。会话页的左栏将搜索、筛选和未读标识放在列表上方，按最近消息排序。会话收藏按账号保存在当前浏览器。中栏按日期分隔消息，同一发送人在五分钟内的连续消息合并头像和时间栏，逐条保留回复及收发状态。输入栏固定在消息列表下方，提供附件、图片和 @ 提醒。 [Teams 会话筛选](https://support.microsoft.com/en-us/teams/teams-channels/explore-the-new-chat-and-channels-experience-in-microsoft-teams) · [Discord 紧凑消息显示](https://support.discord.com/hc/en-us/articles/207260127-How-to-Change-Discord-Color-Themes-and-Customize-Appearance-Settings)
+会话、企业通讯录和通信规则共用模块导航。会话页的左栏将搜索、筛选和未读标识放在列表上方，按最近消息排序。会话收藏按账号保存在当前浏览器。中栏按日期分隔消息，同一发送人在五分钟内的连续消息合并头像和时间栏，逐条保留回复及收发状态。消息列表独立滚动，输入栏固定在底部。附件卡片显示名称、类型、大小和授权可用的操作。@ 成员选择浮层与已选标记各有用途，正文中的提醒以内联高亮呈现，其余提醒使用成员标记。 [Teams 会话筛选](https://support.microsoft.com/en-us/teams/teams-channels/explore-the-new-chat-and-channels-experience-in-microsoft-teams) · [Slack 消息与提醒](https://slack.com/help/articles/201457107-Send-and-read-messages-in-Slack)
 
 右栏提供会话信息、聊天记录和共享文件三个视图。聊天记录支持搜索当前会话的完整历史。共享文件支持按文件名或发送人搜索，并按图片、PDF、文档、表格、演示、音视频、压缩包和其他类型筛选。点击结果会定位并高亮原消息，历史定位会加载上下文，可从顶部回到最新消息。窄屏的详情以覆盖面板打开，定位时收起。聊天附件按会话成员授权，已读进度保存在服务端。 [腾讯云会话内搜索与定位](https://cloud.tencent.com/document/product/269/105927) · [Teams 会话内搜索](https://support.microsoft.com/en-gb/teams/chat/search-for-messages-and-more-in-microsoft-teams)
 
@@ -90,7 +90,7 @@ CCDS 验收 U03 待确认候选资格、权重、按件或按金额均衡、优�
 
 ## 企业通讯录与通信规则
 
-企业通讯录使用公司、部门、岗位三级导航。员工人数从当前组织数据计算，在线状态采用最近 90 秒的前台心跳。选中联系人可查看岗位、分机、在线状态，并打开有权限的会话。规则配置和人员权限从独立的「通信规则」页进入。
+企业通讯录使用公司、部门、岗位三级导航。员工人数从当前组织数据计算，在线状态采用最近 90 秒的前台心跳。人员列表支持姓名、工号、部门和分机搜索。选中联系人可查看岗位、分机、在线状态与通信权限，并打开有权限的会话。规则配置和人员权限从独立的「通信规则」页进入。规则列表把发起方向和启用状态分列，新增与编辑使用侧边面板。已有审计权限的账号可查看本部门的规则修改人、修改时间与操作记录。 [飞书通讯录搜索](https://www.feishu.cn/hc/zh-CN/articles/405946781714)
 
 A1 演示账号具有权限管理权，人员设置的作用范围是当前管理账号与选定人员。
 

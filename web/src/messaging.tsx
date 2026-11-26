@@ -27,7 +27,7 @@ const clocks = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hou
 const calendar = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', dateStyle: 'short' });
 const isImage = (row: ChatMessage) => ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(row.mediaType);
 const chatPath = (key: string) => '/chat/' + encodeURIComponent(key);
-const detailsOverlay = '(max-width: 1119px)';
+const detailsOverlay = '(max-width: 979px)';
 
 function dateLabel(value: string, showTime = false) {
   const date = new Date(value);
@@ -260,6 +260,17 @@ function Conversation({ client, thread, identity, department, target, showDetail
     if (!historyWindow) priorLast.current = currentID;
   }, [page, older, historyWindow, currentID, focusMessage]);
 
+  const viewingHistory = historyWindow !== null;
+  useLayoutEffect(() => {
+    const area = scroller.current;
+    if (!area || viewingHistory) return;
+    const resize = new ResizeObserver(() => {
+      if (atBottom.current && !pendingAnchor.current && !earlierOffset.current) area.scrollTop = area.scrollHeight;
+    });
+    resize.observe(area);
+    return () => resize.disconnect();
+  }, [viewingHistory]);
+
   useEffect(() => () => navigation.current?.abort(), []);
 
   const markRead = useCallback(() => {
@@ -423,6 +434,30 @@ function Conversation({ client, thread, identity, department, target, showDetail
   </>;
 }
 
+function inlineMentions(body: string, names: string[]) {
+  const unique = [...new Set(names)];
+  if (!body || unique.length === 0) return { content: body, badges: unique };
+  const alternatives = [...unique].sort((a, b) => b.length - a.length)
+    .map(name => name.replace(/[.*+?^$\{\}()|[\]\\]/g, '\\$&')).join('|');
+  const token = new RegExp('@(' + alternatives + ')(?![\\p{L}\\p{N}_])', 'gu');
+  const found = new Set<string>();
+  const content = [];
+  let end = 0;
+  for (const match of body.matchAll(token)) {
+    content.push(body.slice(end, match.index), <span className="chat-inline-mention" key={match.index}>{match[0]}</span>);
+    found.add(match[1]);
+    end = match.index + match[0].length;
+  }
+  content.push(body.slice(end));
+  return { content, badges: unique.filter(name => !found.has(name)) };
+}
+
+function attachmentType(name: string, mediaType: string) {
+  if (mediaType === 'application/pdf') return 'PDF';
+  const extension = name.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toUpperCase();
+  return [extension, mediaType.startsWith('image/') ? '图片' : '文件'].filter(Boolean).join(' ');
+}
+
 function MessageRow({ row, own, date, client, path, selected, peers, onReply, access, grouped }: {
   row: ChatMessage; own: boolean; date?: string; client: Client; path: string; selected: boolean; peers: number;
   onReply?: () => void; access?: ChatAccess; grouped: boolean;
@@ -433,6 +468,7 @@ function MessageRow({ row, own, date, client, path, selected, peers, onReply, ac
   const canPreview = access?.preview && (isImage(row) || row.mediaType === 'application/pdf');
   const previewLabel = isImage(row) ? '预览图片' : '在线预览 PDF';
   const previewOnly = canPreview && !access.download;
+  const mentions = inlineMentions(row.body, row.mentions);
   const classes = ['chat-item', grouped && 'grouped', selected && 'highlighted'].filter(Boolean).join(' ');
   return <li id={'message-' + row.id} className={classes} tabIndex={-1}>
     {date && <div className="chat-date"><span>{date}</span></div>}
@@ -441,12 +477,12 @@ function MessageRow({ row, own, date, client, path, selected, peers, onReply, ac
       <div className="message-body">
         <div className={grouped ? 'sr-only' : 'message-meta'}><strong>{own ? '我' : row.sender}</strong><time dateTime={row.createdAt}>{clocks.format(new Date(row.createdAt))}</time></div>
         {row.replyTo && <div className="chat-quoted">{row.replyText}</div>}
-        {row.body && <p title={grouped ? clocks.format(new Date(row.createdAt)) : undefined}>{row.body}</p>}
-        {row.mentions.length > 0 && <div className="message-mentions">{row.mentions.map(name => <span key={name} className="pill blue">@{name}</span>)}</div>}
+        {row.body && <p title={grouped ? clocks.format(new Date(row.createdAt)) : undefined}>{mentions.content}</p>}
+        {mentions.badges.length > 0 && <div className="message-mentions">{mentions.badges.map(name => <span key={name} className="pill blue">@{name}</span>)}</div>}
         {row.fileName && <div className="message-attachment">
           <span className="result-icon">{isImage(row) ? <ImagePlus size={17} /> : <FileText size={17} />}</span>
           <div><strong title={row.fileName}>{row.fileName}</strong><small>
-            {chatFileSize(row.fileSize)}{previewOnly ? ' · 仅可预览' : !canPreview && !access?.download ? ' · 无可用操作' : ''}
+            {attachmentType(row.fileName, row.mediaType)} · {chatFileSize(row.fileSize)}{previewOnly ? ' · 仅可预览' : !canPreview && !access?.download ? ' · 无可用操作' : ''}
           </small></div>
           {canPreview && <button className="icon-button" aria-label={previewLabel} title={previewLabel}
             onClick={() => setPreview(true)}><Eye size={17} /></button>}
@@ -528,6 +564,7 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
       {!allowed && <p className="chat-permission-note">{reply ? '当前规则禁止回复' : '当前规则仅允许回复，请从对方的消息选择「回复」。'}</p>}
       <textarea ref={textarea} aria-label="消息内容" value={draft} onChange={event => setDraft(event.target.value)} maxLength={1000} disabled={busy}
         placeholder="输入消息…" onKeyDown={event => {
+          if (event.key === 'Escape') setShowMentions(false);
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
             event.preventDefault();
             event.currentTarget.form?.requestSubmit();
@@ -543,15 +580,27 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
           onClick={() => image.current?.click()}><ImagePlus size={18} /></button>
         {members.length > 0 && <button className="icon-button" type="button" aria-label="@提醒" title="@提醒" aria-expanded={showMentions}
           disabled={busy} onClick={() => setShowMentions(value => !value)}><AtSign size={18} /></button>}
+        {showMentions && <div className="mention-picker" role="group" aria-label="选择提醒成员" onKeyDown={event => {
+          if (event.key === 'Escape') { setShowMentions(false); textarea.current?.focus(); }
+        }}>
+          {members.map(member => <button key={member.name} type="button" aria-label={'@' + member.name}
+            aria-pressed={mentions.includes(member.name)} disabled={busy} onClick={() => {
+              setMentions(current => current.includes(member.name) ? current.filter(name => name !== member.name) : [...current, member.name]);
+              setShowMentions(false);
+              textarea.current?.focus();
+            }}>
+            <span>{member.name}</span>{mentions.includes(member.name) && <Check size={15} aria-hidden="true" />}
+          </button>)}
+        </div>}
       </div><small>Ctrl / ⌘ + Enter</small>
         <button className="button primary" disabled={!allowed || busy || (!draft.trim() && !file && !mentions.length)}>
           <Send size={16} />{busy ? '发送中…' : '发送'}
         </button></div>
-      {showMentions && <div className="mention-picker">{members.map(member => <button key={member.name} type="button" className="button"
-        aria-pressed={mentions.includes(member.name)} disabled={busy} onClick={() => setMentions(current => current.includes(member.name)
-          ? current.filter(name => name !== member.name) : [...current, member.name])}>@{member.name}</button>)}</div>}
       {(file || mentions.length > 0) && <div className="compose-chips">
-        {mentions.map(name => <span className="pill blue" key={name}>@{name}</span>)}
+        {mentions.map(name => <button className="pill blue compose-mention" key={name} type="button" disabled={busy}
+          aria-label={'移除提醒 ' + name} onClick={() => setMentions(current => current.filter(member => member !== name))}>
+          @{name}<X size={12} aria-hidden="true" />
+        </button>)}
         {file && <button className="button" type="button" aria-label={'移除附件 ' + file.name} disabled={busy} onClick={() => setFile(null)}>{file.name}<X size={13} /></button>}
       </div>}
     </form>
