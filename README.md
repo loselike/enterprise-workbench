@@ -79,6 +79,7 @@ psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0012_browser_session.sq
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0013_chat_access.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0014_formal_identity.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0015_rtx_chat_groups.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0016_rtx_managed_accounts.sql
 WB_DEMO_PORT=18147 go run ./cmd/workbench
 ```
 

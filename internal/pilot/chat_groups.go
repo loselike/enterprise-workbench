@@ -37,6 +37,24 @@ func (s service) groupThreads(ctx context.Context, user cases.Identity, key stri
 	return threads, nil
 }
 
+func (s service) managedRTXGroupRosters(ctx context.Context) ([]chatThread, error) {
+	rows, err := chatstore.New(s.db).ManagedRTXGroupRosters(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]chatThread, 0, len(rows))
+	for _, row := range rows {
+		members := make([]cases.Identity, len(row.Names))
+		for i, name := range row.Names {
+			members[i] = cases.Identity{Name: name, Department: row.Departments[i]}
+		}
+		// A roster key cannot be used to access any chat, history or attachment route.
+		result = append(result, chatThread{Key: "registered-" + row.ID, Kind: "group", Title: row.Title,
+			Members: members, Imported: true, RosterOnly: true})
+	}
+	return result, nil
+}
+
 func (s service) createChatGroup(w http.ResponseWriter, req *http.Request, user cases.Identity) {
 	var input struct {
 		Title   string   `json:"title"`

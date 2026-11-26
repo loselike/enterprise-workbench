@@ -4,17 +4,15 @@ import { errorText, type Client } from '../../api';
 import { Empty, Notice, Tabs } from '../../ui';
 import AdminAccounts from './accounts';
 import AdminLogs from './logs';
-import RTXRegistrationReview from './rtx-roster';
 import type { Role } from './roles';
 import './admin.css';
 
 const accountTabs = [{ id: 'accounts', text: '用户管理' }, { id: 'roles', text: '角色与权限' }] as const;
 const auditTabs = [{ id: 'operations', text: '操作日志' }, { id: 'logins', text: '登录日志' }] as const;
-const reviewTab = { id: 'rtx-roster', text: '人员与群组核对' } as const;
-type Tab = typeof accountTabs[number]['id'] | typeof auditTabs[number]['id'] | typeof reviewTab.id;
+type Tab = typeof accountTabs[number]['id'] | typeof auditTabs[number]['id'];
 
-export default function Administration({ client, department, systemAdmin, auditReader, rtxReviewer }: {
-  client: Client; department: string; systemAdmin: boolean; auditReader: boolean; rtxReviewer?: boolean;
+export default function Administration({ client, department, systemAdmin, auditReader }: {
+  client: Client; department: string; systemAdmin: boolean; auditReader: boolean;
 }) {
   const [tab, setTab] = useState<Tab>(systemAdmin ? 'accounts' : 'operations');
   const [accountRole, setAccountRole] = useState('');
@@ -31,7 +29,7 @@ export default function Administration({ client, department, systemAdmin, auditR
     return () => controller.abort();
   }, [client, retry]);
 
-  const tabs = [...(systemAdmin ? accountTabs : []), ...(rtxReviewer ? [reviewTab] : []), ...(auditReader ? auditTabs : [])];
+  const tabs = [...(systemAdmin ? accountTabs : []), ...(auditReader ? auditTabs : [])];
   const active = tabs.find(item => item.id === tab) ?? tabs[0];
   if (!active) return null;
   function openAccounts(role: string) {
@@ -49,12 +47,11 @@ export default function Administration({ client, department, systemAdmin, auditR
     }} /></div>
     <header className="section-header">
       <h2>{active.text}</h2>
-      <span className="pill blue">{active.id === reviewTab.id ? '腾讯通导入' : department}</span>
+      <span className="pill blue">{department}</span>
     </header>
     {error && <div className="pane-inset"><Notice>{error} <button className="text-button" onClick={() => setRetry(value => value + 1)}>重试角色目录</button></Notice></div>}
     {active.id === 'accounts' && <AdminAccounts client={client} department={department} roles={roles} role={accountRole}
       setRole={setAccountRole} openHistory={auditReader ? openHistory : undefined} />}
-    {active.id === reviewTab.id && <RTXRegistrationReview client={client} />}
     {active.id === 'roles' && (roles ? <RoleMatrix roles={roles} openAccounts={openAccounts} /> : !error && <Empty loading>正在读取角色目录…</Empty>)}
     {(active.id === 'operations' || active.id === 'logins') &&
       <AdminLogs client={client} mode={active.id} key={active.id + target} roles={roles ?? []} initialTarget={target} />}

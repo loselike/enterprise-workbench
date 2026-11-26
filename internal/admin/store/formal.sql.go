@@ -11,6 +11,21 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const bindManagedRTXAccount = `-- name: BindManagedRTXAccount :exec
+UPDATE workbench_registration SET provisioned_code = $1, managed_account = true
+WHERE source_id = $2
+`
+
+type BindManagedRTXAccountParams struct {
+	Code     pgtype.Text
+	SourceID string
+}
+
+func (q *Queries) BindManagedRTXAccount(ctx context.Context, arg BindManagedRTXAccountParams) error {
+	_, err := q.db.Exec(ctx, bindManagedRTXAccount, arg.Code, arg.SourceID)
+	return err
+}
+
 const bindRegistration = `-- name: BindRegistration :exec
 UPDATE workbench_registration SET provisioned_code=$1 WHERE source_id=$2
 `
@@ -78,6 +93,28 @@ func (q *Queries) CountAuthAttempt(ctx context.Context, arg CountAuthAttemptPara
 	var attempts int32
 	err := row.Scan(&attempts)
 	return attempts, err
+}
+
+const createDisabledRTXAccount = `-- name: CreateDisabledRTXAccount :exec
+INSERT INTO pilot_directory_person (code, name, department, job, extension, account_enabled, chat_download)
+VALUES ($1, $2, $3, $4, '', false, false)
+`
+
+type CreateDisabledRTXAccountParams struct {
+	Code       string
+	Name       string
+	Department string
+	Job        string
+}
+
+func (q *Queries) CreateDisabledRTXAccount(ctx context.Context, arg CreateDisabledRTXAccountParams) error {
+	_, err := q.db.Exec(ctx, createDisabledRTXAccount,
+		arg.Code,
+		arg.Name,
+		arg.Department,
+		arg.Job,
+	)
+	return err
 }
 
 const createFormalDirectoryPerson = `-- name: CreateFormalDirectoryPerson :exec
@@ -276,6 +313,22 @@ func (q *Queries) SavePassword(ctx context.Context, arg SavePasswordParams) erro
 		arg.Salt,
 		arg.Digest,
 	)
+	return err
+}
+
+const setRTXActivationProfile = `-- name: SetRTXActivationProfile :exec
+UPDATE pilot_directory_person SET name = $1, department = $2
+WHERE code = $3
+`
+
+type SetRTXActivationProfileParams struct {
+	Name       string
+	Department string
+	Code       string
+}
+
+func (q *Queries) SetRTXActivationProfile(ctx context.Context, arg SetRTXActivationProfileParams) error {
+	_, err := q.db.Exec(ctx, setRTXActivationProfile, arg.Name, arg.Department, arg.Code)
 	return err
 }
 

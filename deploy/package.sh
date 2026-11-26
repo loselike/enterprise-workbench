@@ -35,4 +35,5 @@ cp migrations/0012_browser_session.sql "$stage/init/14-browser-session-schema.sq
 cp migrations/0013_chat_access.sql "$stage/init/15-chat-access-schema.sql"
 cp migrations/0014_formal_identity.sql "$stage/init/16-formal-identity-schema.sql"
 cp migrations/0015_rtx_chat_groups.sql "$stage/init/17-rtx-chat-groups-schema.sql"
+cp migrations/0016_rtx_managed_accounts.sql "$stage/init/18-rtx-managed-accounts.sql"
 COPYFILE_DISABLE=1 tar -czf "$output" -C "$stage" .

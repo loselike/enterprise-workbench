@@ -1,11 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { History } from 'lucide-react';
 import { ApiError, errorText, postJSON, type Client } from '../../api';
+import { departmentName } from '../../directory-data';
 import { Empty, Modal, Notice, PageControls, SearchInput } from '../../ui';
 import { roleDelta, roleName, type AccountState, type Page, type Role } from './roles';
 
 type Account = AccountState & {
-  code: string; name: string; job: string; revision: number; systemAdmin: boolean; auditReader: boolean; editable: boolean;
+  code: string; name: string; department: string; job: string; login?: string; needsCredentials?: boolean; revision: number; systemAdmin: boolean; auditReader: boolean; editable: boolean;
 };
 
 export default function AdminAccounts({ client, department, role, setRole, roles, openHistory }: {
@@ -38,7 +39,7 @@ export default function AdminAccounts({ client, department, role, setRole, roles
   }
   return <>
     <div className="toolbar pane-inset admin-filters">
-      <SearchInput label="搜索账号" value={keyword} onChange={value => { setKeyword(value); setPage(1); }} placeholder="输入姓名或工号" />
+      <SearchInput label="搜索账号" value={keyword} onChange={value => { setKeyword(value); setPage(1); }} placeholder="输入姓名、工号或登录账号" />
       <label className="inline-field">账号状态<select aria-label="筛选账号状态" value={status} onChange={event => {
         setStatus(event.target.value); setPage(1);
       }}>
@@ -56,10 +57,12 @@ export default function AdminAccounts({ client, department, role, setRole, roles
     {!data && !error && <Empty loading>正在读取账号…</Empty>}
     {data?.items.length === 0 && <Empty>暂无匹配账号</Empty>}
     {!!data?.items.length && <div className="table-scroll"><table aria-label="系统账号">
-      <thead><tr><th scope="col">工号</th><th scope="col">姓名</th><th scope="col">岗位</th><th scope="col">账号状态</th>
+      <thead><tr><th scope="col">工号</th><th scope="col">姓名</th><th scope="col">部门</th><th scope="col">岗位</th><th scope="col">账号状态</th>
         <th scope="col">角色</th><th scope="col">操作</th></tr></thead>
       <tbody>{data.items.map(account => <tr key={account.code}>
-        <td>{account.code}</td><td>{account.name}</td><td>{account.job}</td>
+        <td>{account.code}</td>
+        <td>{account.name}{account.login && <div className="muted">{account.login}</div>}</td>
+        <td>{departmentName(account.department)}</td><td>{account.job || '—'}</td>
         <td><span className={'pill ' + (account.enabled ? 'green' : 'amber')}>{account.enabled ? '启用' : '停用'}</span></td>
         <td><AccountRoles account={account} roles={roles ?? []} /></td>
         <td><div className="admin-row-actions">
@@ -98,11 +101,16 @@ function AccountDetails({ client, account, department, roles, edit, close, start
   const [enabled, setEnabled] = useState(account.enabled);
   const [selectedRoles, setRoles] = useState(account.roles);
   const [reason, setReason] = useState('');
+  const [name, setName] = useState(account.name);
+  const [activationDepartment, setActivationDepartment] = useState(account.department === '待确认部门' ? '' : account.department);
+  const [username, setUsername] = useState(account.login ?? '');
+  const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [fault, setFault] = useState<{ text: string; conflict: boolean }>();
   const delta = roleDelta(account.roles, selectedRoles);
   const changed = enabled !== account.enabled || delta.added.length + delta.removed.length > 0;
-  const title = edit ? '编辑试运行账号' : '账号权限详情';
+  const activating = enabled && account.needsCredentials;
+  const title = edit ? (account.login ? '编辑导入账号' : '编辑试运行账号') : '账号权限详情';
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -111,7 +119,10 @@ function AccountDetails({ client, account, department, roles, edit, close, start
     setFault(undefined);
     try {
       await client.json('/admin/users/' + encodeURIComponent(account.code), {
-        ...postJSON({ enabled, roles: selectedRoles, reason: reason.trim(), revision: account.revision }), method: 'PUT',
+        ...postJSON({
+          enabled, roles: selectedRoles, reason: reason.trim(), revision: account.revision,
+          ...(activating ? { activation: { name: name.trim(), department: activationDepartment.trim(), username: username.trim(), password } } : {}),
+        }), method: 'PUT',
       });
       saved();
     } catch (cause) {
@@ -124,7 +135,7 @@ function AccountDetails({ client, account, department, roles, edit, close, start
   return <Modal title={title} variant="side" close={() => { if (!busy) close(); }}>
     <div className="pane-inset admin-details">
       <div className="admin-subject">
-        <div><strong>{account.name}</strong><p className="muted">{account.code} · {department} · {account.job}</p></div>
+        <div><strong>{account.name}</strong><p className="muted">{account.code} · {departmentName(account.department || department)}{account.job && ' · ' + account.job}</p></div>
         <span className={'pill ' + (account.enabled ? 'green' : 'amber')}>{account.enabled ? '启用' : '停用'}</span>
       </div>
       {edit ? <form className="admin-form" onSubmit={submit}>
@@ -132,6 +143,17 @@ function AccountDetails({ client, account, department, roles, edit, close, start
           disabled={busy} onChange={event => setEnabled(event.target.value === 'enabled')}>
           <option value="enabled">启用</option><option value="disabled">停用</option>
         </select></label>
+        {activating && <fieldset disabled={busy} className="admin-form">
+          <legend>首次开通</legend>
+          <label className="field">核实姓名<input required maxLength={100} value={name} onChange={event => setName(event.target.value)} /></label>
+          <label className="field">核实部门<input required maxLength={100} value={activationDepartment}
+            onChange={event => setActivationDepartment(event.target.value)} /></label>
+          <label className="field">登录账号<input required maxLength={64} autoComplete="off" value={username}
+            onChange={event => setUsername(event.target.value)} /></label>
+          <label className="field">初始密码<input required type="password" minLength={8} maxLength={128}
+            autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} /></label>
+          <p className="muted">至少 8 个字符，包含大写字母、小写字母、数字、符号中的至少三类。员工首次登录时须改密。</p>
+        </fieldset>}
         <fieldset disabled={busy}>
           <legend>可分配的业务角色</legend>
           {roles.filter(role => role.assignable).map(role => <label key={role.id} className="admin-role-choice">

@@ -213,27 +213,35 @@ func (q *Queries) ListLoginAudit(ctx context.Context, arg ListLoginAuditParams) 
 }
 
 const listManagedAccounts = `-- name: ListManagedAccounts :many
-SELECT code, name, job, account_enabled, account_revision, communication_admin,
-       performance_rule_admin, performance_settlement_admin, system_admin, audit_reader
-FROM pilot_directory_person
-WHERE department = $1
-    AND ($2::boolean IS NULL OR account_enabled = $2)
-    AND ($3::text = '' OR strpos(lower(code), lower($3)) > 0
-         OR strpos(lower(name), lower($3)) > 0)
-    AND CASE $4::text
+SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
+       p.performance_rule_admin, p.performance_settlement_admin, p.system_admin, p.audit_reader,
+       COALESCE(w.username, r.source_login, '') AS login,
+       COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials
+FROM pilot_directory_person p
+LEFT JOIN workbench_registration r ON r.provisioned_code = p.code
+LEFT JOIN workbench_password w ON w.account_code = p.code
+WHERE ((p.department = $1 AND (NOT COALESCE(r.managed_account, false) OR w.account_code IS NOT NULL))
+        OR ($2::boolean AND r.managed_account))
+    AND ($3::boolean IS NULL OR p.account_enabled = $3)
+    AND ($4::text = '' OR strpos(lower(p.code), lower($4)) > 0
+         OR strpos(lower(p.name), lower($4)) > 0
+         OR strpos(lower(COALESCE(w.username, r.source_login, '')), lower($4)) > 0)
+    AND CASE $5::text
         WHEN '' THEN true
-        WHEN 'communication' THEN communication_admin
-        WHEN 'performanceRules' THEN performance_rule_admin
-        WHEN 'settlement' THEN performance_settlement_admin
-        WHEN 'system' THEN system_admin
-        WHEN 'audit' THEN audit_reader
+        WHEN 'communication' THEN p.communication_admin
+        WHEN 'performanceRules' THEN p.performance_rule_admin
+        WHEN 'settlement' THEN p.performance_settlement_admin
+        WHEN 'system' THEN p.system_admin
+        WHEN 'audit' THEN p.audit_reader
         ELSE false
     END
-ORDER BY code LIMIT 13 OFFSET $5
+ORDER BY COALESCE($2::boolean AND r.managed_account, false) DESC, p.code
+LIMIT 13 OFFSET $6
 `
 
 type ListManagedAccountsParams struct {
 	Department string
+	AllowRtx   bool
 	Enabled    pgtype.Bool
 	Keyword    string
 	Role       string
@@ -243,6 +251,7 @@ type ListManagedAccountsParams struct {
 type ListManagedAccountsRow struct {
 	Code                       string
 	Name                       string
+	Department                 string
 	Job                        string
 	AccountEnabled             bool
 	AccountRevision            int32
@@ -251,11 +260,14 @@ type ListManagedAccountsRow struct {
 	PerformanceSettlementAdmin bool
 	SystemAdmin                bool
 	AuditReader                bool
+	Login                      string
+	NeedsCredentials           bool
 }
 
 func (q *Queries) ListManagedAccounts(ctx context.Context, arg ListManagedAccountsParams) ([]ListManagedAccountsRow, error) {
 	rows, err := q.db.Query(ctx, listManagedAccounts,
 		arg.Department,
+		arg.AllowRtx,
 		arg.Enabled,
 		arg.Keyword,
 		arg.Role,
@@ -271,6 +283,7 @@ func (q *Queries) ListManagedAccounts(ctx context.Context, arg ListManagedAccoun
 		if err := rows.Scan(
 			&i.Code,
 			&i.Name,
+			&i.Department,
 			&i.Job,
 			&i.AccountEnabled,
 			&i.AccountRevision,
@@ -279,6 +292,8 @@ func (q *Queries) ListManagedAccounts(ctx context.Context, arg ListManagedAccoun
 			&i.PerformanceSettlementAdmin,
 			&i.SystemAdmin,
 			&i.AuditReader,
+			&i.Login,
+			&i.NeedsCredentials,
 		); err != nil {
 			return nil, err
 		}
@@ -389,21 +404,29 @@ func (q *Queries) ListOperationAudit(ctx context.Context, arg ListOperationAudit
 }
 
 const lockManagedAccount = `-- name: LockManagedAccount :one
-SELECT code, name, job, account_enabled, account_revision, communication_admin,
-       performance_rule_admin, performance_settlement_admin, system_admin, audit_reader
-FROM pilot_directory_person
-WHERE department = $1 AND code = $2
-FOR UPDATE
+SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
+       p.performance_rule_admin, p.performance_settlement_admin, p.system_admin, p.audit_reader,
+       COALESCE(w.username, r.source_login, '') AS login,
+       COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials
+FROM pilot_directory_person p
+LEFT JOIN workbench_registration r ON r.provisioned_code = p.code
+LEFT JOIN workbench_password w ON w.account_code = p.code
+WHERE p.code = $1 AND
+    ((p.department = $2 AND (NOT COALESCE(r.managed_account, false) OR w.account_code IS NOT NULL))
+     OR ($3::boolean AND r.managed_account))
+FOR UPDATE OF p
 `
 
 type LockManagedAccountParams struct {
-	Department string
 	Code       string
+	Department string
+	AllowRtx   bool
 }
 
 type LockManagedAccountRow struct {
 	Code                       string
 	Name                       string
+	Department                 string
 	Job                        string
 	AccountEnabled             bool
 	AccountRevision            int32
@@ -412,14 +435,17 @@ type LockManagedAccountRow struct {
 	PerformanceSettlementAdmin bool
 	SystemAdmin                bool
 	AuditReader                bool
+	Login                      string
+	NeedsCredentials           bool
 }
 
 func (q *Queries) LockManagedAccount(ctx context.Context, arg LockManagedAccountParams) (LockManagedAccountRow, error) {
-	row := q.db.QueryRow(ctx, lockManagedAccount, arg.Department, arg.Code)
+	row := q.db.QueryRow(ctx, lockManagedAccount, arg.Code, arg.Department, arg.AllowRtx)
 	var i LockManagedAccountRow
 	err := row.Scan(
 		&i.Code,
 		&i.Name,
+		&i.Department,
 		&i.Job,
 		&i.AccountEnabled,
 		&i.AccountRevision,
@@ -428,6 +454,8 @@ func (q *Queries) LockManagedAccount(ctx context.Context, arg LockManagedAccount
 		&i.PerformanceSettlementAdmin,
 		&i.SystemAdmin,
 		&i.AuditReader,
+		&i.Login,
+		&i.NeedsCredentials,
 	)
 	return i, err
 }

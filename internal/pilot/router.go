@@ -62,7 +62,6 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 		r.Post("/api/login", s.formalSignIn)
 		r.Post("/api/login/captcha", s.issueCaptcha)
 		r.Post("/api/me/password", authAccount(s.changeFormalPassword))
-		r.Get("/api/admin/rtx-roster", auth(s.listRTXReview))
 	} else {
 		r.Post("/api/login", s.signIn(access))
 	}
