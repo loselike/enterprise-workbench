@@ -1,20 +1,26 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, BriefcaseBusiness, ChartNoAxesColumnIncreasing, ChevronRight, ClipboardList, Coins,
-  FileClock, FileUp, FolderOpen, Layers3, Megaphone, MessageSquare, Upload, UserRound, Wallet } from 'lucide-react';
-import { defaultPerformanceMonth, displayTime, errorText, money, type Client } from './api';
+import { ArrowRight, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, ChevronRight, ClipboardList, Coins,
+  FileClock, FileText, FileUp, FolderOpen, Layers3, Megaphone, MessageSquare, Upload, UserRound, Wallet } from 'lucide-react';
+import { displayTime, errorText, money, type Client } from './api';
 import type { Destination } from './main';
-import { Empty, Notice } from './ui';
+import { Notice, Tabs } from './ui';
 import type { CaseRow, Message, SharedFile } from './workspace-tools';
+import './home.css';
 
-type Read<T> = { data?: T; error?: string };
-type PerformanceSummary = { rows: unknown[]; totals: { recoveredCents: number; commissionCents: number } };
-type Link = { title: string; icon: typeof Wallet; color: string; destination: Destination };
+type Read<T> = { data?: T; error?: string; retry: () => void };
+type CaseSummary = { total: number };
+type PendingCases = { total: number; rows: CaseRow[] };
+type MonthSummary = { month: string; agentCount: number; recoveredCents: number; commissionCents: number };
+type PerformanceSummary = { trend: MonthSummary[] };
+type Icon = typeof Wallet;
+type Link = { title: string; icon: Icon; color: string; destination: Destination };
+type Navigate = (destination: Destination) => void;
 
 const modules = [
-  { title: '即时通讯', description: '部门会话 · 消息搜索', icon: MessageSquare, color: 'blue', destination: { module: 'messages' } },
-  { title: '文件共享', description: '部门文件 · 上传下载', icon: FolderOpen, color: 'teal', destination: { module: 'files' } },
-  { title: '案件管理', description: '案件导入 · 分案与追溯', icon: BriefcaseBusiness, color: 'gold', destination: { module: 'cases' } },
-  { title: '业绩管理', description: '回收比例 · 佣金样例', icon: ChartNoAxesColumnIncreasing, color: 'purple', destination: { module: 'performance' } },
+  { title: '即时通讯', description: '会话与通讯录', icon: MessageSquare, color: 'blue', destination: { module: 'messages' } },
+  { title: '文件共享', description: '目录与在线预览', icon: FolderOpen, color: 'teal', destination: { module: 'files' } },
+  { title: '案件管理', description: '导入、分案与追溯', icon: BriefcaseBusiness, color: 'gold', destination: { module: 'cases' } },
+  { title: '业绩管理', description: '回款与佣金结算', icon: ChartNoAxesColumnIncreasing, color: 'purple', destination: { module: 'performance' } },
 ] satisfies (Link & { description: string })[];
 
 const shortcuts = [
@@ -22,134 +28,189 @@ const shortcuts = [
   { title: '分案处理', icon: UserRound, color: 'blue', destination: { module: 'cases', view: 'cases-unassigned' } },
   { title: '委案批次', icon: Layers3, color: 'blue', destination: { module: 'cases', view: 'cases-batches' } },
   { title: '上传文件', icon: Upload, color: 'teal', destination: { module: 'files', view: 'files-upload' } },
-  { title: '佣金表', icon: Coins, color: 'gold', destination: { module: 'performance', view: 'performance-commission' } },
+  { title: '佣金表', icon: Coins, color: 'purple', destination: { module: 'performance', view: 'performance-commission' } },
   { title: '导入历史', icon: FileClock, color: 'purple', destination: { module: 'performance', view: 'performance-history' } },
 ] satisfies Link[];
 
-function useSummary<T>(client: Client, path: string): Read<T> {
-  const [read, setRead] = useState<Read<T>>({});
+const taskTabs = [{ id: 'department', text: '部门待分案' }, { id: 'personal', text: '我的待办' }] as const;
+const activityTabs = [
+  { id: 'messages', text: '部门消息' }, { id: 'files', text: '最近上传文件' }, { id: 'notices', text: '公司公告' },
+] as const;
+const pendingDestination = { module: 'cases', view: 'cases-unassigned' } satisfies Destination;
+const calendar = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric', weekday: 'long' });
+const countFormat = new Intl.NumberFormat('zh-CN');
+const monthPattern = /^(?:19\d{2}|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/;
+
+function useHomeData<T>(client: Client, path: string | null): Read<T> {
+  const [revision, setRevision] = useState(0);
+  const [result, setResult] = useState<{ path: string; revision: number; data?: T; error?: string }>();
   useEffect(() => {
+    if (!path) return;
     const controller = new AbortController();
     client.json<T>(path, { signal: controller.signal }).then(data => {
-      if (!controller.signal.aborted) setRead({ data });
+      if (!controller.signal.aborted) setResult({ path, revision, data });
     }).catch(cause => {
-      if (!controller.signal.aborted) setRead({ error: errorText(cause) });
+      if (!controller.signal.aborted) setResult({ path, revision, error: errorText(cause) });
     });
     return () => controller.abort();
-  }, [client, path]);
-  return read;
+  }, [client, path, revision]);
+
+  const current = result?.path === path && result?.revision === revision ? result : undefined;
+  return { data: current?.data, error: current?.error, retry: () => setRevision(value => value + 1) };
 }
 
-export default function Home({ client, name, department, navigate }: {
-  client: Client; name: string; department: string; navigate: (destination: Destination) => void;
+export default function Home({ client, name, department, month, onMonth, navigate }: {
+  client: Client; name: string; department: string; month: string; onMonth: (month: string) => void; navigate: Navigate;
 }) {
-  const messages = useSummary<Message[]>(client, '/messages');
-  const files = useSummary<SharedFile[]>(client, '/files');
-  const cases = useSummary<CaseRow[]>(client, '/cases');
-  const performance = useSummary<PerformanceSummary>(client,
-    '/performance?month=' + defaultPerformanceMonth + '&sort=recovery&page=1');
-  const pending = cases.data?.filter(row => !row.assignee);
-  const recentMessages = messages.data?.slice(-3).reverse() ?? [];
-  const recentFiles = files.data?.slice(0, 3) ?? [];
-  const recovered = performance.data?.rows.length ? money(performance.data.totals.recoveredCents) : '暂无';
-  const commission = performance.data?.rows.length ? money(performance.data.totals.commissionCents) : '暂无';
+  const cases = useHomeData<CaseSummary>(client, '/cases/assignment-workspace');
+  const pending = useHomeData<PendingCases>(client, '/cases/workspace?ownership=unassigned');
+  const validMonth = monthPattern.test(month);
+  const performance = useHomeData<PerformanceSummary>(client, validMonth ? '/performance/overview?sort=recovery&month=' + month : null);
+  const selected = performance.data?.trend.find(row => row.month === month);
+  const recovery = selected?.agentCount ? money(selected.recoveredCents) : undefined;
+  const commission = selected?.agentCount ? money(selected.commissionCents) : undefined;
+  const monthlyFallback = !validMonth ? '请选择数据月' : performance.data ? '暂无数据' : undefined;
+
+  function open(destination: Destination) {
+    navigate(destination.module === 'performance' && validMonth ? { ...destination, month } : destination);
+  }
 
   return <div className="dashboard">
-    <section className="dashboard-welcome">
-      <div><h2>你好，{name}</h2><p>{department} <span aria-hidden="true">·</span> 企业综合协同工作台</p></div>
+    <section className="dashboard-welcome" aria-labelledby="home-welcome">
+      <div>
+        <p className="dashboard-date"><CalendarDays size={15} aria-hidden="true" />{calendar.format(new Date())}</p>
+        <h2 id="home-welcome">你好，{name}</h2>
+        <p className="dashboard-department">{department}</p>
+      </div>
     </section>
+
+    <section className="surface dashboard-panel dashboard-overview" aria-labelledby="home-overview">
+      <header className="section-header">
+        <h2 id="home-overview">业务概览</h2>
+        <label className="inline-field dashboard-month push-end">业绩数据月
+          <input type="month" min="1900-01" max="9999-12" value={month} onChange={event => onMonth(event.target.value)} />
+        </label>
+      </header>
+      <div className="dashboard-stats">
+        <Metric icon={BriefcaseBusiness} label="案件总数" color="blue" value={cases.data?.total} error={cases.error}
+          scope="当前部门" choose={() => open({ module: 'cases' })} />
+        <Metric icon={ClipboardList} label="待分案" color="gold" value={pending.data?.total} error={pending.error}
+          scope="当前部门" choose={() => open(pendingDestination)} />
+        <Metric icon={Wallet} label="回收金额" color="teal" value={recovery ?? monthlyFallback} error={performance.error}
+          scope="所选数据月 · 部门合计" choose={() => open({ module: 'performance' })} />
+        <Metric icon={Coins} label="佣金样例" color="purple" value={commission ?? monthlyFallback} error={performance.error}
+          scope="所选数据月 · 部门合计" choose={() => open({ module: 'performance', view: 'performance-commission' })} />
+      </div>
+      {(cases.error || performance.error) && <div className="dashboard-overview-feedback">
+        {cases.error && <PanelError message={'案件总数：' + cases.error} retry={cases.retry} />}
+        {performance.error && <PanelError message={'月度业绩：' + performance.error} retry={performance.retry} />}
+      </div>}
+    </section>
+
     <nav aria-label="四大业务模块快捷入口" className="dashboard-modules">
-      {modules.map(({ title, description, icon: Icon, color, destination }) => <button className="surface dashboard-module" key={title}
-        onClick={() => navigate(destination)}>
-        <span className={'dashboard-icon ' + color}><Icon size={23} aria-hidden="true" /></span>
+      {modules.map(({ title, description, icon: Icon, color, destination }) => <button className="surface dashboard-module" key={title} onClick={() => open(destination)}>
+        <span className={'dashboard-icon ' + color}><Icon size={20} aria-hidden="true" /></span>
         <span className="dashboard-action-copy"><strong>{title}</strong><small>{description}</small></span>
-        <ChevronRight size={17} className="dashboard-arrow" aria-hidden="true" />
+        <ChevronRight size={16} className="dashboard-arrow" aria-hidden="true" />
       </button>)}
     </nav>
+
     <div className="dashboard-columns">
-      <section className="surface dashboard-panel" aria-labelledby="home-todos">
-        <header className="section-header"><h2 id="home-todos">我的待办</h2></header>
-        <p className="dashboard-status"><ClipboardList size={17} aria-hidden="true" />个人待办待接入</p>
-        <div className="dashboard-subhead"><h3>部门待分案</h3>
-          <button className="text-button" onClick={() => navigate({ module: 'cases', view: 'cases-unassigned' })}>
-            查看案件 <ArrowRight size={14} aria-hidden="true" />
-          </button>
-        </div>
-        {cases.error && <div className="pane-inset"><Notice>{cases.error}</Notice></div>}
-        {!cases.error && !pending && <p className="dashboard-status">正在读取案件…</p>}
-        {pending?.length === 0 && <p className="dashboard-status">已载入案件中暂无待分案记录。</p>}
-        <ul className="dashboard-activity">{pending?.slice(0, 3).map(row => <li key={row.id}>
-          <button onClick={() => navigate({ module: 'cases', item: row.id })}>
-            <span className="result-icon"><BriefcaseBusiness size={15} aria-hidden="true" /></span>
-            <span className="dashboard-action-copy"><strong>{row.sourceId}</strong><small>{row.batch}</small></span>
-            <span className="pill amber">未分配</span>
-          </button>
-        </li>)}</ul>
-      </section>
-      <section className="surface dashboard-panel" aria-label="业务概览">
-        <header className="section-header"><h2>业务概览</h2><span className="overview-period">{defaultPerformanceMonth} · 业绩第 1 页</span></header>
-        <div className="dashboard-stats">
-          <Summary icon={BriefcaseBusiness} label="已载入案件" color="gold"
-            value={cases.data?.length} error={cases.error} scope="当前部门" onClick={() => navigate({ module: 'cases' })} />
-          <Summary icon={Wallet} label="回收金额" color="blue" value={performance.data ? recovered : undefined}
-            error={performance.error} scope="当前页合计" onClick={() => navigate({ module: 'performance' })} />
-          <Summary icon={Coins} label="佣金样例" color="purple" value={performance.data ? commission : undefined}
-            error={performance.error} scope="当前页合计" onClick={() => navigate({ module: 'performance', view: 'performance-commission' })} />
-        </div>
-      </section>
-      <section className="surface dashboard-panel" aria-labelledby="home-shortcuts">
-        <header className="section-header"><h2 id="home-shortcuts">快捷操作</h2></header>
-        <div className="dashboard-actions">
-          {shortcuts.map(({ title, icon: Icon, color, destination }) => <button key={title} onClick={() => navigate(destination)}>
-            <span className={'dashboard-icon ' + color}><Icon size={21} aria-hidden="true" /></span>
-            <strong>{title}</strong>
-          </button>)}
-        </div>
-      </section>
-      <section className="surface dashboard-panel" aria-labelledby="home-notices">
-        <header className="section-header"><h2 id="home-notices">公司公告</h2></header>
-        <p className="dashboard-status"><Megaphone size={17} aria-hidden="true" />公司公告待接入</p>
-        <div className="dashboard-subhead"><h3>近期部门消息</h3>
-          <button className="text-button" onClick={() => navigate({ module: 'messages' })}>进入会话 <ArrowRight size={14} aria-hidden="true" /></button>
-        </div>
-        <ActivityState error={messages.error} pending={!messages.data} empty={recentMessages.length === 0} vacant="暂无部门消息" />
-        <ul className="dashboard-activity">{recentMessages.map(row => <li key={row.id}>
-          <button onClick={() => navigate({ module: 'messages', item: String(row.id) })}>
-            <span className="avatar dashboard-avatar" aria-hidden="true">{row.sender.slice(-2)}</span>
-            <span className="dashboard-action-copy"><strong>{row.body}</strong><small>{row.sender}</small></span>
-            <time dateTime={row.createdAt}>{displayTime(row.createdAt)}</time>
-          </button>
-        </li>)}</ul>
-      </section>
-      {recentFiles.length > 0 && <section className="surface dashboard-panel dashboard-files" aria-labelledby="latest-files">
-        <header className="section-header"><h2 id="latest-files">最近上传文件</h2>
-          <button className="text-button push-end" onClick={() => navigate({ module: 'files' })}>浏览文件 <ArrowRight size={14} /></button>
-        </header>
-        <ul className="dashboard-activity">{recentFiles.map(row => <li key={row.id}>
-          <button onClick={() => navigate({ module: 'files', item: row.id })}>
-            <span className="result-icon"><FolderOpen size={16} aria-hidden="true" /></span>
-            <span className="dashboard-action-copy"><strong>{row.name}</strong><small>{row.uploader}</small></span>
-            <time dateTime={row.createdAt}>{displayTime(row.createdAt)}</time>
-          </button>
-        </li>)}</ul>
-      </section>}
+      <div className="dashboard-stack">
+        <TaskPanel pending={pending} navigate={open} />
+        <section className="surface dashboard-panel" aria-labelledby="home-shortcuts">
+          <header className="section-header"><h2 id="home-shortcuts">快捷操作</h2></header>
+          <div className="dashboard-actions">
+            {shortcuts.map(({ title, icon: Icon, color, destination }) => <button key={title} onClick={() => open(destination)}>
+              <span className={'dashboard-icon ' + color}><Icon size={17} aria-hidden="true" /></span>
+              <span>{title}</span>
+            </button>)}
+          </div>
+        </section>
+      </div>
+      <ActivityPanel client={client} navigate={open} />
     </div>
   </div>;
 }
 
-function Summary({ icon: Icon, label, value, scope, color, error, onClick }: {
-  icon: typeof Wallet; label: string; value?: string | number; scope: string; color: string; error?: string; onClick: () => void;
+function Metric({ icon: Icon, label, value, scope, color, error, choose }: {
+  icon: Icon; label: string; value?: string | number; scope: string; color: string; error?: string; choose: () => void;
 }) {
-  return <button className="dashboard-stat" onClick={onClick}>
+  const text = typeof value === 'number' ? countFormat.format(value) : value;
+  return <button className="dashboard-stat" type="button" onClick={choose}>
     <span className="dashboard-stat-top"><span className={'dashboard-icon ' + color}><Icon size={15} aria-hidden="true" /></span>
-      <span>{label}</span></span>
-    <strong>{error ? '读取失败' : value ?? '读取中…'}</strong>
+      <span>{label}</span><ChevronRight className="dashboard-arrow" size={15} aria-hidden="true" /></span>
+    <strong className={error || !text || text === '暂无数据' || text === '请选择数据月' ? 'dashboard-metric-state' : undefined}>
+      {error ? '读取失败' : text ?? '读取中…'}</strong>
     <small>{scope}</small>
   </button>;
 }
 
-function ActivityState({ pending, error, empty, vacant }: { pending: boolean; error?: string; empty: boolean; vacant: string }) {
-  if (error) return <div className="pane-inset"><Notice>{error}</Notice></div>;
-  if (pending) return <p className="dashboard-status">正在读取…</p>;
-  return empty ? <Empty>{vacant}</Empty> : null;
+function TaskPanel({ pending, navigate }: { pending: Read<PendingCases>; navigate: Navigate }) {
+  const [tab, setTab] = useState<typeof taskTabs[number]['id']>('department');
+  const rows = pending.data?.rows.slice(0, 3) ?? [];
+  return <section className="surface dashboard-panel" aria-labelledby="home-tasks">
+    <header className="section-header"><h2 id="home-tasks">待处理</h2>
+      {tab === 'department' && <PanelLink label="进入分案队列" choose={() => navigate(pendingDestination)} />}
+    </header>
+    <div className="dashboard-tabs"><Tabs items={taskTabs} value={tab} onChange={setTab} label="待处理视图" /></div>
+    {tab === 'personal' ? <div className="dashboard-panel-state" role="region" aria-label="我的待办"><State icon={ClipboardList}>个人待办待接入</State></div>
+      : <div className="dashboard-panel-state" role="region" aria-label="部门待分案">
+        {pending.error ? <PanelError message={pending.error} retry={pending.retry} />
+          : !pending.data ? <State icon={ClipboardList}>正在读取待分案案件…</State>
+            : rows.length === 0 ? <State icon={ClipboardList}>当前部门暂无待分案案件</State>
+              : <ul className="dashboard-activity">{rows.map(row => <li key={row.id}>
+                <button onClick={() => navigate({ ...pendingDestination, item: row.id })}>
+                  <span className="dashboard-icon gold"><BriefcaseBusiness size={15} aria-hidden="true" /></span>
+                  <span className="dashboard-action-copy"><strong>{row.sourceId}</strong><small>{row.batch}</small></span>
+                  <span className="pill amber">待分案</span><ChevronRight size={15} className="dashboard-arrow" aria-hidden="true" />
+                </button>
+              </li>)}</ul>}
+      </div>}
+  </section>;
+}
+
+function ActivityPanel({ client, navigate }: { client: Client; navigate: Navigate }) {
+  const [tab, setTab] = useState<typeof activityTabs[number]['id']>('messages');
+  const messages = useHomeData<Message[]>(client, '/messages?limit=4');
+  const files = useHomeData<SharedFile[]>(client, tab === 'files' ? '/files?limit=4' : null);
+  const rows = tab === 'files' ? files.data?.map(row => ({
+    id: row.id, title: row.name, subtitle: row.uploader, createdAt: row.createdAt, icon: FileText,
+  })) : messages.data?.slice().reverse().map(row => ({
+    id: String(row.id), title: row.body, subtitle: row.sender, createdAt: row.createdAt, icon: MessageSquare,
+  }));
+  const state = tab === 'files' ? files : messages;
+
+  return <section className="surface dashboard-panel" aria-labelledby="home-activity">
+    <header className="section-header"><h2 id="home-activity">工作动态</h2>
+      {tab === 'messages' && <PanelLink label="进入会话" choose={() => navigate({ module: 'messages' })} />}
+      {tab === 'files' && <PanelLink label="浏览文件" choose={() => navigate({ module: 'files' })} />}
+    </header>
+    <div className="dashboard-tabs"><Tabs items={activityTabs} value={tab} onChange={setTab} label="工作动态视图" /></div>
+    <div className="dashboard-panel-state" role="region" aria-label={activityTabs.find(item => item.id === tab)?.text}>
+      {tab === 'notices' ? <State icon={Megaphone}>公司公告待接入</State>
+        : state.error ? <PanelError message={state.error} retry={state.retry} />
+          : !rows ? <State icon={tab === 'files' ? FileText : MessageSquare}>正在读取…</State>
+            : rows.length === 0 ? <State icon={tab === 'files' ? FileText : MessageSquare}>{tab === 'files' ? '暂无部门上传文件' : '暂无部门消息'}</State>
+              : <ul className="dashboard-activity">{rows.map(({ id, title, subtitle, icon: Icon, createdAt }) => <li key={id}>
+                <button onClick={() => navigate({ module: tab, item: id })}>
+                  <span className={'dashboard-icon ' + (tab === 'files' ? 'teal' : 'blue')}><Icon size={15} aria-hidden="true" /></span>
+                  <span className="dashboard-action-copy"><strong title={title}>{title}</strong><small>{subtitle}</small></span>
+                  <time dateTime={createdAt}>{displayTime(createdAt)}</time><ChevronRight size={15} className="dashboard-arrow" aria-hidden="true" />
+                </button>
+              </li>)}</ul>}
+    </div>
+  </section>;
+}
+
+function PanelLink({ label, choose }: { label: string; choose: () => void }) {
+  return <button className="text-button push-end" onClick={choose}>{label}<ArrowRight size={15} aria-hidden="true" /></button>;
+}
+
+function PanelError({ message, retry }: { message: string; retry: () => void }) {
+  return <Notice>{message} <button className="text-button" onClick={retry}>重试</button></Notice>;
+}
+
+function State({ icon: Icon, children }: { icon: Icon; children: string }) {
+  return <p className="dashboard-status" role="status"><Icon size={17} aria-hidden="true" />{children}</p>;
 }

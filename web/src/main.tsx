@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import { Bell, BriefcaseBusiness, ChartNoAxesColumnIncreasing, ChevronDown, ChevronRight, FolderOpen, House, Layers3,
   LogOut, MessageSquare, Search, Settings } from 'lucide-react';
-import { ApiError, createClient, errorText, type Client } from './api';
+import { ApiError, createClient, defaultPerformanceMonth, errorText, type Client } from './api';
 import { WorkspaceSearch, WorkspaceUpdates } from './workspace-tools';
 import { Empty, Notice } from './ui';
 import './styles.css';
@@ -29,7 +29,7 @@ export const navigation = [
 ] as const;
 export type Module = typeof navigation[number]['key'];
 export type WorkbenchView = 'files-upload' | 'cases-import' | 'cases-unassigned' | 'cases-batches' | 'performance-commission' | 'performance-history';
-export type Destination = { module: Module | 'home'; item?: string; view?: WorkbenchView };
+export type Destination = { module: Module | 'home'; item?: string; view?: WorkbenchView; month?: string };
 type AppDestination = Omit<Destination, 'module'> & { module: Destination['module'] | 'admin' };
 
 export function departmentName(department: string) {
@@ -45,6 +45,7 @@ function App() {
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState('');
   const [destination, setDestination] = useState<AppDestination & { revision?: number }>({ module: 'home' });
+  const [homeMonth, setHomeMonth] = useState(defaultPerformanceMonth);
   const [dialog, setDialog] = useState<'search' | 'updates' | null>(null);
 
   useEffect(() => {
@@ -86,7 +87,7 @@ function App() {
     </Empty> : <Empty loading>正在确认登录状态…</Empty>}
   </main>;
   if (!session) return <Login onLogin={next => {
-    setDestination({ module: 'home' }); setDialog(null); setSignOutError(''); setSession(next);
+    setDestination({ module: 'home' }); setHomeMonth(defaultPerformanceMonth); setDialog(null); setSignOutError(''); setSession(next);
   }} onUnauthorized={rejected => setSession(current => current?.client === rejected ? null : current)} />;
 
   const { identity, client } = session;
@@ -162,11 +163,11 @@ function App() {
       <main className="main">
         <div className={module === 'home' || module === 'messages' ? 'page-heading sr-only' : 'page-heading'}><h1>{title}</h1></div>
         <Suspense fallback={<Empty loading>正在加载模块…</Empty>} key={destination.revision}>
-          {module === 'home' && <Home client={client} name={identity.name} department={department} navigate={navigate} />}
+          {module === 'home' && <Home client={client} name={identity.name} department={department} month={homeMonth} onMonth={setHomeMonth} navigate={navigate} />}
           {module === 'messages' && <Messaging client={client} identity={identity.name} department={department} target={destination.item} />}
           {module === 'files' && <Files client={client} department={department} target={destination.item} startUpload={destination.view === 'files-upload'} />}
           {module === 'cases' && <Casework client={client} department={identity.department} target={destination.item} initialView={destination.view} />}
-          {module === 'performance' && <Performance client={client} department={department} initialView={destination.view} />}
+          {module === 'performance' && <Performance client={client} department={department} initialView={destination.view} initialMonth={destination.month} />}
           {module === 'admin' && <Administration client={client} department={department} systemAdmin={identity.systemAdmin} auditReader={identity.auditReader} />}
         </Suspense>
       </main>

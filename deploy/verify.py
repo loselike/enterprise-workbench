@@ -122,6 +122,19 @@ assert scoped["total"] == 1 and scoped["rows"][0]["system"] == "CCDS"
 assert request(workspace + fixture_filters, token_b) == {"rows": [], "total": 0, "page": 1}
 assert request(workspace + "?q=DEMO-SERIAL-A&ownership=unassigned", token_a)["rows"] == []
 assert request(workspace + "?batch=DEMO-BATCH", token_a)["rows"] == []
+for department_token in (token_a, token_b):
+    full_cases = request(workspace, department_token)
+    pending_cases = request(workspace + "?ownership=unassigned", department_token)
+    stats = request("/api/cases/assignment-workspace", department_token)
+    assert stats["total"] == full_cases["total"] and stats["pending"] == pending_cases["total"]
+    assert all(row["assignee"] is None for row in pending_cases["rows"])
+    for path, newest in (("/api/messages", -1), ("/api/files", 0)):
+        all_recent = request(path, department_token)
+        latest = request(path + "?limit=1", department_token)
+        assert latest == ([all_recent[newest]] if all_recent else [])
+        request(path + "?limit=0", department_token, expected=400)
+        request(path + "?limit=101", department_token, expected=400)
+        request(path + "?limit=4", expected=401)
 request(workspace + "?sort=unexpected", token_a, expected=400)
 request(workspace + "?size=0", token_a, expected=400)
 request(workspace + "?page=2147483648", token_a, expected=400)
@@ -529,6 +542,9 @@ if "--write" in sys.argv:
     all_rows = first["rows"] + second["rows"] + last["rows"]
     assert [row["serial"] for row in all_rows] == [f"{prefix}-SERIAL-{i:03d}" for i in range(100, -1, -1)]
     assert request(paged, token_b)["total"] == 0
+    home_cases = request("/api/cases/assignment-workspace", token_a)
+    home_pending = request(workspace + "?ownership=unassigned", token_a)
+    assert home_cases["total"] >= 101 and home_pending["total"] >= 101 and len(home_pending["rows"]) == 12
     print("通过：案件高级筛选、来源和归属选项隔离、101 条案件的服务端排序与翻页")
 
     def item(row, assignee="DEMO-AGENT-1"):
