@@ -6,10 +6,11 @@ import type { WorkbenchView } from './main';
 import type { CaseRow } from './workspace-tools';
 import CaseList from './modules/cases/case-list';
 import CaseDetail from './modules/cases/case-detail';
+import AssignmentWorkspace from './modules/cases/assignment-workspace';
 
 type Preview = { line: number; id: string; serial: string; error?: string };
 
-const tabs = [{ id: 'cases', text: '案件列表' }, { id: 'batches', text: '委案批次' }, { id: 'import', text: '导入中心' }] as const;
+const tabs = [{ id: 'cases', text: '案件列表' }, { id: 'assignment', text: '分案管理' }, { id: 'batches', text: '委案批次' }, { id: 'import', text: '导入中心' }] as const;
 type Tab = typeof tabs[number]['id'];
 
 export default function Casework({ client, department, target, initialView }: {
@@ -50,6 +51,8 @@ export default function Casework({ client, department, target, initialView }: {
           close={closeDetail} onAssignment={() => setRevision(value => value + 1)} />}
       </div>
     </div>
+    {tab === 'assignment' && <AssignmentWorkspace client={client} revision={revision} changed={() => setRevision(value => value + 1)}
+      openCase={id => { selectCase(id); setTab('cases'); }} />}
     {tab === 'batches' && <Batches client={client} openBatch={openBatch} />}
     {tab === 'import' && <ImportPanel client={client} onImported={() => {
       setEntry(previous => ({ key: previous.key + 1, batch: '', unassigned: false }));
