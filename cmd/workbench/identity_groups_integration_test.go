@@ -47,6 +47,7 @@ func TestRTXGroups(t *testing.T) {
 	const memberA = "96541001"
 	const memberB = "96541002"
 	const outsider = "96541003"
+	const pendingSource = "96541004"
 	const deptA = "导入测试甲部"
 	const deptB = "导入测试乙部"
 	const tag = "合成跨部门协作群"
@@ -59,7 +60,7 @@ func TestRTXGroups(t *testing.T) {
 			exec("DELETE FROM pilot_message WHERE department=$1", storage)
 		}
 		exec("DELETE FROM pilot_chat_group WHERE rtx_source_id=ANY($1)", []string{groupSource, inconsistentSource})
-		exec("DELETE FROM workbench_registration WHERE source_id=ANY($1)", ids)
+		exec("DELETE FROM workbench_registration WHERE source_id=ANY($1)", append(ids, pendingSource))
 		exec("DELETE FROM pilot_audit WHERE department=ANY($1)", []string{deptA, deptB})
 		exec("DELETE FROM pilot_directory_person WHERE code=ANY($1)", codes)
 		exec("DELETE FROM workbench_department WHERE id=ANY($1)", []string{deptA, deptB})
@@ -131,7 +132,7 @@ func TestRTXGroups(t *testing.T) {
 	exec("UPDATE pilot_directory_person SET chat_download=true WHERE code=$1", codes[1])
 
 	const origin = "https://workbench.test"
-	app, err := pilot.NewFormalRouter(db, fstest.MapFS{}, origin, bytes.Repeat([]byte{9}, 32))
+	app, err := pilot.NewFormalRouter(db, fstest.MapFS{}, origin, bytes.Repeat([]byte{9}, 32), codes[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,9 @@ func TestRTXGroups(t *testing.T) {
 		req := httptest.NewRequest(method, origin+path, bytes.NewReader(body))
 		req.Header.Set("Origin", origin)
 		req.Header.Set("Content-Type", media)
-		req.AddCookie(cookie)
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
 		result := httptest.NewRecorder()
 		app.ServeHTTP(result, req)
 		if result.Code != expected {
@@ -218,6 +221,39 @@ func TestRTXGroups(t *testing.T) {
 	exec("UPDATE pilot_directory_person SET account_enabled=false WHERE code=$1", codes[1])
 	call("GET", groupPath, "", nil, cookies[1], 401)
 
+	const rosterPath = "/api/admin/rtx-roster"
+	exec("INSERT INTO workbench_registration(source_id,source_login,display_name) VALUES ($1,'pending.synthetic','待开通测试姓名')", pendingSource)
+	groupDraft(fmt.Sprintf(groupFields, inconsistentSource, "待开通测试群", fmt.Sprintf("%q,%q", pendingSource, memberA)))
+	if err := importRTXGroups(ctx, db, draftPath); err != nil {
+		t.Fatal(err)
+	}
+	call("GET", rosterPath, "", nil, nil, 401)
+	call("GET", rosterPath, "", nil, cookies[2], 403)
+	exec("UPDATE pilot_directory_person SET system_admin=true WHERE code=ANY($1)", []string{codes[0], codes[2]})
+	call("GET", rosterPath, "", nil, cookies[2], 403)
+	review := call("GET", rosterPath, "", nil, cookies[0], 200)
+	var payload struct {
+		People []struct {
+			ID, DisplayName string
+			Pending         bool
+		}
+		Groups []struct {
+			ID      string
+			Members []string
+		}
+	}
+	if err := json.Unmarshal(review.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Groups) != 1 || payload.Groups[0].ID != inconsistentSource || len(payload.Groups[0].Members) != 2 ||
+		len(payload.People) != 2 || !payload.People[1].Pending || payload.People[1].ID != pendingSource ||
+		payload.People[1].DisplayName != "待开通测试姓名" || review.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("review did not return the pending roster and its group membership safely")
+	}
+	me := call("GET", "/api/me", "", nil, cookies[0], 200)
+	if !strings.Contains(me.Body.String(), `"rtxReviewer":true`) {
+		t.Fatal("the appointed roster reviewer cannot see the review entry")
+	}
 	const demoToken = "synthetic-demo-access-token"
 	demo := pilot.NewRouter(db, cases.DemoAccess{TeamAToken: demoToken}, fstest.MapFS{})
 	req := httptest.NewRequest("GET", origin+groupPath, nil)

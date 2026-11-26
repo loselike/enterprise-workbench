@@ -5,6 +5,7 @@
 .admin-role-choice { display: flex; gap: 8px; align-items: start; padding-block: 5px; }
 .admin-role-choice input { margin-top: 3px; }
 .admin-role-choice small { display: block; color: var(--quiet); margin-top: 2px; }
+.admin-rtx-groups { max-width: 430px; white-space: normal; }
 .admin-target { min-width: 140px; max-width: 280px; overflow-wrap: anywhere; }
 
 .admin-filters { gap: 8px 12px; }

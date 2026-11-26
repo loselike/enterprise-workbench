@@ -14,8 +14,9 @@ import (
 )
 
 type service struct {
-	db     *pgxpool.Pool
-	formal *formalAuth
+	db              *pgxpool.Pool
+	formal          *formalAuth
+	rtxReviewerCode string
 }
 
 type action func(http.ResponseWriter, *http.Request, cases.Identity)
@@ -24,12 +25,12 @@ func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS) http.Handle
 	return newRouter(service{db: db}, access, web)
 }
 
-func NewFormalRouter(db *pgxpool.Pool, web fs.FS, origin string, key []byte) (http.Handler, error) {
+func NewFormalRouter(db *pgxpool.Pool, web fs.FS, origin string, key []byte, rtxReviewerCode string) (http.Handler, error) {
 	formal, err := newFormalAuth(origin, key)
 	if err != nil {
 		return nil, err
 	}
-	return newRouter(service{db: db, formal: formal}, cases.DemoAccess{}, web), nil
+	return newRouter(service{db: db, formal: formal, rtxReviewerCode: rtxReviewerCode}, cases.DemoAccess{}, web), nil
 }
 
 func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
@@ -61,6 +62,7 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 		r.Post("/api/login", s.formalSignIn)
 		r.Post("/api/login/captcha", s.issueCaptcha)
 		r.Post("/api/me/password", authAccount(s.changeFormalPassword))
+		r.Get("/api/admin/rtx-roster", auth(s.listRTXReview))
 	} else {
 		r.Post("/api/login", s.signIn(access))
 	}
@@ -76,7 +78,7 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Post("/api/admin/login-logs/export", auth(s.exportAudit(loginLog)))
 	r.Get("/api/me", authAccount(func(w http.ResponseWriter, req *http.Request, user cases.Identity) {
 		mustChangePassword, _ := req.Context().Value(mustChangePasswordKey{}).(bool)
-		replyIdentity(w, user, accountAccess(req.Context()), s.formal != nil, mustChangePassword)
+		s.replyIdentity(w, user, accountAccess(req.Context()), mustChangePassword)
 	}))
 	r.Get("/api/messages", auth(s.messages))
 	r.Post("/api/messages", auth(s.sendMessage))

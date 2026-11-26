@@ -32,14 +32,15 @@ func rejectSignIn(w http.ResponseWriter) {
 	failure(w, http.StatusUnauthorized, "请使用有效的试运行访问码")
 }
 
-func replyIdentity(w http.ResponseWriter, user cases.Identity, account store.AccountAccessRow, formal, mustChangePassword bool) {
+func (s service) replyIdentity(w http.ResponseWriter, user cases.Identity, account store.AccountAccessRow, mustChangePassword bool) {
 	reply(w, http.StatusOK, struct {
 		cases.Identity
 		SystemAdmin        bool `json:"systemAdmin"`
 		AuditReader        bool `json:"auditReader"`
 		Formal             bool `json:"formal"`
 		MustChangePassword bool `json:"mustChangePassword"`
-	}{user, account.SystemAdmin, account.AuditReader, formal, mustChangePassword})
+		RTXReviewer        bool `json:"rtxReviewer,omitempty"`
+	}{user, account.SystemAdmin, account.AuditReader, s.formal != nil, mustChangePassword, s.canReviewRTX(account)})
 }
 
 func (s service) authorized(access cases.DemoAccess, handler action, allowPasswordChangeSession bool) http.HandlerFunc {
@@ -138,7 +139,7 @@ func (s service) signIn(access cases.DemoAccess) http.HandlerFunc {
 			return
 		}
 		writeBrowserSession(w, secret, expires, int(browserSessionTTL.Seconds()), false)
-		replyIdentity(w, user, account, false, false)
+		s.replyIdentity(w, user, account, false)
 	}
 }
 
