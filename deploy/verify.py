@@ -40,6 +40,19 @@ assert request("/api/cases/case-a/trace", token_a)["batch"]["sourceBatchCode"] =
 request("/api/cases/case-a/trace", token_b, expected=404)
 assert request("/api/cases?q=DEMO-SERIAL-A", token_a)[0]["id"] == "case-a"
 assert request("/api/cases?q=DEMO-SERIAL-A", token_b) == []
+workspace = "/api/cases/workspace"
+request(workspace, expected=401)
+request(workspace + "/options", expected=401)
+fixture_filters = "?q=DEMO-SERIAL-A&batch=demo-batch-a&system=CCDS&ownership=assigned"
+scoped = request(workspace + fixture_filters, token_a)
+assert scoped["total"] == 1 and scoped["rows"][0]["system"] == "CCDS"
+assert request(workspace + fixture_filters, token_b) == {"rows": [], "total": 0, "page": 1}
+assert request(workspace + "?q=DEMO-SERIAL-A&ownership=unassigned", token_a)["rows"] == []
+assert request(workspace + "?batch=DEMO-BATCH", token_a)["rows"] == []
+request(workspace + "?sort=unexpected", token_a, expected=400)
+request(workspace + "?size=0", token_a, expected=400)
+request(workspace + "?page=2147483648", token_a, expected=400)
+
 recovery = request("/api/performance?month=2026-10&sort=recovery", token_a)
 weight = request("/api/performance?month=2026-10&sort=weight", token_a)
 assert recovery["rows"][0]["agent"] == "DEMO-AGENT-1"
@@ -114,6 +127,42 @@ if "--write" in sys.argv:
     assert trace["case"]["currentAssignee"] == "DEMO-AGENT-2"
     assert trace["assignments"][0]["sourceTaskId"] == task["taskId"]
     request(url + "/assignments", token_a, {"assignee": "DEMO-AGENT-2"}, 409)
+    imported = request(workspace + "?batch=" + result["batch"] + "&system=PILOT&assignee=DEMO-AGENT-2", token_a)
+    assert imported["total"] == 1 and imported["rows"][0]["id"] == case["id"]
+    assert "PILOT" in request(workspace + "/options", token_a)["systems"]
+    assert "DEMO-AGENT-2" not in request(workspace + "/options", token_b)["assignees"]
+
+    prefix = "DEMO-PAGE-" + uuid.uuid4().hex[:8].upper()
+    for first, count in ((0, 60), (60, 41)):
+        rows = [("原案件ID", "个案序列号")] + [
+            (f"{prefix}-CASE-{i:03d}", f"{prefix}-SERIAL-{i:03d}") for i in range(first, first + count)
+        ]
+        sheet = '<?xml version="1.0" encoding="UTF-8"?>' + (
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+            + "".join(
+                f'<row r="{n}"><c r="A{n}" t="inlineStr"><is><t>{ident}</t></is></c>'
+                f'<c r="B{n}" t="inlineStr"><is><t>{serial}</t></is></c></row>'
+                for n, (ident, serial) in enumerate(rows, start=1)
+            ) + "</sheetData></worksheet>"
+        )
+        output = io.BytesIO()
+        with ZipFile(io.BytesIO(template)) as source, ZipFile(output, "w", ZIP_DEFLATED) as target:
+            for name in source.namelist():
+                target.writestr(name, sheet.encode() if name == "xl/worksheets/sheet1.xml" else source.read(name))
+        assert request("/api/cases/imports", token_a, output.getvalue(), 201)["count"] == count
+
+    paged = workspace + "?q=" + prefix + "&size=48&sort=serial&direction=desc"
+    first = request(paged, token_a)
+    second = request(paged + "&page=2", token_a)
+    last = request(paged + "&page=9999", token_a)
+    assert all(page["total"] == 101 for page in (first, second, last))
+    assert [len(page["rows"]) for page in (first, second, last)] == [48, 48, 5]
+    assert last["page"] == 3
+    all_rows = first["rows"] + second["rows"] + last["rows"]
+    assert [row["serial"] for row in all_rows] == [f"{prefix}-SERIAL-{i:03d}" for i in range(100, -1, -1)]
+    assert request(paged, token_b)["total"] == 0
+    print("通过：案件高级筛选、来源和归属选项隔离、101 条案件的服务端排序与翻页")
+
     boundary = "verify-" + uuid.uuid4().hex
     private = "私聊隔离验收 " + uuid.uuid4().hex
     payload = (
