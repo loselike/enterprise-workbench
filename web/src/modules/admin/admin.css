@@ -8,6 +8,11 @@
 .admin-rtx-groups { max-width: 430px; white-space: normal; }
 .admin-target { min-width: 140px; max-width: 280px; overflow-wrap: anywhere; }
 
+.account-status-filters { display: flex; flex-wrap: wrap; gap: 5px; }
+.account-status-filters button[aria-pressed=true] { border-color: var(--primary); background: var(--tint); color: var(--primary); }
+.admin-account-table { min-width: 720px; }
+.admin-account-name { display: block; max-width: 24ch; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.admin-account-table td:nth-child(3), .admin-account-table td:nth-child(4) { max-width: 19ch; overflow: hidden; text-overflow: ellipsis; }
 .admin-filters { gap: 8px 12px; }
 .admin-filters > .search-input { flex: 1 1 260px; max-width: 460px; }
 .admin-filters > .inline-field { min-width: 0; }
@@ -19,8 +24,10 @@
 .admin-subject p { margin-top: 3px; }
 .admin-grants { display: grid; gap: 10px; }
 .admin-grant, .admin-change { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--tint); }
-.admin-grant > .pill { margin-inline-start: 8px; }
+.admin-grant summary { cursor: pointer; }
+.admin-grant summary > .pill { margin-inline-start: 8px; }
 .admin-grant ul, .admin-change > * + * { margin-top: 7px; }
+.admin-change dd { font-weight: var(--weight-regular); }
 .admin-log-tools { display: grid; gap: 9px; }
 .admin-log-tools .admin-advanced { padding: 9px 0 0; border-top: 1px solid var(--line); }
 .admin-advanced input:not([type=date]) { width: min(150px, 100%); }

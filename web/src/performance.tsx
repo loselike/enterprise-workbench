@@ -105,6 +105,12 @@ export default function Performance({ client, department, initialView, initialMo
     </Suspense> : settlement ? <Suspense fallback={<Empty loading>正在打开佣金结算…</Empty>}>
       <CommissionSettlement client={client} department={department} month={month} onMonth={updateMonth} />
     </Suspense> : <>
+      {tab !== 'history' && <header className="section-header scope-heading">
+        <h2>{commission ? '佣金样例' : '业务员比例'}</h2>
+        <span className="pill blue">{department}</span>
+        <span className="pill amber">试运行快照</span>
+        <span className="muted">{month || '未选择数据月'}</span>
+      </header>}
       <div className="toolbar pane-inset performance-filter">
         <label className="inline-field">数据月<input type="month" value={month} onChange={event => updateMonth(event.target.value)} /></label>
         {tab !== 'history' && <label className="inline-field">排序<select value={sort} onChange={event => updateSort(event.target.value as PerformanceSort)}>
@@ -115,7 +121,7 @@ export default function Performance({ client, department, initialView, initialMo
         {tab !== 'history' && !detailAgent && <SearchInput label="当前页业务员" value={agent} onChange={setAgent}
           placeholder="筛选当前页业务员" />}
         {tab !== 'history' && <button className="button push-end" disabled={rows.length === 0}
-          onClick={() => exportRows(rows, month, commission)}><Download size={16} />导出当前页 CSV</button>}
+          onClick={() => exportRows(rows, month, commission)}><Download size={16} />{agent.trim() ? '导出当前筛选结果 CSV' : '导出当前页 CSV'}</button>}
       </div>
       {error && <div className="pane-inset"><Notice>{error} <button className="text-button" onClick={() => {
         resetResults(); setRevision(value => value + 1);
@@ -124,28 +130,25 @@ export default function Performance({ client, department, initialView, initialMo
       {month && !result && !error && <Empty loading>正在读取该月数据…</Empty>}
       {result && tab === 'history' && <ImportHistory rows={result.imports} />}
       {result && tab !== 'history' && <>
-        <header className="section-header"><h2>{commission ? '佣金样例' : '业务员比例'}</h2>
-          {commission && <span className="pill amber">测试数据</span>}
-        </header>
         <div className="table-scroll"><table aria-label={commission ? '佣金样例' : '业务员比例'}>
           <thead><tr><th scope="col">业务员编号</th><th scope="col" className="number">委托金额</th>
             <th scope="col" className="number">回收金额</th>
-            <SortHeading order={sort === 'recovery' ? 'descending' : undefined} onClick={() => updateSort('recovery')}>回收比例</SortHeading>
-            <SortHeading order={sort === 'weight' ? 'descending' : undefined} onClick={() => updateSort('weight')}>权重得分</SortHeading>
+            <SortHeading numeric order={sort === 'recovery' ? 'descending' : undefined} onClick={() => updateSort('recovery')}>回收比例</SortHeading>
+            <SortHeading numeric order={sort === 'weight' ? 'descending' : undefined} onClick={() => updateSort('weight')}>权重得分</SortHeading>
             {commission && <th scope="col" className="number">佣金样例</th>}
           </tr></thead>
           <tbody>{rows.map(row => <tr key={row.agent}>
             <td className="reference">{row.agent}</td>
             <td className="number">{money(row.principalCents)}</td><td className="number">{money(row.recoveredCents)}</td>
-            <td>{percentage(row.recoveryBps)}</td><td>{row.weightScore}</td>
+            <td className="number">{percentage(row.recoveryBps)}</td><td className="number">{row.weightScore}</td>
             {commission && <td className="number">{money(row.commissionCents)}</td>}
           </tr>)}</tbody>
           {result.rows.length > 0 && <tfoot><tr>
             <th scope="row">{agent.trim() ? '当前页合计（筛选前）' : '当前页合计'}</th>
             <td className="number">{money(result.totals.principalCents)}</td>
             <td className="number">{money(result.totals.recoveredCents)}</td>
-            <td>{commission ? '—' : result.currentPageRecoveryRate ?? '—'}</td>
-            <td>{commission ? '—' : result.totals.weightScore}</td>
+            <td className="number">{commission ? '—' : result.currentPageRecoveryRate ?? '—'}</td>
+            <td className="number">{commission ? '—' : result.totals.weightScore}</td>
             {commission && <td className="number">{money(result.totals.commissionCents)}</td>}
           </tr></tfoot>}
         </table></div>

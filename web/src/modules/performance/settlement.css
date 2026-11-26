@@ -1,5 +1,8 @@
 .settlement-workspace .section-header { flex-wrap: wrap; }
-.settlement-note { margin: 0 var(--space) 12px; }
+.settlement-scope { border-block: 1px solid var(--line); background: #f8faff; }
+.settlement-scope p + p { margin-top: 4px; }
+.settlement-scope p:first-child, .settlement-scope p span { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.settlement-summary-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px var(--space) 6px; }
 .settlement-create { justify-content: center; }
 .settlement-totals {
   margin: 0 var(--space); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));

@@ -266,6 +266,12 @@
 .rule-secondary { color: var(--quiet); font-size: var(--text-caption); display: block; margin-top: 2px; }
 .rule-actions { gap: 4px 8px; flex-wrap: wrap; }
 .rule-actions button { white-space: nowrap; }
+.rule-more summary { cursor: pointer; list-style: none; }
+.rule-more summary::-webkit-details-marker { display: none; }
+.rule-more[open] summary { color: var(--primary); }
+.rule-more-actions { display: flex; flex-wrap: wrap; gap: 4px 9px; padding-top: 3px; }
+.rule-impact { padding: 10px 12px; display: grid; gap: 6px; background: var(--canvas); border: 1px solid var(--border); border-radius: var(--radius); }
+.rule-impact .facts > div { grid-template-columns: 80px minmax(0, 1fr); }
 .rule-editor .policy-matrix :is(th,td) { padding: 8px 5px; font-size: var(--text-compact); }
 .rule-editor .detail-actions { position: sticky; bottom: 0; padding-block: 9px; background: var(--surface); }
 .rule-history ol { list-style: none; padding: 0; margin-top: 10px; }

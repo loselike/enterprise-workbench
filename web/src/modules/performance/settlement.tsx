@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Download, FilePlus2, LockKeyhole, X } from 'lucide-react';
+import { ChevronRight, Download, FilePlus2, LockKeyhole, X } from 'lucide-react';
 import { displayTime, errorText, money, postJSON, type Client } from '../../api';
 import { Empty, Modal, Notice, PageControls, SearchInput } from '../../ui';
 import './settlement.css';
@@ -110,15 +110,16 @@ export default function CommissionSettlement({ client, department, month, onMont
   }
 
   return <div className="settlement-workspace">
-    <header className="section-header">
+    <header className="section-header scope-heading">
       <h2>月度佣金结算</h2><span className="pill blue">{department}</span>
+      <span className="pill amber">试运行快照</span><span className="muted">{month || '未选择佣金月'}</span>
       {batch && <span className={'pill ' + (locked ? 'green' : 'amber')}>{locked ? '已锁定' : '待核对'}</span>}
       {batch && <div className="toolbar push-end">
         {!locked && <button className="button primary" disabled={busy}
           onClick={() => open({ action: 'lock', revision: batch.revision })}><LockKeyhole size={16} />确认锁定</button>}
         <button className="button" disabled={!locked || busy} onClick={() => void run(() =>
           client.download(endpoint + '/payroll?' + new URLSearchParams({ month }), '试运行佣金工资表-' + month + '.xlsx'),
-        '已生成试运行工资表', false)}><Download size={16} />导出工资表</button>
+        '已生成 ' + month + ' 试运行工资表', false)}><Download size={16} />导出整月工资表</button>
       </div>}
     </header>
     <div className="toolbar pane-inset">
@@ -133,11 +134,16 @@ export default function CommissionSettlement({ client, department, month, onMont
         setActionError(''); refresh(value => value + 1);
       }}>刷新批次</button>}
     </div>
-    <p className="settlement-note muted">金额来自月度演示快照。逐案、逐笔还款和计算版本待接入。</p>
+    <div className="settlement-scope pane-inset">
+      <p><strong>结算流程</strong> <span>核对 <ChevronRight size={13} aria-hidden="true" /> 调整 <ChevronRight size={13} aria-hidden="true" />
+        锁定 <ChevronRight size={13} aria-hidden="true" /> 导出</span></p>
+      <p className="muted">整批合计覆盖本月全部业务员。工资表按所选佣金月导出整批锁定记录。</p>
+      <p className="muted">金额来自月度演示快照。逐案、逐笔还款和计算版本待接入。</p>
+    </div>
 
     {(notice || readError || (actionError && !dialog)) && <div className="pane-inset">
       {notice && <Notice tone="success">{notice}</Notice>}
-      {readError && <Notice>{readError}</Notice>}
+      {readError && <Notice>{readError} <button className="text-button" onClick={() => refresh(value => value + 1)}>重试</button></Notice>}
       {actionError && !dialog && <Notice>{actionError}</Notice>}
     </div>}
 
@@ -152,6 +158,7 @@ export default function CommissionSettlement({ client, department, month, onMont
     </>}
 
     {batch && totals && <>
+      <div className="settlement-summary-heading"><h3>整批结算合计</h3><span className="muted">{month}{query.trim() && ' · 业务员筛选仅影响明细'}</span></div>
       <dl className="settlement-totals" aria-label="整批结算合计">
         <div><dt>佣金快照合计</dt><dd>{money(totals.commissionCents)}</dd></div>
         <div><dt>差异调整合计</dt><dd>{difference(totals.adjustmentCents)}</dd></div>
@@ -222,13 +229,13 @@ export default function CommissionSettlement({ client, department, month, onMont
       </form>
     </Modal>}
 
-    {dialog?.action === 'lock' && batch && totals && <Modal title="锁定试运行结算" close={close}>
+    {dialog?.action === 'lock' && batch && totals && <Modal title="锁定试运行结算" close={close} initialFocus=".settlement-form button[type=button]">
       <div className="settlement-form pane-inset">
         <p>{month} 月度结算 · {totals.lineCount} 名业务员</p>
         <p>结算佣金 {money(totals.finalCents)}，其中调整 {difference(totals.adjustmentCents)}。</p>
         <p className="muted">锁定后可导出整月工资表，批次及调整记录将保留供核对。</p>
         {actionError && <Notice>{actionError}</Notice>}
-        <div className="toolbar"><button className="button push-end" disabled={busy} onClick={close}>取消</button>
+        <div className="toolbar"><button className="button push-end" disabled={busy} type="button" onClick={close}>取消</button>
           <button className="button primary" disabled={busy} onClick={() => void run(() => client.json(
             batchPath(batch.id) + '/lock', postJSON({ revision: dialog.revision }),
           ), '已锁定结算批次')}>锁定批次</button></div>
