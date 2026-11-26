@@ -1,9 +1,10 @@
-import { useCallback, useDeferredValue, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowDown, AtSign, Bell, Check, CheckCheck, ChevronRight, Download, FileText, ImagePlus,
-  Eye, MessageCircle, PanelRight, Paperclip, Reply, Search, Send, SquarePen, Star, UsersRound, X } from 'lucide-react';
+  Eye, PanelRight, Paperclip, Reply, Search, Send, SquarePen, Star, UsersRound, X } from 'lucide-react';
 import { type Client, errorText, postJSON } from './api';
 import { departmentName, type ChatAccess } from './directory-data';
 import { ChatAttachmentPreview, CreateChatGroup } from './chat-dialogs';
+import { ChatHistory, chatFileSize } from './chat-history';
 import { Empty, Notice, SearchInput, Tabs } from './ui';
 import type { Message } from './workspace-tools';
 
@@ -19,13 +20,12 @@ const filters = [
   { id: 'groups', text: '群聊' }, { id: 'favorites', text: '收藏' },
 ] as const;
 type Filter = typeof filters[number]['id'];
-const details = [{ id: 'info', text: '会话信息' }, { id: 'records', text: '文件与记录' }] as const;
+const details = [{ id: 'info', text: '会话信息' }, { id: 'records', text: '聊天记录' }, { id: 'files', text: '共享文件' }] as const;
 type DetailTab = typeof details[number]['id'];
 const days = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric' });
 const clocks = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit' });
 const calendar = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', dateStyle: 'short' });
 const isImage = (row: ChatMessage) => ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(row.mediaType);
-const fileSize = (size: number) => size < 1024 ? size + ' B' : Math.ceil(size / 1024) + ' KB';
 const chatPath = (key: string) => '/chat/' + encodeURIComponent(key);
 const detailsOverlay = '(max-width: 1119px)';
 
@@ -182,7 +182,8 @@ function Conversation({ client, thread, identity, department, target, showDetail
   const [older, setOlder] = useState<ChatMessage[]>([]);
   const [reply, setReply] = useState<ChatMessage>();
   const [detailTab, setDetailTab] = useState<DetailTab>('info');
-  const [query, setQuery] = useState('');
+  const [historyWindow, setHistoryWindow] = useState<ChatPage | null>(null);
+  const [jumpError, setJumpError] = useState('');
   const [searchFocus, setSearchFocus] = useState(0);
   const [selected, setSelected] = useState(target);
   const [error, setError] = useState('');
@@ -194,11 +195,12 @@ function Conversation({ client, thread, identity, department, target, showDetail
   const through = useRef(0);
   const priorLast = useRef(0);
   const earlierOffset = useRef<{ height: number; position: number } | undefined>(undefined);
-  const opened = useRef('');
+  const pendingAnchor = useRef(target);
+  const navigation = useRef<AbortController | null>(null);
   const path = chatPath(thread.key);
   const latest = page?.rows ?? [];
   const firstLatest = latest[0]?.id ?? Infinity;
-  const shown = [...older.filter(row => row.id < firstLatest), ...latest];
+  const shown = historyWindow?.rows ?? [...older.filter(row => row.id < firstLatest), ...latest];
   const currentID = page?.rows.at(-1)?.id ?? 0;
   const outgoing = thread.kind !== 'system';
   const readPeerCount = thread.members.filter(member => member.name !== identity).length;
@@ -207,12 +209,6 @@ function Conversation({ client, thread, identity, department, target, showDetail
   const subtitle = thread.kind === 'system' ? '来自工作台 · 只读'
     : thread.kind === 'group' ? department + ' · ' + thread.members.length + ' 位成员'
       : contact ? (contact.online ? '在线' : '离线') + ' · ' + peerDepartment : peerDepartment;
-  const recordQuery = useDeferredValue(query.trim().toLowerCase());
-  const records = detailTab === 'records' ? shown.filter(row => (row.body || row.mentions.length) && (!recordQuery ||
-    [row.body, row.sender, ...row.mentions].join(' ').toLowerCase().includes(recordQuery))).slice(recordQuery ? -12 : -8).reverse() : [];
-  const files = detailTab === 'records' ? shown.filter(row => row.fileName &&
-    (!recordQuery || [row.fileName, row.sender].join(' ').toLowerCase().includes(recordQuery))).reverse() : [];
-
   useEffect(() => {
     const controller = new AbortController();
     let handle = 0;
@@ -239,33 +235,40 @@ function Conversation({ client, thread, identity, department, target, showDetail
     return () => { controller.abort(); window.clearTimeout(handle); };
   }, [client, path]);
 
-  useEffect(() => {
+  const focusMessage = useCallback((id: string) => {
     const area = scroller.current;
-    if (!area || !page) return;
+    const row = document.getElementById('message-' + id);
+    if (!area || !row || !area.contains(row)) return false;
+    area.scrollTop += row.getBoundingClientRect().top - area.getBoundingClientRect().top - 12;
+    row.focus({ preventScroll: true });
+    return true;
+  }, []);
+
+  useLayoutEffect(() => {
+    const area = scroller.current;
+    if (!area || (!page && !historyWindow)) return;
     if (earlierOffset.current) {
       const position = earlierOffset.current;
       area.scrollTop = position.position + area.scrollHeight - position.height;
       earlierOffset.current = undefined;
-    } else if (selected && opened.current !== selected) {
-      const row = document.getElementById('message-' + selected);
-      if (row) {
-        area.scrollTop += row.getBoundingClientRect().top - area.getBoundingClientRect().top - 12;
-        opened.current = selected;
-      }
-    } else if (priorLast.current !== currentID) {
+    } else if (pendingAnchor.current && focusMessage(pendingAnchor.current)) {
+      pendingAnchor.current = undefined;
+    } else if (!historyWindow && priorLast.current !== currentID) {
       if (atBottom.current) area.scrollTop = area.scrollHeight;
       else setPendingLatest(true);
     }
-    priorLast.current = currentID;
-  }, [page, older, selected, currentID]);
+    if (!historyWindow) priorLast.current = currentID;
+  }, [page, older, historyWindow, currentID, focusMessage]);
+
+  useEffect(() => () => navigation.current?.abort(), []);
 
   const markRead = useCallback(() => {
-    if (document.hidden || !atBottom.current || currentID <= through.current) return;
+    if (historyWindow || document.hidden || !atBottom.current || currentID <= through.current) return;
     through.current = currentID;
     void client.json(path + '/read', postJSON({ through: currentID })).then(refresh).catch(() => {
       if (through.current === currentID) through.current = 0;
     });
-  }, [client, currentID, path, refresh]);
+  }, [client, currentID, historyWindow, path, refresh]);
 
   useEffect(() => markRead(), [markRead, page]);
 
@@ -277,29 +280,68 @@ function Conversation({ client, thread, identity, department, target, showDetail
   async function loadOlder() {
     const earliest = shown[0]?.id;
     if (!earliest || historyBusy) return;
+    navigation.current?.abort();
+    const request = new AbortController();
+    navigation.current = request;
     setHistoryBusy(true);
+    setJumpError('');
     try {
-      const result = await client.json<ChatPage>(path + '?before=' + earliest);
+      const result = await client.json<ChatPage>(path + '?before=' + earliest, { signal: request.signal });
+      if (request.signal.aborted) return;
       const area = scroller.current;
       if (area) earlierOffset.current = { height: area.scrollHeight, position: area.scrollTop };
-      setOlder(previous => [...result.rows, ...previous]);
-      setHistoryMore(result.more);
+      if (historyWindow) setHistoryWindow({ rows: [...result.rows, ...historyWindow.rows], more: result.more });
+      else {
+        setOlder(previous => [...result.rows, ...previous]);
+        setHistoryMore(result.more);
+      }
     } catch (cause) {
-      setError(errorText(cause));
+      if (!request.signal.aborted) setError(errorText(cause));
     } finally {
-      setHistoryBusy(false);
+      if (!request.signal.aborted) setHistoryBusy(false);
     }
   }
 
-  function jump(id: number) {
-    setSelected(String(id));
-    const area = scroller.current;
-    const row = document.getElementById('message-' + id);
-    if (area && row) {
-      area.scrollTop += row.getBoundingClientRect().top - area.getBoundingClientRect().top - 12;
-      opened.current = String(id);
-      if (window.matchMedia(detailsOverlay).matches) setDetails(false);
-      row.focus({ preventScroll: true });
+  async function jump(id: number) {
+    navigation.current?.abort();
+    setHistoryBusy(false);
+    setJumpError('');
+    earlierOffset.current = undefined;
+    const key = String(id);
+    if (!focusMessage(key)) {
+      const request = new AbortController();
+      navigation.current = request;
+      try {
+        const result = await client.json<ChatPage>(path + '/context?message=' + id, { signal: request.signal });
+        if (request.signal.aborted) return;
+        pendingAnchor.current = key;
+        setHistoryWindow(result);
+        setPendingLatest(false);
+      } catch (cause) {
+        if (!request.signal.aborted) setJumpError(errorText(cause));
+        return;
+      }
+    }
+    setSelected(key);
+    if (window.matchMedia(detailsOverlay).matches) setDetails(false);
+  }
+
+  function returnToLatest() {
+    navigation.current?.abort();
+    setHistoryBusy(false);
+    setJumpError('');
+    earlierOffset.current = undefined;
+    pendingAnchor.current = undefined;
+    setSelected(undefined);
+    atBottom.current = true;
+    setPendingLatest(false);
+    if (historyWindow) {
+      priorLast.current = -1;
+      setHistoryWindow(null);
+    } else {
+      const area = scroller.current;
+      if (area) area.scrollTop = area.scrollHeight;
+      markRead();
     }
   }
 
@@ -319,16 +361,19 @@ function Conversation({ client, thread, identity, department, target, showDetail
         </div>
       </header>
       {error && <div className="pane-inset"><Notice>{error}</Notice></div>}
+      {historyWindow && <div className="chat-history-location">
+        <span>正在查看历史消息</span><button className="text-button" onClick={returnToLatest}><ArrowDown size={14} />回到最新消息</button>
+      </div>}
       <ol className="chat-messages" ref={scroller} aria-label="聊天消息" aria-live="polite" tabIndex={0} onScroll={event => {
         const area = event.currentTarget;
         atBottom.current = area.scrollHeight - area.scrollTop - area.clientHeight < 72;
         if (atBottom.current) { setPendingLatest(false); markRead(); }
       }}>
-        {(historyMore ?? page?.more) && <li className="chat-history"><button className="text-button" onClick={() => void loadOlder()} disabled={historyBusy}>
+        {(historyWindow ? historyWindow.more : historyMore ?? page?.more) && <li className="chat-history"><button className="text-button" onClick={() => void loadOlder()} disabled={historyBusy}>
           {historyBusy ? '正在读取…' : '加载更早消息'}
         </button></li>}
-        {!page && !error && <li><Empty loading>正在读取消息…</Empty></li>}
-        {page && shown.length === 0 && <li><Empty>暂无消息</Empty></li>}
+        {!page && !historyWindow && !error && <li><Empty loading>正在读取消息…</Empty></li>}
+        {(page || historyWindow) && shown.length === 0 && <li><Empty>暂无消息</Empty></li>}
         {shown.map((row, i) => {
           const previous = shown[i - 1];
           const sameDay = previous && calendar.format(new Date(previous.createdAt)) === calendar.format(new Date(row.createdAt));
@@ -340,19 +385,14 @@ function Conversation({ client, thread, identity, department, target, showDetail
             onReply={outgoing && thread.canReply && row.sender !== identity ? () => setReply(row) : undefined} />;
         })}
       </ol>
-      {pendingLatest && <button className="button jump-latest" onClick={() => {
-        const area = scroller.current;
-        if (area) area.scrollTop = area.scrollHeight;
-        atBottom.current = true;
-        setPendingLatest(false);
-        markRead();
-      }}><ArrowDown size={15} />查看最新消息</button>}
+      {!historyWindow && pendingLatest && <button className="button jump-latest" onClick={returnToLatest}>
+        <ArrowDown size={15} />查看最新消息
+      </button>}
       {outgoing && (thread.canStart || thread.canReply) ? <Composer client={client} path={path} members={thread.members.filter(member => member.name !== identity)}
         reply={reply} cancelReply={() => setReply(undefined)} canStart={thread.canStart} canReply={thread.canReply}
         sent={row => {
           setReply(undefined);
-          atBottom.current = true;
-          setSelected(undefined);
+          returnToLatest();
           setPage(previous => ({ rows: [...(previous?.rows ?? []).filter(previous => previous.id !== row.id), row], more: previous?.more ?? false }));
           refresh();
         }} /> : <div className="chat-readonly"><Bell size={15} />{thread.kind === 'system' ? '系统通知为只读' : '当前通信规则禁止发送和回复'}</div>}
@@ -377,30 +417,8 @@ function Conversation({ client, thread, identity, department, target, showDetail
             <span className="chat-entry-icon"><UsersRound size={16} /></span>
             <span className="chat-entry-copy"><strong title={group.title}>{group.title}</strong></span><ChevronRight size={14} /></button></li>)}
         </ul></section>}
-      </div> : <div className="chat-context">
-        <SearchInput key={searchFocus} autoFocus={searchFocus > 0} label="搜索聊天记录" value={query} onChange={setQuery}
-          placeholder="搜索已载入消息和文件" />
-        <section className="chat-context-section" aria-labelledby="chat-records-title">
-          <h3 id="chat-records-title">聊天记录</h3>
-          {records.length ? <ul className="chat-records">{records.map(row => {
-            const summary = row.body || row.mentions.map(name => '@' + name).join(' ');
-            return <li key={row.id}><button onClick={() => jump(row.id)}><span className="chat-entry-icon"><MessageCircle size={15} /></span>
-              <span className="chat-entry-copy"><strong title={summary}>{summary}</strong>
-                <small>{row.sender === identity ? '我' : row.sender} · {dateLabel(row.createdAt, true)}</small></span>
-              <ChevronRight size={14} /></button></li>;
-          })}</ul> : <p className="chat-context-empty">{recordQuery ? '没有匹配的消息' : '暂无聊天记录'}</p>}
-        </section>
-        <section className="chat-context-section" aria-labelledby="chat-files-title">
-          <header><h3 id="chat-files-title">共享文件</h3>{files.length > 0 && <small>{files.length} 个</small>}</header>
-          {files.length ? <ul className="chat-records">{files.map(row =>
-            <li key={row.id}><button onClick={() => jump(row.id)}>
-              <span className="chat-entry-icon entry-file"><FileText size={16} /></span>
-              <span className="chat-entry-copy"><strong title={row.fileName}>{row.fileName}</strong>
-                <small>{fileSize(row.fileSize)} · {dateLabel(row.createdAt, true)}</small></span>
-              <ChevronRight size={14} /></button></li>
-          )}</ul> : <p className="chat-context-empty">{recordQuery ? '没有匹配的文件' : '暂无共享文件'}</p>}
-        </section>
-      </div>}
+      </div> : <ChatHistory key={detailTab} client={client} path={path} identity={identity} view={detailTab}
+        focusSearch={detailTab === 'records' ? searchFocus : 0} activeId={selected} jump={id => void jump(id)} jumpError={jumpError} />}
     </aside>}
   </>;
 }
@@ -428,7 +446,7 @@ function MessageRow({ row, own, date, client, path, selected, peers, onReply, ac
         {row.fileName && <div className="message-attachment">
           <span className="result-icon">{isImage(row) ? <ImagePlus size={17} /> : <FileText size={17} />}</span>
           <div><strong title={row.fileName}>{row.fileName}</strong><small>
-            {fileSize(row.fileSize)}{previewOnly ? ' · 仅可预览' : !canPreview && !access?.download ? ' · 无可用操作' : ''}
+            {chatFileSize(row.fileSize)}{previewOnly ? ' · 仅可预览' : !canPreview && !access?.download ? ' · 无可用操作' : ''}
           </small></div>
           {canPreview && <button className="icon-button" aria-label={previewLabel} title={previewLabel}
             onClick={() => setPreview(true)}><Eye size={17} /></button>}

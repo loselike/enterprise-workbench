@@ -11,6 +11,7 @@ from http.cookies import SimpleCookie
 from xml.etree import ElementTree
 from zipfile import ZIP_DEFLATED, ZipFile
 from urllib.error import HTTPError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 base = os.getenv("WB_TEST_BASE", "http://127.0.0.1:18147")
@@ -632,6 +633,38 @@ if "--write" in sys.argv:
     post_chat(group_thread, token_a, "已有群继续可用")
     assert any(row["action"] == "chat_attachment_preview" for row in request(operations + "?q=chat_attachment_preview", token_a)["items"])
     print("通过：聊天附件预览与原件下载分离、渲染水印、群聊权限与成员隔离")
+
+    old_body = "旧消息定位验收 %_ " + "历史分案材料已归档，交接清单与审核结果已复核。 " * 8 + "完整历史命中"
+    old_message = post_chat(group_thread, token_a, old_body)
+    for index in range(55):
+        post_chat(group_thread, token_a, f"历史分页验收 {index:02d}")
+    assert old_message["id"] not in {row["id"] for row in request(group_thread, token_a)["rows"]}
+    history = group_thread + "/history"
+    search = request(history + "?q=" + quote("完整历史命中"), token_a2)
+    assert len(search["rows"]) == 1 and search["rows"][0]["id"] == old_message["id"]
+    assert "完整历史命中" in search["rows"][0]["snippet"] and search["nextBefore"] is None
+    assert [row["id"] for row in request(history + "?q=%25_", token_a2)["rows"]] == [old_message["id"]]
+    first = request(history, token_a2)
+    second = request(history + "?before=" + str(first["nextBefore"]), token_a2)
+    third = request(history + "?before=" + str(second["nextBefore"]), token_a2)
+    ids = [row["id"] for page in (first, second, third) for row in page["rows"]]
+    assert ids == sorted(set(ids), reverse=True) and len(ids) == 58 and third["nextBefore"] is None
+    images = request(history + "?view=files&type=image&q=IMAGE", token_a2)["rows"]
+    assert len(images) == 1 and images[0]["id"] == group_message["id"] and images[0]["fileKind"] == "image"
+    assert request(history + "?view=files&type=pdf", token_a2)["rows"] == []
+    text_files = request("/api/chat/direct/history?view=files&type=document", token_a2)["rows"]
+    assert any(row["id"] == chat["id"] and row["fileName"] == "test.txt" for row in text_files)
+    context_path = group_thread + "/context?message=" + str(old_message["id"])
+    neighbors = request(context_path, token_a2)["rows"]
+    assert len(neighbors) == 27 and neighbors[0]["id"] == group_message["id"] and neighbors[2]["id"] == old_message["id"]
+    assert neighbors[2]["body"] == old_body and neighbors[3]["body"] == "历史分页验收 00"
+    request(history, token_b, expected=404)
+    request(context_path, token_b, expected=404)
+    request(group_thread + "/context?message=" + str(chat["id"]), token_a, expected=404)
+    request("/api/chat/system/context?message=" + str(old_message["id"]), token_a, expected=404)
+    request(history + "?before=-1", token_a, expected=400)
+    request(history + "?view=files&type=unknown", token_a, expected=400)
+    print("通过：完整聊天历史、查询分页、文件类型、原消息上下文与会话隔离")
 
     print("通过：私聊附件隔离、@ 提醒、未读与已读回执、系统通知只读")
     print("通过：部门消息收发、共享文件字节一致、XLSX 预览提交去重、分案写入和审计链")
