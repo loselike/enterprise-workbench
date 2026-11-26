@@ -62,7 +62,6 @@
 .message-attachment strong, .message-attachment small { display: block; overflow: hidden; text-overflow: ellipsis; max-width: 30ch; white-space: nowrap; }
 .message-mentions, .mention-picker, .compose-chips, .compose-tools { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .message-mentions { margin-top: 5px; }
-.chat-image-preview { margin-top: 7px; display: block; max-width: 100%; max-height: 260px; border-radius: 8px; object-fit: contain; }
 .chat-reply { font-size: var(--text-caption); margin-top: 3px; }
 .compose-area { padding: 11px 16px 14px; border-top: 1px solid var(--line); background: #fff; }
 .composer { border: 1px solid #cdd8e9; border-radius: 10px; background: #fff; }
@@ -126,3 +125,20 @@
   .compose-area { padding-inline: 9px; }
   .compose-actions > small { display: none; }
 }
+
+.chat-access-settings { display: grid; justify-items: start; gap: 9px; border-top: 1px solid var(--line); padding-top: 12px; }
+.chat-access-settings ul { width: 100%; list-style: none; padding: 0; }
+.chat-access-settings li { display: flex; justify-content: space-between; align-items: center; gap: 7px; padding: 8px 0; min-height: 36px; }
+.chat-access-settings li + li { border-top: 1px solid var(--line); }
+.chat-access-settings li .policy-switch { flex: 0 0 34px; }
+.chat-group-members { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); margin: 0; padding: 8px 11px; max-height: 40dvh; overflow: auto; }
+.chat-group-members legend { font-weight: var(--weight-semibold); }
+.chat-group-members > label { display: flex; align-items: center; flex-wrap: wrap; min-height: 38px; gap: 4px 8px; }
+.chat-group-members input { min-height: auto; }
+.modal:has(.chat-attachment-preview) { width: min(900px, calc(100vw - 28px)); }
+.chat-attachment-preview { display: grid; gap: 10px; }
+.chat-attachment-preview header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; overflow-wrap: anywhere; }
+.chat-preview-pages { padding-inline: 4px; background: var(--canvas); border-radius: var(--radius); }
+.chat-preview-viewport { max-height: 63dvh; overflow: auto; overscroll-behavior: contain; }
+.chat-preview-viewport img { display: block; width: auto; max-width: 100%; max-height: 63dvh; margin-inline: auto; object-fit: contain; }
+.chat-preview-viewport[data-expanded="true"] img { width: 100%; max-height: none; }

@@ -28,6 +28,7 @@ type directoryPerson struct {
 	Supervisor bool   `json:"supervisor"`
 	Admin      bool   `json:"admin"`
 	Online     bool   `json:"online"`
+	chatAccess chatAccess
 }
 
 type communicationRule struct {
@@ -57,11 +58,17 @@ type policySet struct {
 func loadPolicies(ctx context.Context, db policyReader) (policySet, error) {
 	var result policySet
 	rows, err := db.Query(ctx, `SELECT code,name,department,job,extension,supervisor,communication_admin,
-	    COALESCE(last_seen > now() - interval '90 seconds', false) FROM pilot_directory_person ORDER BY code`)
+	    COALESCE(last_seen > now() - interval '90 seconds', false),chat_preview,chat_download,chat_watermark,chat_create_group
+	    FROM pilot_directory_person ORDER BY code`)
 	if err != nil {
 		return result, err
 	}
-	result.people, err = pgx.CollectRows(rows, pgx.RowToStructByPos[directoryPerson])
+	result.people, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (directoryPerson, error) {
+		var p directoryPerson
+		err := row.Scan(&p.Code, &p.Name, &p.Department, &p.Job, &p.Extension, &p.Supervisor, &p.Admin, &p.Online,
+			&p.chatAccess.Preview, &p.chatAccess.Download, &p.chatAccess.Watermark, &p.chatAccess.CreateGroup)
+		return p, err
+	})
 	if err != nil {
 		return result, err
 	}
@@ -152,14 +159,18 @@ func (s service) directory(w http.ResponseWriter, req *http.Request, user cases.
 	}
 	type member struct {
 		directoryPerson
-		Mask         int    `json:"mask"`
-		PolicySource string `json:"policySource"`
-		ChatKey      string `json:"chatKey"`
+		Mask         int         `json:"mask"`
+		PolicySource string      `json:"policySource"`
+		ChatKey      string      `json:"chatKey"`
+		ChatAccess   *chatAccess `json:"chatAccess,omitempty"`
 	}
 	list := make([]member, 0, len(policies.people))
 	for _, person := range policies.people {
 		mask, source := policies.effective(me, person)
 		entry := member{directoryPerson: person, Mask: mask, PolicySource: source}
+		if me.Code == person.Code || (me.Admin && me.Department == person.Department) {
+			entry.ChatAccess = &person.chatAccess
+		}
 		if me.Code != person.Code {
 			entry.ChatKey = directThread(me, person).Key
 		}
@@ -187,7 +198,7 @@ func (s service) changeCommunication(w http.ResponseWriter, req *http.Request, u
 			return err
 		}
 		var actor directoryPerson
-		if err := tx.QueryRow(ctx, "SELECT code, communication_admin FROM pilot_directory_person WHERE name=$1", user.Name).Scan(&actor.Code, &actor.Admin); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT code, communication_admin FROM pilot_directory_person WHERE name=$1 AND account_enabled FOR SHARE", user.Name).Scan(&actor.Code, &actor.Admin); err != nil {
 			return err
 		}
 		if !actor.Admin {

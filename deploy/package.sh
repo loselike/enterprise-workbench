@@ -32,4 +32,5 @@ cp migrations/0009_performance_rules.sql "$stage/init/11-performance-rule-schema
 cp migrations/0010_performance_settlement.sql "$stage/init/12-performance-settlement-schema.sql"
 cp migrations/0011_system_administration.sql "$stage/init/13-system-administration-schema.sql"
 cp migrations/0012_browser_session.sql "$stage/init/14-browser-session-schema.sql"
+cp migrations/0013_chat_access.sql "$stage/init/15-chat-access-schema.sql"
 COPYFILE_DISABLE=1 tar -czf "$output" -C "$stage" .

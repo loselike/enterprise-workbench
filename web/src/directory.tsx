@@ -4,6 +4,7 @@ import { type Client, errorText } from './api';
 import { departmentName, departments, put, useDirectory, type DirectoryState, type Employee } from './directory-data';
 import { Matrix, PolicyDialog, Presets, maskLabel } from './communication-permissions';
 import { Empty, Notice, SearchInput } from './ui';
+import { ChatAccessEditor } from './chat-access';
 
 export function ContactDirectory({ client, onChat }: { client: Client; onChat: (key: string) => void }) {
   return <Directory client={client} {...useDirectory(client)} onChat={onChat} />;
@@ -117,7 +118,7 @@ export default function Directory({ client, data, error, reload: refresh, permis
       <aside className="surface directory-detail" aria-labelledby="permission-title">
         <header className="section-header"><h2 id="permission-title">{permissions ? '人员权限详情' : '联系人资料'}</h2></header>
         {selected && permissions ? <PersonDetail key={selected.code + ':' + selected.mask + ':' + selected.policySource} client={client}
-          employee={selected} editable={Boolean(canEdit && selected.code !== data.self)} reload={reload} />
+          employee={selected} editable={Boolean(canEdit && selected.code !== data.self)} manageChatAccess={Boolean(canEdit)} reload={reload} />
           : selected ? <ContactDetail employee={selected} onChat={onChat} />
           : <Empty>暂无可查看的人员</Empty>}
       </aside>
@@ -130,8 +131,8 @@ export default function Directory({ client, data, error, reload: refresh, permis
   </>;
 }
 
-function PersonDetail({ client, employee, editable, reload }: {
-  client: Client; employee: Employee; editable: boolean; reload: (message: string) => void;
+function PersonDetail({ client, employee, editable, manageChatAccess, reload }: {
+  client: Client; employee: Employee; editable: boolean; manageChatAccess: boolean; reload: (message: string) => void;
 }) {
   const [mask, setMask] = useState(employee.mask);
   const [busy, setBusy] = useState(false);
@@ -164,6 +165,8 @@ function PersonDetail({ client, employee, editable, reload }: {
         <button className="button primary" disabled={busy || mask === employee.mask} onClick={() => void save(false)}>保存权限</button>
       </div>}
     </> : <p className="muted">当前账号 <Ban size={12} /></p>}
+    {employee.chatAccess && <ChatAccessEditor key={JSON.stringify(employee.chatAccess)} client={client}
+      code={employee.code} access={employee.chatAccess} editable={manageChatAccess} reload={reload} />}
   </div>;
 }
 

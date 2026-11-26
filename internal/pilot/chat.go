@@ -3,7 +3,6 @@ package pilot
 import (
 	"errors"
 	"io"
-	"mime"
 	"net/http"
 	"slices"
 	"strconv"
@@ -88,6 +87,20 @@ func (s service) requestedThread(w http.ResponseWriter, req *http.Request, user 
 		return chatThread{}, false
 	}
 	key := chi.URLParam(req, "thread")
+	if id, custom := strings.CutPrefix(key, "group-"); custom {
+		if id != "" {
+			groups, err := s.groupThreads(req.Context(), user, id)
+			if err != nil {
+				unavailable(w, "find group chat")
+				return chatThread{}, false
+			}
+			if len(groups) == 1 {
+				return groups[0], true
+			}
+		}
+		failure(w, http.StatusNotFound, "会话不存在")
+		return chatThread{}, false
+	}
 	for _, thread := range availableThreads(policies, user, true) {
 		if thread.Key == key {
 			return thread, true
@@ -111,6 +124,12 @@ func (s service) chatThreads(w http.ResponseWriter, req *http.Request, user case
 		return
 	}
 	threads := availableThreads(policies, user, false)
+	groups, err := s.groupThreads(req.Context(), user, "")
+	if err != nil {
+		unavailable(w, "list group chats")
+		return
+	}
+	threads = append(threads, groups...)
 	statement := `
 	    SELECT COALESCE((SELECT CASE WHEN m.body = '' THEN '[附件]' ELSE m.body END
 	        FROM pilot_message m WHERE ` + chatThreadFilter + ` ORDER BY m.id DESC LIMIT 1), ''),
@@ -355,41 +374,5 @@ func (s service) readChat(w http.ResponseWriter, req *http.Request, user cases.I
 		failure(w, http.StatusNotFound, "消息不存在")
 	default:
 		reply(w, http.StatusOK, map[string]bool{"ok": true})
-	}
-}
-
-func (s service) chatAttachment(w http.ResponseWriter, req *http.Request, user cases.Identity) {
-	thread, ok := s.requestedThread(w, req, user)
-	if !ok {
-		return
-	}
-	id, parseErr := strconv.ParseInt(chi.URLParam(req, "messageID"), 10, 64)
-	if parseErr != nil {
-		failure(w, http.StatusNotFound, "附件不存在")
-		return
-	}
-	var name, media string
-	var contents []byte
-	ctx := req.Context()
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		query := `SELECT a.name, a.media_type, a.contents FROM pilot_message m
-		    JOIN pilot_chat_attachment a ON a.message_id = m.id WHERE ` + chatThreadFilter + ` AND m.id = $3`
-		if err := tx.QueryRow(ctx, query, thread.storage, thread.sqlKey, id).Scan(&name, &media, &contents); err != nil {
-			return err
-		}
-		return audit(ctx, tx, user, "chat_attachment_read", strconv.FormatInt(id, 10))
-	})
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		failure(w, http.StatusNotFound, "附件不存在")
-	case err != nil:
-		unavailable(w, "read chat attachment")
-	default:
-		if !slices.Contains([]string{"image/png", "image/jpeg", "image/gif", "image/webp"}, media) {
-			media = "application/octet-stream"
-		}
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
-		w.Header().Set("Content-Type", media)
-		_, _ = w.Write(contents)
 	}
 }

@@ -3,8 +3,9 @@ import { type Client, errorText } from './api';
 
 export type RuleKind = 'same' | 'lead' | 'specified';
 export type Rule = { kind: RuleKind; enabled: boolean; mask: number; from: string; to: string };
+export type ChatAccess = { preview: boolean; download: boolean; watermark: boolean; createGroup: boolean };
 export type Employee = { code: string; name: string; department: string; job: string; extension: string; online: boolean;
-  mask: number; policySource: string; chatKey: string };
+  mask: number; policySource: string; chatKey: string; chatAccess?: ChatAccess };
 export type DirectoryState = { self: string; canManage: boolean; people: Employee[]; rules: Rule[] };
 
 export const departments = [{ id: 'team-a', name: 'A 部门' }, { id: 'team-b', name: 'B 部门' }] as const;
