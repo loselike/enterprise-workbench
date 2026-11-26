@@ -80,6 +80,11 @@ assert [row["kind"] for row in recovery["imports"]] == ["委案", "还款"]
 assert request("/api/performance?month=2026-10&sort=weight&page=2", token_a)["rows"] == []
 assert request("/api/performance?month=2026-10&sort=weight", token_b)["rows"][0]["agent"] == "DEMO-AGENT-3"
 assert request("/api/cases/imports/template", token_a).startswith(b"PK")
+imports = "/api/cases/import-center"
+jobs = imports + "/jobs"
+request(jobs, expected=401)
+assert isinstance(request(jobs, token_a)["items"], list)
+request(jobs + "?status=unexpected", token_a, expected=400)
 tasks = "/api/cases/assignment-tasks"
 roster = "/api/cases/assignment-roster"
 request(tasks, expected=401)
@@ -144,6 +149,57 @@ if "--write" in sys.argv:
     result = request("/api/cases/imports", token_a, book, 201)
     assert result["count"] == 1
     request("/api/cases/imports", token_a, book, 409)
+    assert request(jobs + "?q=" + result["batch"], token_a)["items"][0]["succeeded"] == 1
+    suffix = uuid.uuid4().hex[:8].upper()
+    valid = "DEMO-VALID-" + suffix
+    repeat = "DEMO-REPEATED-" + suffix
+    corrected = "DEMO-CORRECTED-" + suffix
+    csv = (
+        "\ufeff序号,备注,原始号\n" + valid + ",保留,DEMO-SOURCE-1\n\n"
+        + "不合规编号,忽略,DEMO-SOURCE-2\n" + repeat + ",,DEMO-SOURCE-3\n" + repeat + ",,DEMO-SOURCE-4\n"
+    ).encode()
+    name = "check-" + suffix + ".csv"
+    inspect = request(imports + "/files?name=" + name, token_a, csv)
+    assert inspect == {"headers": ["序号", "备注", "原始号"], "total": 4}
+    request(imports + "/previews?name=" + name + "&idColumn=0&serialColumn=0", token_a, csv, 400)
+    params = "?name=" + name + "&idColumn=2&serialColumn=0"
+    draft = request(imports + "/previews" + params, token_a, csv, 201)
+    job = jobs + "/" + draft["id"]
+    assert draft["status"] == "ready" and [row["line"] for row in draft["rows"]] == [2, 4, 5, 6]
+    assert [bool(row.get("error")) for row in draft["rows"]] == [False, True, True, True]
+    assert draft["rows"][1]["serial"] == ""
+    assert request("/api/cases?q=" + valid, token_a) == []
+    assert request(jobs + "?q=" + name, token_a)["items"] == []
+    request(job, token_a2, expected=404)
+    request(job + "/commit", token_a2, b"", 404)
+    request(job, token_b, expected=404)
+    completed = request(job + "/commit", token_a, b"")
+    assert completed["status"] == "partial" and completed["succeeded"] == 1 and completed["batchId"]
+    assert request(job + "/commit", token_a, b"") == completed
+    assert request("/api/cases?q=" + valid, token_a)[0]["batch"] == completed["batchId"]
+    assert request(jobs + "?q=" + name + "&status=partial", token_a)["items"][0]["id"] == draft["id"]
+    assert request(jobs + "?q=" + name, token_b)["items"] == []
+    assert request(job, token_a2)["status"] == "partial"
+    request(job + "/retry", token_a, {"rows": [{"line": 2, "sourceId": "DEMO-1", "serial": "DEMO-2"}]}, 409)
+    correction = {"rows": [{"line": 4, "sourceId": "DEMO-SOURCE-2", "serial": corrected}]}
+    retries = [request(job + "/retry", token_a, correction, 201) for _ in range(2)]
+    assert all(row["rows"][0]["line"] == 4 and row["parentId"] == draft["id"] for row in retries)
+    with ThreadPoolExecutor() as pool:
+        retried = list(pool.map(lambda item: request(jobs + "/" + item["id"] + "/commit", token_a, b"", (200, 409)), retries))
+    assert sorted(row.get("status", "conflict") for row in retried) == ["conflict", "success"]
+    assert request(job, token_a)["rows"][1]["retryJobId"] in {row["id"] for row in retries}
+    request(job + "/retry", token_a, correction, 409)
+    assert len(request("/api/cases?q=" + corrected, token_a)) == 1
+    race_params = "?name=race.xlsx&idColumn=0&serialColumn=1"
+    race_book = fixture_workbook(template, [("原案件ID", "个案序列号"), ("DEMO-RACE-CASE", "DEMO-IMPORT-RACE-" + suffix)])
+    race_drafts = [request(imports + "/previews" + race_params, token_a, race_book, 201) for _ in range(2)]
+    with ThreadPoolExecutor() as pool:
+        raced = list(pool.map(lambda item: request(jobs + "/" + item["id"] + "/commit", token_a, b""), race_drafts))
+    assert sorted(row["status"] for row in raced) == ["failed", "success"]
+    failed = next(row for row in raced if row["status"] == "failed")
+    assert "已存在" in failed["rows"][0]["error"] and "batchId" not in failed
+    print("通过：案件 XLSX/CSV 映射、只读预览、部门隔离、部分导入、失败重试和并发防重")
+
     case = request("/api/cases?q=" + serial, token_a)[0]
     assert case["batch"] == result["batch"]
     url = "/api/cases/" + case["id"]

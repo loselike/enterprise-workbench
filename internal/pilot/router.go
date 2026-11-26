@@ -98,6 +98,12 @@ func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS) http.Handle
 	r.Get("/api/cases/imports/template", auth(s.caseTemplate))
 	r.Post("/api/cases/imports/preview", auth(s.previewCases))
 	r.Post("/api/cases/imports", auth(s.importCases))
+	r.Post("/api/cases/import-center/files", auth(s.inspectImportFile))
+	r.Post("/api/cases/import-center/previews", auth(s.previewImportFile))
+	r.Get("/api/cases/import-center/jobs", auth(s.listImportJobs))
+	r.Get("/api/cases/import-center/jobs/{jobID}", auth(s.importJobDetail))
+	r.Post("/api/cases/import-center/jobs/{jobID}/commit", auth(s.commitImportJob))
+	r.Post("/api/cases/import-center/jobs/{jobID}/retry", auth(s.retryImportRows))
 	r.Get("/api/performance", auth(s.performance))
 
 	static := http.FileServer(http.FS(web))
@@ -124,7 +130,11 @@ func unavailable(w http.ResponseWriter, operation string) {
 }
 
 func readJSON(w http.ResponseWriter, req *http.Request, dst any) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, req.Body, 8<<10))
+	return readJSONLimit(w, req, dst, 8<<10)
+}
+
+func readJSONLimit(w http.ResponseWriter, req *http.Request, dst any, limit int64) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, req.Body, limit))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil || decoder.Decode(new(any)) != io.EOF {
 		failure(w, http.StatusBadRequest, "请检查提交内容")
