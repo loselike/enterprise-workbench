@@ -36,7 +36,7 @@ type registrationDraft struct {
 
 func identityCommand(ctx context.Context, db *pgxpool.Pool, args []string, passwordInput io.Reader) error {
 	if len(args) == 0 {
-		return errors.New("usage: workbench identity {import|department|provision|reset}")
+		return errors.New("usage: workbench identity {import|import-groups|department|provision|reset}")
 	}
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
@@ -46,6 +46,12 @@ func identityCommand(ctx context.Context, db *pgxpool.Pool, args []string, passw
 			return errors.New("usage: workbench identity import --file <registration-draft>")
 		}
 		return importRegistration(ctx, db, *file)
+	case "import-groups":
+		file := f.String("file", "", "RTX group registration draft JSON")
+		if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || *file == "" {
+			return errors.New("usage: workbench identity import-groups --file <group-draft>")
+		}
+		return importRTXGroups(ctx, db, *file)
 	case "department":
 		name := f.String("name", "", "verified department name")
 		parent := f.String("parent", "", "existing parent department name")
@@ -87,7 +93,7 @@ func identityCommand(ctx context.Context, db *pgxpool.Pool, args []string, passw
 		}
 		return resetRegistration(ctx, db, *id, password)
 	default:
-		return errors.New("usage: workbench identity {import|department|provision|reset}")
+		return errors.New("usage: workbench identity {import|import-groups|department|provision|reset}")
 	}
 }
 

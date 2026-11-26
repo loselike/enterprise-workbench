@@ -20,6 +20,7 @@ type chatThread struct {
 	Key      string           `json:"key"`
 	Kind     string           `json:"kind"`
 	Title    string           `json:"title"`
+	Imported bool             `json:"imported,omitempty"`
 	Members  []cases.Identity `json:"members"`
 	Contact  *chatContact     `json:"contact,omitempty"`
 	Last     string           `json:"last"`

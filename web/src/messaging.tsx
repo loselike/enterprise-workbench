@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowDown, AtSign, Bell, Check, CheckCheck, ChevronRight, Download, FileText, ImagePlus,
   Eye, PanelRight, Paperclip, Reply, Search, Send, SquarePen, Star, UsersRound, X } from 'lucide-react';
 import { type Client, errorText, postJSON } from './api';
@@ -9,7 +9,7 @@ import { Empty, Notice, SearchInput, Tabs } from './ui';
 import type { Message } from './workspace-tools';
 
 type Member = { name: string; department: string };
-type Thread = { key: string; kind: 'group' | 'direct' | 'system'; title: string; members: Member[];
+type Thread = { key: string; kind: 'group' | 'direct' | 'system'; title: string; members: Member[]; imported?: boolean;
   contact?: { department: string; job: string; extension: string; online: boolean };
   last: string; lastAt: string | null; unread: number; mentions: number; canStart: boolean; canReply: boolean };
 type ChatMessage = Message & { mentions: string[]; readBy: number; fileName: string; mediaType: string; fileSize: number; replyTo: number | null; replyText: string };
@@ -70,6 +70,10 @@ export default function Messaging({ client, identity, department, target, initia
       (filter === 'favorites' && favorites.includes(thread.key))) &&
     (!needle || [thread.title, thread.last, ...thread.members.map(member => member.name)].join(' ').toLowerCase().includes(needle)))
     .sort((a, b) => (b.lastAt ? Date.parse(b.lastAt) : -Infinity) - (a.lastAt ? Date.parse(a.lastAt) : -Infinity));
+  const sections = filter === 'groups' ? [
+    { title: '部门与自建群', items: list.filter(thread => !thread.imported) },
+    { title: '腾讯通群', items: list.filter(thread => thread.imported) },
+  ].filter(section => section.items.length > 0) : [{ title: '', items: list }];
   const groups = (threads ?? []).filter(thread => thread.kind === 'group'
     && thread.members.some(member => member.name === active?.title));
 
@@ -129,25 +133,28 @@ export default function Messaging({ client, identity, department, target, initia
       {!threads && !error && <Empty loading>正在读取会话…</Empty>}
       {threads && !list.length && <Empty>{needle ? '没有找到匹配的会话' : filter === 'favorites' ? '点击会话顶部的星标添加收藏' : '暂无符合条件的会话'}</Empty>}
       <ul className="conversation-list" aria-label="会话列表">
-        {list.map(thread => <li key={thread.key}><button className={thread.unread > 0 ? 'conversation-unread' : undefined}
-          aria-current={thread.key === active?.key ? 'true' : undefined}
-          onClick={() => openThread(thread.key)}>
-          <ThreadIcon thread={thread} />
-          <span className="conversation-copy">
-            <span className="conversation-line">
-              <strong title={thread.title}>{thread.title}</strong>
-              {thread.lastAt && <time dateTime={thread.lastAt}>{dateLabel(thread.lastAt, true)}</time>}
-            </span>
-            <span className="conversation-line">
-              <small>{thread.last || '暂无消息'}</small>
-              <span className="conversation-markers">
-                {favorites.includes(thread.key) && <Star size={12} className="favorite-mark" aria-hidden="true" />}
-                {thread.mentions > 0 && <AtSign size={13} aria-label="有人提醒你" />}
-                {thread.unread > 0 && <span className="unread-badge" aria-label={thread.unread + ' 条未读'}>{Math.min(thread.unread, 99)}{thread.unread > 99 ? '+' : ''}</span>}
+        {sections.map(section => <Fragment key={section.title}>
+          {section.title && <li className="conversation-section">{section.title}</li>}
+          {section.items.map(thread => <li key={thread.key}><button className={thread.unread > 0 ? 'conversation-unread' : undefined}
+              aria-current={thread.key === active?.key ? 'true' : undefined}
+              onClick={() => openThread(thread.key)}>
+              <ThreadIcon thread={thread} />
+              <span className="conversation-copy">
+                <span className="conversation-line">
+                  <strong title={thread.title}>{thread.title}</strong>
+                  {thread.lastAt && <time dateTime={thread.lastAt}>{dateLabel(thread.lastAt, true)}</time>}
+                </span>
+                <span className="conversation-line">
+                  <small>{thread.last || '暂无消息'}</small>
+                  <span className="conversation-markers">
+                    {favorites.includes(thread.key) && <Star size={12} className="favorite-mark" aria-hidden="true" />}
+                    {thread.mentions > 0 && <AtSign size={13} aria-label="有人提醒你" />}
+                    {thread.unread > 0 && <span className="unread-badge" aria-label={thread.unread + ' 条未读'}>{Math.min(thread.unread, 99)}{thread.unread > 99 ? '+' : ''}</span>}
+                  </span>
+                </span>
               </span>
-            </span>
-          </span>
-        </button></li>)}
+            </button></li>)}
+        </Fragment>)}
       </ul>
     </aside>
     {active && <Conversation key={active.key} client={client} thread={active} identity={identity} department={department}
@@ -207,7 +214,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
   const contact = thread.contact;
   const peerDepartment = contact ? departmentName(contact.department) : department;
   const subtitle = thread.kind === 'system' ? '来自工作台 · 只读'
-    : thread.kind === 'group' ? department + ' · ' + thread.members.length + ' 位成员'
+    : thread.kind === 'group' ? (thread.imported ? '跨部门群' : department) + ' · ' + thread.members.length + ' 位成员'
       : contact ? (contact.online ? '在线' : '离线') + ' · ' + peerDepartment : peerDepartment;
   useEffect(() => {
     const controller = new AbortController();
@@ -421,7 +428,10 @@ function Conversation({ client, thread, identity, department, target, showDetail
         {thread.kind === 'group' && <section className="chat-context-section">
           <h3>会话成员（{thread.members.length}）</h3><ul className="chat-people">
           {thread.members.map(member => <li key={member.name}><span className="avatar message-avatar" aria-hidden="true">{member.name.slice(-2)}</span>
-            <span className="chat-person-name" title={member.name}>{member.name}</span>{member.name === identity && <small>自己</small>}</li>)}
+            <span className="chat-person-name" title={member.name}>{member.name}</span>
+            {(thread.imported || member.name === identity) && <small className="chat-member-detail">
+              {thread.imported ? departmentName(member.department) : '自己'}
+            </small>}</li>)}
         </ul></section>}
         {groups.length > 0 && <section className="chat-context-section"><h3>共同群组（{groups.length}）</h3><ul className="chat-records">
           {groups.map(group => <li key={group.key}><button onClick={() => openThread(group.key)}>
