@@ -12,6 +12,8 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+const UnassignedDepartment = "待确认部门"
+
 const SaltSize = 16
 
 type Password struct {

@@ -36,7 +36,7 @@ type registrationDraft struct {
 
 func identityCommand(ctx context.Context, db *pgxpool.Pool, args []string, passwordInput io.Reader) error {
 	if len(args) == 0 {
-		return errors.New("usage: workbench identity {import|import-groups|department|provision|reset}")
+		return errors.New("usage: workbench identity {import|import-groups|register-disabled|department|provision|reset}")
 	}
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
@@ -52,6 +52,12 @@ func identityCommand(ctx context.Context, db *pgxpool.Pool, args []string, passw
 			return errors.New("usage: workbench identity import-groups --file <group-draft>")
 		}
 		return importRTXGroups(ctx, db, *file)
+	case "register-disabled":
+		file := f.String("file", "", "registration draft JSON selecting existing RTX records")
+		if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || *file == "" {
+			return errors.New("usage: workbench identity register-disabled --file <registration-draft>")
+		}
+		return registerDisabledRTX(ctx, db, *file)
 	case "department":
 		name := f.String("name", "", "verified department name")
 		parent := f.String("parent", "", "existing parent department name")
@@ -93,22 +99,30 @@ func identityCommand(ctx context.Context, db *pgxpool.Pool, args []string, passw
 		}
 		return resetRegistration(ctx, db, *id, password)
 	default:
-		return errors.New("usage: workbench identity {import|import-groups|department|provision|reset}")
+		return errors.New("usage: workbench identity {import|import-groups|register-disabled|department|provision|reset}")
 	}
 }
 
-func importRegistration(ctx context.Context, db *pgxpool.Pool, path string) error {
+func readRegistrationDraft(path string) (registrationDraft, error) {
+	var draft registrationDraft
 	f, err := os.Open(path)
 	if err != nil {
-		return errors.New("could not open registration draft")
+		return draft, errors.New("could not open registration draft")
 	}
 	defer f.Close()
 	const maxDraft = 2 << 20
 	raw, err := io.ReadAll(io.LimitReader(f, maxDraft+1))
-	var draft registrationDraft
 	if err != nil || len(raw) > maxDraft || json.Unmarshal(raw, &draft) != nil ||
 		draft.Format != "workbench-rtx-registration-draft/v1" || draft.Source != "Tencent RTX" || len(draft.Accounts) == 0 {
-		return errors.New("invalid RTX registration draft")
+		return draft, errors.New("invalid RTX registration draft")
+	}
+	return draft, nil
+}
+
+func importRegistration(ctx context.Context, db *pgxpool.Pool, path string) error {
+	draft, err := readRegistrationDraft(path)
+	if err != nil {
+		return err
 	}
 	departmentIDs := make(map[string]string)
 	parentIDs := make(map[string]string)

@@ -65,3 +65,15 @@ SELECT salt, digest FROM workbench_password WHERE account_code=$1;
 -- name: ResetPassword :execrows
 UPDATE workbench_password SET salt=$2, digest=$3, must_change_password=true, changed_at=clock_timestamp()
 WHERE account_code=$1;
+
+-- name: CreateDisabledRTXAccount :exec
+INSERT INTO pilot_directory_person (code, name, department, job, extension, account_enabled, chat_download)
+VALUES ($1, $2, $3, $4, '', false, false);
+
+-- name: BindManagedRTXAccount :exec
+UPDATE workbench_registration SET provisioned_code = sqlc.arg(code), managed_account = true
+WHERE source_id = sqlc.arg(source_id);
+
+-- name: SetRTXActivationProfile :exec
+UPDATE pilot_directory_person SET name = sqlc.arg(name), department = sqlc.arg(department)
+WHERE code = sqlc.arg(code);

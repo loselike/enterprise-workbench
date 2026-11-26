@@ -17,21 +17,22 @@ import (
 )
 
 type chatThread struct {
-	Key      string           `json:"key"`
-	Kind     string           `json:"kind"`
-	Title    string           `json:"title"`
-	Imported bool             `json:"imported,omitempty"`
-	Members  []cases.Identity `json:"members"`
-	Contact  *chatContact     `json:"contact,omitempty"`
-	Last     string           `json:"last"`
-	LastAt   *time.Time       `json:"lastAt"`
-	Unread   int              `json:"unread"`
-	Mentions int              `json:"mentions"`
-	CanStart bool             `json:"canStart"`
-	CanReply bool             `json:"canReply"`
-	storage  string
-	sqlKey   string
-	peer     string
+	Key        string           `json:"key"`
+	Kind       string           `json:"kind"`
+	Title      string           `json:"title"`
+	RosterOnly bool             `json:"rosterOnly,omitempty"`
+	Imported   bool             `json:"imported,omitempty"`
+	Members    []cases.Identity `json:"members"`
+	Contact    *chatContact     `json:"contact,omitempty"`
+	Last       string           `json:"last"`
+	LastAt     *time.Time       `json:"lastAt"`
+	Unread     int              `json:"unread"`
+	Mentions   int              `json:"mentions"`
+	CanStart   bool             `json:"canStart"`
+	CanReply   bool             `json:"canReply"`
+	storage    string
+	sqlKey     string
+	peer       string
 }
 
 type chatContact struct {
@@ -136,6 +137,14 @@ func (s service) chatThreads(w http.ResponseWriter, req *http.Request, user case
 		return
 	}
 	threads = append(threads, groups...)
+	if s.canManageRTX(accountAccess(req.Context())) {
+		rosters, err := s.managedRTXGroupRosters(req.Context())
+		if err != nil {
+			unavailable(w, "list registered RTX groups")
+			return
+		}
+		threads = append(threads, rosters...)
+	}
 	statement := `
 	    SELECT COALESCE((SELECT CASE WHEN m.body = '' THEN '[附件]' ELSE m.body END
 	        FROM pilot_message m WHERE ` + chatThreadFilter + ` ORDER BY m.id DESC LIMIT 1), ''),
@@ -146,6 +155,9 @@ func (s service) chatThreads(w http.ResponseWriter, req *http.Request, user case
 	        WHERE r.department = $1 AND r.thread_key = $2 AND r.member = $3), 0)`
 	for i := range threads {
 		t := &threads[i]
+		if t.RosterOnly {
+			continue
+		}
 		err := s.db.QueryRow(req.Context(), statement, t.storage, t.sqlKey, user.Name).
 			Scan(&t.Last, &t.LastAt, &t.Unread, &t.Mentions)
 		if err != nil {

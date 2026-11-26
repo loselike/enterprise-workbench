@@ -9,7 +9,7 @@ import { Empty, Notice, SearchInput, Tabs } from './ui';
 import type { Message } from './workspace-tools';
 
 type Member = { name: string; department: string };
-type Thread = { key: string; kind: 'group' | 'direct' | 'system'; title: string; members: Member[]; imported?: boolean;
+type Thread = { key: string; kind: 'group' | 'direct' | 'system'; title: string; members: Member[]; imported?: boolean; rosterOnly?: boolean;
   contact?: { department: string; job: string; extension: string; online: boolean };
   last: string; lastAt: string | null; unread: number; mentions: number; canStart: boolean; canReply: boolean };
 type ChatMessage = Message & { mentions: string[]; readBy: number; fileName: string; mediaType: string; fileSize: number; replyTo: number | null; replyText: string };
@@ -69,16 +69,19 @@ export default function Messaging({ client, identity, department, target, initia
       (filter === 'mentions' && thread.mentions > 0) || (filter === 'groups' && thread.kind === 'group') ||
       (filter === 'favorites' && favorites.includes(thread.key))) &&
     (!needle || [thread.title, thread.last, ...thread.members.map(member => member.name)].join(' ').toLowerCase().includes(needle)))
-    .sort((a, b) => (b.lastAt ? Date.parse(b.lastAt) : -Infinity) - (a.lastAt ? Date.parse(a.lastAt) : -Infinity));
+    .sort((a, b) => Number(Boolean(b.rosterOnly)) - Number(Boolean(a.rosterOnly)) || (b.lastAt ? Date.parse(b.lastAt) : -Infinity) - (a.lastAt ? Date.parse(a.lastAt) : -Infinity));
+  const hasRegisteredGroups = list.some(thread => thread.rosterOnly);
   const sections = filter === 'groups' ? [
+    { title: '腾讯通登记群', items: list.filter(thread => thread.rosterOnly) },
     { title: '部门与自建群', items: list.filter(thread => !thread.imported) },
-    { title: '腾讯通群', items: list.filter(thread => thread.imported) },
+    { title: hasRegisteredGroups ? '其他导入群' : '腾讯通群', items: list.filter(thread => thread.imported && !thread.rosterOnly) },
   ].filter(section => section.items.length > 0) : [{ title: '', items: list }];
   const groups = (threads ?? []).filter(thread => thread.kind === 'group'
     && thread.members.some(member => member.name === active?.title));
 
   function openThread(key: string) {
     setThreadKey(key);
+    if (key.startsWith('registered-')) setShowDetails(true);
     onThreadChange(key);
   }
 
@@ -145,7 +148,7 @@ export default function Messaging({ client, identity, department, target, initia
                   {thread.lastAt && <time dateTime={thread.lastAt}>{dateLabel(thread.lastAt, true)}</time>}
                 </span>
                 <span className="conversation-line">
-                  <small>{thread.last || '暂无消息'}</small>
+                  <small>{thread.rosterOnly ? '查看群成员' : thread.last || '暂无消息'}</small>
                   <span className="conversation-markers">
                     {favorites.includes(thread.key) && <Star size={12} className="favorite-mark" aria-hidden="true" />}
                     {thread.mentions > 0 && <AtSign size={13} aria-label="有人提醒你" />}
@@ -209,7 +212,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
   const firstLatest = latest[0]?.id ?? Infinity;
   const shown = historyWindow?.rows ?? [...older.filter(row => row.id < firstLatest), ...latest];
   const currentID = page?.rows.at(-1)?.id ?? 0;
-  const outgoing = thread.kind !== 'system';
+  const outgoing = thread.kind !== 'system' && !thread.rosterOnly;
   const readPeerCount = thread.members.filter(member => member.name !== identity).length;
   const contact = thread.contact;
   const peerDepartment = contact ? departmentName(contact.department) : department;
@@ -217,6 +220,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
     : thread.kind === 'group' ? (thread.imported ? '跨部门群' : department) + ' · ' + thread.members.length + ' 位成员'
       : contact ? (contact.online ? '在线' : '离线') + ' · ' + peerDepartment : peerDepartment;
   useEffect(() => {
+    if (thread.rosterOnly) return;
     const controller = new AbortController();
     let handle = 0;
     async function load() {
@@ -240,7 +244,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
     }
     void load();
     return () => { controller.abort(); window.clearTimeout(handle); };
-  }, [client, path]);
+  }, [client, path, thread.rosterOnly]);
 
   const focusMessage = useCallback((id: string) => {
     const area = scroller.current;
@@ -372,8 +376,8 @@ function Conversation({ client, thread, identity, department, target, showDetail
         <div className="detail-actions push-end">
           <button className="icon-button" aria-label={favorite ? '取消收藏会话' : '收藏会话'} title={favorite ? '取消收藏会话' : '收藏会话'}
             aria-pressed={favorite} onClick={toggleFavorite}><Star size={18} className={favorite ? 'favorite-mark' : undefined} /></button>
-          <button className="icon-button" aria-label="搜索聊天记录" title="搜索聊天记录"
-            onClick={() => { setDetailTab('records'); setDetails(true); setSearchFocus(value => value + 1); }}><Search size={18} /></button>
+          {!thread.rosterOnly && <button className="icon-button" aria-label="搜索聊天记录" title="搜索聊天记录"
+            onClick={() => { setDetailTab('records'); setDetails(true); setSearchFocus(value => value + 1); }}><Search size={18} /></button>}
           <button className="icon-button" aria-expanded={showDetails} aria-label="会话信息" title="会话信息"
             onClick={() => setDetails(!showDetails)}><PanelRight size={18} /></button>
         </div>
@@ -390,7 +394,8 @@ function Conversation({ client, thread, identity, department, target, showDetail
         {(historyWindow ? historyWindow.more : historyMore ?? page?.more) && <li className="chat-history"><button className="text-button" onClick={() => void loadOlder()} disabled={historyBusy}>
           {historyBusy ? '正在读取…' : '加载更早消息'}
         </button></li>}
-        {!page && !historyWindow && !error && <li><Empty loading>正在读取消息…</Empty></li>}
+        {thread.rosterOnly && <li><Empty>请在会话信息中查看已登记的群成员</Empty></li>}
+        {!thread.rosterOnly && !page && !historyWindow && !error && <li><Empty loading>正在读取消息…</Empty></li>}
         {(page || historyWindow) && shown.length === 0 && <li><Empty>暂无消息</Empty></li>}
         {shown.map((row, i) => {
           const previous = shown[i - 1];
@@ -413,10 +418,10 @@ function Conversation({ client, thread, identity, department, target, showDetail
           returnToLatest();
           setPage(previous => ({ rows: [...(previous?.rows ?? []).filter(previous => previous.id !== row.id), row], more: previous?.more ?? false }));
           refresh();
-        }} /> : <div className="chat-readonly"><Bell size={15} />{thread.kind === 'system' ? '系统通知为只读' : '当前通信规则禁止发送和回复'}</div>}
+        }} /> : <div className="chat-readonly"><Bell size={15} />{thread.kind === 'system' ? '系统通知为只读' : thread.rosterOnly ? '群成员管理视图' : '当前通信规则禁止发送和回复'}</div>}
     </div>
     {showDetails && <aside className="chat-info" aria-label="会话详情">
-      <header className="section-header"><Tabs items={details} value={detailTab} onChange={setDetailTab}
+      <header className="section-header"><Tabs items={thread.rosterOnly ? details.slice(0, 1) : details} value={detailTab} onChange={setDetailTab}
         label="会话详情视图" /><button className="icon-button push-end" aria-label="关闭会话信息" onClick={() => setDetails(false)}><X size={16} /></button></header>
       {detailTab === 'info' ? <div className="chat-context">
         <div className="chat-profile"><ThreadIcon thread={thread} size={21} /><div><h3>{thread.title}</h3>

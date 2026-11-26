@@ -11,10 +11,12 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"workbench.local/workbench/internal/admin/store"
 	"workbench.local/workbench/internal/cases"
+	"workbench.local/workbench/internal/identity"
 )
 
 const adminPageSize = 12
@@ -25,13 +27,16 @@ type accountState struct {
 }
 
 type managedAccount struct {
-	Code        string `json:"code"`
-	Name        string `json:"name"`
-	Job         string `json:"job"`
-	Revision    int32  `json:"revision"`
-	SystemAdmin bool   `json:"systemAdmin"`
-	AuditReader bool   `json:"auditReader"`
-	Editable    bool   `json:"editable"`
+	Code             string `json:"code"`
+	Name             string `json:"name"`
+	Department       string `json:"department"`
+	Login            string `json:"login,omitempty"`
+	NeedsCredentials bool   `json:"needsCredentials,omitempty"`
+	Job              string `json:"job"`
+	Revision         int32  `json:"revision"`
+	SystemAdmin      bool   `json:"systemAdmin"`
+	AuditReader      bool   `json:"auditReader"`
+	Editable         bool   `json:"editable"`
 	accountState
 }
 
@@ -47,7 +52,8 @@ func accountView(row store.ListManagedAccountsRow, actorCode string) managedAcco
 		roles = append(roles, "settlement")
 	}
 	return managedAccount{
-		Code: row.Code, Name: row.Name, Job: row.Job, Revision: row.AccountRevision,
+		Code: row.Code, Name: row.Name, Department: row.Department, Login: row.Login, NeedsCredentials: row.NeedsCredentials,
+		Job: row.Job, Revision: row.AccountRevision,
 		SystemAdmin: row.SystemAdmin, AuditReader: row.AuditReader,
 		Editable:     row.Code != actorCode && !row.SystemAdmin,
 		accountState: accountState{Enabled: row.AccountEnabled, Roles: roles},
@@ -87,7 +93,7 @@ func (s service) listAdminAccounts(w http.ResponseWriter, req *http.Request, use
 		return
 	}
 	rows, err := store.New(s.db).ListManagedAccounts(req.Context(), store.ListManagedAccountsParams{
-		Department: user.Department, Enabled: enabled, Keyword: keyword, Role: role, StartAt: offset,
+		Department: user.Department, AllowRtx: s.canManageRTX(account), Enabled: enabled, Keyword: keyword, Role: role, StartAt: offset,
 	})
 	if err != nil {
 		unavailable(w, "list managed accounts")
@@ -101,10 +107,22 @@ func (s service) listAdminAccounts(w http.ResponseWriter, req *http.Request, use
 }
 
 var (
-	errAccountProtected = errors.New("protected account")
-	errAccountRevision  = errors.New("account changed")
-	errAccountPrivilege = errors.New("account administration required")
+	errAccountProtected  = errors.New("protected account")
+	errAccountRevision   = errors.New("account changed")
+	errAccountPrivilege  = errors.New("account administration required")
+	errActivationProfile = errors.New("activation profile required or unexpected")
 )
+
+type rtxActivation struct {
+	Name       string `json:"name"`
+	Department string `json:"department"`
+	Username   string `json:"username"`
+	Password   string `json:"password"`
+}
+
+func validActivationField(value string, max int) bool {
+	return value != "" && utf8.RuneCountInString(value) <= max && !strings.ContainsFunc(value, unicode.IsControl)
+}
 
 func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, user cases.Identity) {
 	ctx := req.Context()
@@ -113,10 +131,11 @@ func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, us
 		return
 	}
 	var body struct {
-		Enabled  *bool     `json:"enabled"`
-		Roles    *[]string `json:"roles"`
-		Revision int32     `json:"revision"`
-		Reason   string    `json:"reason"`
+		Enabled    *bool          `json:"enabled"`
+		Roles      *[]string      `json:"roles"`
+		Revision   int32          `json:"revision"`
+		Reason     string         `json:"reason"`
+		Activation *rtxActivation `json:"activation"`
 	}
 	if !readJSON(w, req, &body) {
 		return
@@ -139,6 +158,33 @@ func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, us
 		}
 		roles[role] = true
 	}
+	var password identity.Password
+	if profile := body.Activation; profile != nil {
+		if !s.canManageRTX(accountAccess(ctx)) || !*body.Enabled {
+			failure(w, http.StatusForbidden, "只有指定管理员可以首次开通导入账号")
+			return
+		}
+		profile.Name = strings.TrimSpace(profile.Name)
+		profile.Department = strings.TrimSpace(profile.Department)
+		profile.Username = identity.Username(profile.Username)
+		if !validActivationField(profile.Name, 100) || profile.Name == "工作台" ||
+			!validActivationField(profile.Department, 100) || strings.ContainsAny(profile.Department, ":/\\") ||
+			profile.Department == identity.UnassignedDepartment || profile.Department == "team-a" || profile.Department == "team-b" ||
+			profile.Username == "" {
+			failure(w, http.StatusBadRequest, "请填写核实后的姓名、部门及有效登录账号")
+			return
+		}
+		if !s.acquirePasswordSlot(w) {
+			return
+		}
+		var err error
+		password, err = identity.HashPassword(profile.Password)
+		<-s.formal.slots
+		if err != nil {
+			failure(w, http.StatusBadRequest, "初始密码至少 8 个字符，须包含字母大小写、数字或符号中的三类")
+			return
+		}
+	}
 	code := chi.URLParam(req, "code")
 	var result managedAccount
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
@@ -150,7 +196,7 @@ func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, us
 		if !admin.AccountEnabled || !admin.SystemAdmin {
 			return errAccountPrivilege
 		}
-		target, err := q.LockManagedAccount(ctx, store.LockManagedAccountParams{Department: user.Department, Code: code})
+		target, err := q.LockManagedAccount(ctx, store.LockManagedAccountParams{Department: user.Department, Code: code, AllowRtx: s.canManageRTX(admin)})
 		if err != nil {
 			return err
 		}
@@ -160,6 +206,9 @@ func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, us
 		}
 		if result.Revision != body.Revision {
 			return errAccountRevision
+		}
+		if (target.NeedsCredentials && *body.Enabled) != (body.Activation != nil) {
+			return errActivationProfile
 		}
 		after := accountState{Enabled: *body.Enabled, Roles: make([]string, 0, len(roles))}
 		for _, role := range adminRoles {
@@ -179,10 +228,25 @@ func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, us
 			return err
 		}
 		if err := q.UpdateManagedAccount(ctx, store.UpdateManagedAccountParams{
-			Department: user.Department, Code: code, Enabled: after.Enabled,
+			Department: target.Department, Code: code, Enabled: after.Enabled,
 			Communication: roles["communication"], PerformanceRules: roles["performanceRules"], Settlement: roles["settlement"],
 		}); err != nil {
 			return err
+		}
+		if profile := body.Activation; profile != nil {
+			if err := q.SaveOrganizationUnit(ctx, store.SaveOrganizationUnitParams{ID: profile.Department, Name: profile.Department}); err != nil {
+				return err
+			}
+			if err := q.SetRTXActivationProfile(ctx, store.SetRTXActivationProfileParams{Code: code, Name: profile.Name, Department: profile.Department}); err != nil {
+				return err
+			}
+			if err := q.SavePassword(ctx, store.SavePasswordParams{
+				AccountCode: code, Username: profile.Username, Salt: password.Salt, Digest: password.Digest,
+			}); err != nil {
+				return err
+			}
+			result.Name, result.Department, result.Login = profile.Name, profile.Department, profile.Username
+			result.NeedsCredentials = false
 		}
 		if !after.Enabled {
 			if err := q.RevokeAccountSessions(ctx, code); err != nil {
@@ -198,11 +262,16 @@ func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, us
 		result.accountState = after
 		return nil
 	})
+	var dbErr *pgconn.PgError
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		failure(w, http.StatusNotFound, "未找到本部门账号")
 	case errors.Is(err, errAccountProtected):
 		failure(w, http.StatusConflict, "系统管理员账号由单独授权配置管理")
+	case errors.Is(err, errActivationProfile):
+		failure(w, http.StatusBadRequest, "首次启用须核对姓名、部门并设置初始密码")
+	case errors.As(err, &dbErr) && dbErr.Code == "23505":
+		failure(w, http.StatusConflict, "姓名或登录账号已存在")
 	case errors.Is(err, errAccountRevision):
 		failure(w, http.StatusConflict, "账号已更新，请刷新后重新编辑")
 	case errors.Is(err, errAccountPrivilege):

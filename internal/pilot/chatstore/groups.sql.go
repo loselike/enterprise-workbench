@@ -70,3 +70,48 @@ func (q *Queries) GroupThreads(ctx context.Context, arg GroupThreadsParams) ([]G
 	}
 	return items, nil
 }
+
+const managedRTXGroupRosters = `-- name: ManagedRTXGroupRosters :many
+SELECT g.id::text AS id, g.title,
+    array_agg(p.name ORDER BY p.code)::text[] AS names,
+    array_agg(p.department ORDER BY p.code)::text[] AS departments
+FROM pilot_chat_group g
+JOIN workbench_rtx_group_member m ON m.source_group_id = g.rtx_source_id
+JOIN workbench_registration r ON r.source_id = m.source_user_id
+JOIN pilot_directory_person p ON p.code = r.provisioned_code
+GROUP BY g.id
+HAVING bool_or(r.managed_account)
+ORDER BY g.rtx_source_id
+`
+
+type ManagedRTXGroupRostersRow struct {
+	ID          string
+	Title       string
+	Names       []string
+	Departments []string
+}
+
+func (q *Queries) ManagedRTXGroupRosters(ctx context.Context) ([]ManagedRTXGroupRostersRow, error) {
+	rows, err := q.db.Query(ctx, managedRTXGroupRosters)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ManagedRTXGroupRostersRow
+	for rows.Next() {
+		var i ManagedRTXGroupRostersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Names,
+			&i.Departments,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

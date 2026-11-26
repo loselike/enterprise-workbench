@@ -39,8 +39,12 @@ func (s service) replyIdentity(w http.ResponseWriter, user cases.Identity, accou
 		AuditReader        bool `json:"auditReader"`
 		Formal             bool `json:"formal"`
 		MustChangePassword bool `json:"mustChangePassword"`
-		RTXReviewer        bool `json:"rtxReviewer,omitempty"`
-	}{user, account.SystemAdmin, account.AuditReader, s.formal != nil, mustChangePassword, s.canReviewRTX(account)})
+	}{user, account.SystemAdmin, account.AuditReader, s.formal != nil, mustChangePassword})
+}
+
+func (s service) canManageRTX(account store.AccountAccessRow) bool {
+	return s.formal != nil && account.AccountEnabled && account.SystemAdmin &&
+		s.rtxReviewerCode != "" && s.rtxReviewerCode == account.Code
 }
 
 func (s service) authorized(access cases.DemoAccess, handler action, allowPasswordChangeSession bool) http.HandlerFunc {

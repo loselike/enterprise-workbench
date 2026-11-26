@@ -48,6 +48,7 @@ func TestRTXGroups(t *testing.T) {
 	const memberB = "96541002"
 	const outsider = "96541003"
 	const pendingSource = "96541004"
+	const pendingCode = "RTX-" + pendingSource
 	const deptA = "导入测试甲部"
 	const deptB = "导入测试乙部"
 	const tag = "合成跨部门协作群"
@@ -61,8 +62,8 @@ func TestRTXGroups(t *testing.T) {
 		}
 		exec("DELETE FROM pilot_chat_group WHERE rtx_source_id=ANY($1)", []string{groupSource, inconsistentSource})
 		exec("DELETE FROM workbench_registration WHERE source_id=ANY($1)", append(ids, pendingSource))
-		exec("DELETE FROM pilot_audit WHERE department=ANY($1)", []string{deptA, deptB})
-		exec("DELETE FROM pilot_directory_person WHERE code=ANY($1)", codes)
+		exec("DELETE FROM pilot_audit WHERE department=ANY($1)", []string{deptA, deptB, "待确认部门"})
+		exec("DELETE FROM pilot_directory_person WHERE code=ANY($1)", append(codes, pendingCode))
 		exec("DELETE FROM workbench_department WHERE id=ANY($1)", []string{deptA, deptB})
 	}()
 	exec("INSERT INTO workbench_department(id,name) VALUES ($1,$1),($2,$2)", deptA, deptB)
@@ -221,38 +222,92 @@ func TestRTXGroups(t *testing.T) {
 	exec("UPDATE pilot_directory_person SET account_enabled=false WHERE code=$1", codes[1])
 	call("GET", groupPath, "", nil, cookies[1], 401)
 
-	const rosterPath = "/api/admin/rtx-roster"
+	const rosterTitle = "待开通测试群"
 	exec("INSERT INTO workbench_registration(source_id,source_login,display_name) VALUES ($1,'pending.synthetic','待开通测试姓名')", pendingSource)
-	groupDraft(fmt.Sprintf(groupFields, inconsistentSource, "待开通测试群", fmt.Sprintf("%q,%q", pendingSource, memberA)))
+	groupDraft(fmt.Sprintf(groupFields, inconsistentSource, rosterTitle, fmt.Sprintf("%q", pendingSource)))
 	if err := importRTXGroups(ctx, db, draftPath); err != nil {
 		t.Fatal(err)
 	}
-	call("GET", rosterPath, "", nil, nil, 401)
-	call("GET", rosterPath, "", nil, cookies[2], 403)
-	exec("UPDATE pilot_directory_person SET system_admin=true WHERE code=ANY($1)", []string{codes[0], codes[2]})
-	call("GET", rosterPath, "", nil, cookies[2], 403)
-	review := call("GET", rosterPath, "", nil, cookies[0], 200)
-	var payload struct {
-		People []struct {
-			ID, DisplayName string
-			Pending         bool
-		}
-		Groups []struct {
-			ID      string
-			Members []string
-		}
-	}
-	if err := json.Unmarshal(review.Body.Bytes(), &payload); err != nil {
+	registrationPath := filepath.Join(t.TempDir(), "registration.json")
+	registration := fmt.Sprintf(`{"format":"workbench-rtx-registration-draft/v1","source":"Tencent RTX","accounts":[{"sourceUserId":%q}]}`, pendingSource)
+	if err := os.WriteFile(registrationPath, []byte(registration), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if len(payload.Groups) != 1 || payload.Groups[0].ID != inconsistentSource || len(payload.Groups[0].Members) != 2 ||
-		len(payload.People) != 2 || !payload.People[1].Pending || payload.People[1].ID != pendingSource ||
-		payload.People[1].DisplayName != "待开通测试姓名" || review.Header().Get("Cache-Control") != "no-store" {
-		t.Fatal("review did not return the pending roster and its group membership safely")
+	for i := 0; i < 2; i++ {
+		if err := registerDisabledRTX(ctx, db, registrationPath); err != nil {
+			t.Fatal(err)
+		}
 	}
-	me := call("GET", "/api/me", "", nil, cookies[0], 200)
-	if !strings.Contains(me.Body.String(), `"rtxReviewer":true`) {
-		t.Fatal("the appointed roster reviewer cannot see the review entry")
+	var pendingGroup string
+	if err := db.QueryRow(ctx, "SELECT id::text FROM pilot_chat_group WHERE rtx_source_id=$1", inconsistentSource).Scan(&pendingGroup); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM pilot_directory_person p WHERE code=$1 AND NOT account_enabled AND NOT EXISTS (SELECT 1 FROM workbench_password WHERE account_code=p.code))", pendingCode).Scan(&exists); err != nil || !exists {
+		t.Fatal("registration must create a disabled account without a password")
+	}
+	const users = "/api/admin/users"
+	call("GET", users, "", nil, nil, 401)
+	call("GET", users, "", nil, cookies[2], 403)
+	exec("UPDATE pilot_directory_person SET system_admin=true WHERE code=ANY($1)", []string{codes[0], codes[2]})
+	review := call("GET", users+"?status=disabled&q=pending.synthetic", "", nil, cookies[0], 200)
+	var accounts struct {
+		Items []struct {
+			Code, Name, Department, Login       string
+			Revision                            int
+			Enabled, NeedsCredentials, Editable bool
+		}
+	}
+	if err := json.Unmarshal(review.Body.Bytes(), &accounts); err != nil {
+		t.Fatal(err)
+	}
+	if len(accounts.Items) != 1 {
+		t.Fatal("designated administrator did not find the registered account")
+	}
+	pending := accounts.Items[0]
+	if pending.Code != pendingCode || pending.Name != "待开通测试姓名" || pending.Department != "待确认部门" ||
+		pending.Login != "pending.synthetic" || pending.Enabled || !pending.NeedsCredentials || !pending.Editable {
+		t.Fatal("registered account fields are incomplete")
+	}
+	otherAdmin := call("GET", users+"?q="+pendingCode, "", nil, cookies[2], 200)
+	if strings.Contains(otherAdmin.Body.String(), pendingCode) {
+		t.Fatal("other department administrator can see the dormant account")
+	}
+	activationWithoutProfile := []byte(fmt.Sprintf(`{"enabled":true,"roles":[],"revision":%d}`, pending.Revision))
+	call("PUT", users+"/"+pendingCode, "application/json", activationWithoutProfile, cookies[2], 404)
+	call("PUT", users+"/"+pendingCode, "application/json", activationWithoutProfile, cookies[0], 400)
+	registered := call("GET", chat, "", nil, cookies[0], 200)
+	var rosters []struct {
+		Key, Title string
+		RosterOnly bool
+		Members    []cases.Identity
+	}
+	if err := json.Unmarshal(registered.Body.Bytes(), &rosters); err != nil {
+		t.Fatal(err)
+	}
+	found = false
+	for _, thread := range rosters {
+		if thread.Key == "registered-"+pendingGroup {
+			found = thread.RosterOnly && thread.Title == rosterTitle && len(thread.Members) == 1 &&
+				thread.Members[0].Name == pending.Name
+		}
+	}
+	if !found {
+		t.Fatal("designated administrator did not find the registered group roster")
+	}
+	otherThreads := call("GET", chat, "", nil, cookies[2], 200)
+	if strings.Contains(otherThreads.Body.String(), rosterTitle) {
+		t.Fatal("another administrator can see the registered group roster")
+	}
+	call("GET", chat+"/registered-"+pendingGroup, "", nil, cookies[0], 404)
+	call("GET", chat+"/group-"+pendingGroup+"/history", "", nil, cookies[0], 404)
+	call("GET", "/api/admin/rtx-roster", "", nil, cookies[0], 404)
+	activation := []byte(fmt.Sprintf(`{"enabled":true,"roles":[],"revision":%d,"activation":{"name":"待开通测试姓名","department":%q,"username":"pending.synthetic","password":"Aa1*xxxx"}}`, pending.Revision, deptB))
+	call("PUT", users+"/"+pendingCode, "application/json", activation, cookies[0], 200)
+	if err := db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM workbench_password w JOIN pilot_directory_person p ON p.code=w.account_code WHERE p.code=$1 AND p.account_enabled AND w.must_change_password AND length(w.digest)>0)", pendingCode).Scan(&exists); err != nil || !exists {
+		t.Fatal("activation must enable the account with a temporary password hash")
+	}
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM workbench_chat_group_member WHERE group_id=$1::uuid", pendingGroup).Scan(&memberCount); err != nil || memberCount != 1 {
+		t.Fatal("activated account did not become an eligible member of its original group")
 	}
 	const demoToken = "synthetic-demo-access-token"
 	demo := pilot.NewRouter(db, cases.DemoAccess{TeamAToken: demoToken}, fstest.MapFS{})
