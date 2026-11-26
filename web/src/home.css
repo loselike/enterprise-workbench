@@ -87,19 +87,3 @@
   .dashboard-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dashboard-activity button .dashboard-arrow { display: none; }
 }
-@media (max-width: 760px) {
-  .dashboard, .dashboard-columns, .dashboard-stack { gap: 10px; }
-  .dashboard-welcome { min-height: 87px; padding: 10px 12px; }
-  .dashboard-welcome::before { inset-inline-start: 54%; opacity: .6; }
-  .dashboard-stats, .dashboard-modules, .dashboard-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .dashboard-columns { grid-template-columns: minmax(0, 1fr); }
-  .dashboard-stat:nth-child(odd) { border-inline-start: 0; }
-  .dashboard-stat:nth-child(n + 3) { border-top: 1px solid var(--line); }
-  .dashboard-module { min-height: 57px; }
-}
-@media (max-width: 420px) {
-  .dashboard-panel { --space: 12px; }
-  .dashboard-tabs .tabs { gap: 10px; }
-  .dashboard-module .dashboard-icon { width: 29px; height: 29px; }
-  .dashboard-module .dashboard-icon svg { width: 16px; }
-}
