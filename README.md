@@ -73,14 +73,21 @@ psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0007_case_assignment.sq
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0008_case_import_center.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0009_performance_rules.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0010_performance_settlement.sql
-psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0011_system_administration.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f testdata/pilot_seed.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0011_system_administration.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0012_browser_session.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0013_chat_access.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0014_formal_identity.sql
 WB_DEMO_PORT=18147 go run ./cmd/workbench
 ```
 
 启动后执行 `python3 deploy/verify.py` 做只读检查。使用 `--write` 会留下可辨认的合成验收记录。使用 `WB_TEST_DATABASE_URL="$WB_DATABASE_URL" go test ./...` 运行案件追溯测试。
 
 
+
+## 正式账号
+
+正式身份服务支持工作台独立账号、图形验证码、人员登记和密码重置。配置及开通流程见[正式账号运维](docs/FORMAL_IDENTITY.md)。
 
 ## 版本管理
 

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowLeftRight, Ban, Building2, ChevronDown, ChevronRight, Folder, MessageSquare, Search, UserRound } from 'lucide-react';
 import { type Client, errorText } from './api';
-import { departmentName, departments, put, useDirectory, type DirectoryState, type Employee } from './directory-data';
+import { departmentName, put, useDirectory, type DirectoryState, type Employee } from './directory-data';
 import { Matrix, PolicyDialog, Presets, maskLabel } from './communication-permissions';
 import { Empty, Notice, SearchInput } from './ui';
 import { ChatAccessEditor } from './chat-access';
@@ -25,6 +25,7 @@ export default function Directory({ client, data, error, reload: refresh, permis
   const canEdit = permissions && data?.canManage;
 
   const people = data?.people ?? [];
+  const units = [...new Set(people.map(person => person.department))].sort();
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const visible = people.filter(person => (!department || person.department === department) && (!job || person.job === job) &&
     (!status || person.online === (status === 'online')) &&
@@ -57,11 +58,12 @@ export default function Directory({ client, data, error, reload: refresh, permis
           <button className="org-company" aria-current={!department ? 'true' : undefined} onClick={() => changeDepartment('')}>
             <Building2 size={17} />企业总公司 <span>{people.length}</span>
           </button>
-          {departments.map(unit => {
+          {units.map((id, index) => {
+            const unit = { id, name: departmentName(id) };
             const members = people.filter(person => person.department === unit.id);
             const roles = [...new Set(members.map(person => person.job))];
             const open = !collapsed.includes(unit.id);
-            const treeId = 'directory-jobs-' + unit.id;
+            const treeId = 'directory-jobs-' + index;
             return <div className="org-department" key={unit.id}>
               <div className="org-unit">
                 <button className="org-expand" aria-label={(open ? '收起 ' : '展开 ') + unit.name}

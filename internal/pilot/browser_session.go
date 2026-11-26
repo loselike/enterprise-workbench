@@ -11,6 +11,7 @@ import (
 
 const (
 	browserSessionCookie = "__Secure-workbench-session"
+	formalSessionCookie  = "__Host-workbench-session"
 	browserSessionTTL    = 30 * 24 * time.Hour
 )
 
@@ -23,8 +24,15 @@ func newBrowserSession() (string, []byte, error) {
 	return base64.RawURLEncoding.EncodeToString(secret[:]), digest[:], nil
 }
 
-func browserSessionHash(req *http.Request) []byte {
-	cookie, err := req.Cookie(browserSessionCookie)
+func sessionCookieName(formal bool) string {
+	if formal {
+		return formalSessionCookie
+	}
+	return browserSessionCookie
+}
+
+func browserSessionHash(req *http.Request, formal bool) []byte {
+	cookie, err := req.Cookie(sessionCookieName(formal))
 	if err != nil || len(cookie.Value) != base64.RawURLEncoding.EncodedLen(32) {
 		return nil
 	}
@@ -36,10 +44,14 @@ func browserSessionHash(req *http.Request) []byte {
 	return digest[:]
 }
 
-func writeBrowserSession(w http.ResponseWriter, secret string, expires time.Time, maxAge int) {
+func writeBrowserSession(w http.ResponseWriter, secret string, expires time.Time, maxAge int, formal bool) {
+	path := ""
+	if formal {
+		path = "/"
+	}
 	// The browser derives the API path from the external URL, including any reverse-proxy prefix.
 	http.SetCookie(w, &http.Cookie{
-		Name: browserSessionCookie, Value: secret, Expires: expires, MaxAge: maxAge,
+		Name: sessionCookieName(formal), Value: secret, Expires: expires, MaxAge: maxAge, Path: path,
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
 }

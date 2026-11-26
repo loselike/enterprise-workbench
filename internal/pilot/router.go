@@ -14,30 +14,56 @@ import (
 )
 
 type service struct {
-	db *pgxpool.Pool
+	db     *pgxpool.Pool
+	formal *formalAuth
 }
 
 type action func(http.ResponseWriter, *http.Request, cases.Identity)
 
 func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS) http.Handler {
-	s := service{db: db}
+	return newRouter(service{db: db}, access, web)
+}
+
+func NewFormalRouter(db *pgxpool.Pool, web fs.FS, origin string, key []byte) (http.Handler, error) {
+	formal, err := newFormalAuth(origin, key)
+	if err != nil {
+		return nil, err
+	}
+	return newRouter(service{db: db, formal: formal}, cases.DemoAccess{}, web), nil
+}
+
+func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
+	db := s.db
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Set("Referrer-Policy", "no-referrer")
+			if s.formal != nil {
+				w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+			}
 			w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 			w.Header().Set("Cache-Control", "no-store")
 			next.ServeHTTP(w, req)
 		})
 	})
-	auth := func(handler action) http.HandlerFunc { return s.authorized(access, handler) }
+	auth := func(handler action) http.HandlerFunc { return s.authorized(access, handler, false) }
+	authAccount := func(handler action) http.HandlerFunc { return s.authorized(access, handler, true) }
 	legacy := cases.NewRouter(db, access)
 	r.Get("/healthz", legacy.ServeHTTP)
 	r.Get("/api/cases/{caseID}/trace", auth(func(w http.ResponseWriter, req *http.Request, user cases.Identity) {
 		cases.ServeTrace(db, w, req, user)
 	}))
-	r.Post("/api/login", s.signIn(access))
+	r.Get("/api/login/config", func(w http.ResponseWriter, req *http.Request) {
+		reply(w, http.StatusOK, map[string]bool{"formal": s.formal != nil})
+	})
+	if s.formal != nil {
+		r.Post("/api/login", s.formalSignIn)
+		r.Post("/api/login/captcha", s.issueCaptcha)
+		r.Post("/api/me/password", authAccount(s.changeFormalPassword))
+	} else {
+		r.Post("/api/login", s.signIn(access))
+	}
 	r.Post("/api/logout", s.signOut)
 	r.Get("/api/admin/users", auth(s.listAdminAccounts))
 	r.Get("/api/admin/roles", auth(s.listAdminRoles))
@@ -48,8 +74,9 @@ func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS) http.Handle
 	r.Get("/api/admin/login-logs/{id}", auth(s.auditDetail(loginLog)))
 	r.Post("/api/admin/operation-logs/export", auth(s.exportAudit(operationLog)))
 	r.Post("/api/admin/login-logs/export", auth(s.exportAudit(loginLog)))
-	r.Get("/api/me", auth(func(w http.ResponseWriter, req *http.Request, user cases.Identity) {
-		replyIdentity(w, user, accountAccess(req.Context()))
+	r.Get("/api/me", authAccount(func(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+		mustChangePassword, _ := req.Context().Value(mustChangePasswordKey{}).(bool)
+		replyIdentity(w, user, accountAccess(req.Context()), s.formal != nil, mustChangePassword)
 	}))
 	r.Get("/api/messages", auth(s.messages))
 	r.Post("/api/messages", auth(s.sendMessage))

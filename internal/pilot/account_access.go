@@ -16,6 +16,7 @@ import (
 )
 
 type accountAccessKey struct{}
+type mustChangePasswordKey struct{}
 
 func accountAccess(ctx context.Context) store.AccountAccessRow {
 	account, _ := ctx.Value(accountAccessKey{}).(store.AccountAccessRow)
@@ -31,42 +32,50 @@ func rejectSignIn(w http.ResponseWriter) {
 	failure(w, http.StatusUnauthorized, "请使用有效的试运行访问码")
 }
 
-func replyIdentity(w http.ResponseWriter, user cases.Identity, account store.AccountAccessRow) {
+func replyIdentity(w http.ResponseWriter, user cases.Identity, account store.AccountAccessRow, formal, mustChangePassword bool) {
 	reply(w, http.StatusOK, struct {
 		cases.Identity
-		SystemAdmin bool `json:"systemAdmin"`
-		AuditReader bool `json:"auditReader"`
-	}{user, account.SystemAdmin, account.AuditReader})
+		SystemAdmin        bool `json:"systemAdmin"`
+		AuditReader        bool `json:"auditReader"`
+		Formal             bool `json:"formal"`
+		MustChangePassword bool `json:"mustChangePassword"`
+	}{user, account.SystemAdmin, account.AuditReader, formal, mustChangePassword})
 }
 
-func (s service) authorized(access cases.DemoAccess, handler action) http.HandlerFunc {
+func (s service) authorized(access cases.DemoAccess, handler action, allowPasswordChangeSession bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
 		q := store.New(s.db)
 		var user cases.Identity
 		var account store.AccountAccessRow
 		var err error
+		var mustChangePassword bool
 		if authorization := req.Header.Get("Authorization"); authorization != "" {
+			if s.formal != nil {
+				formalRejected(w)
+				return
+			}
 			var ok bool
 			user, ok = access.Authenticate(authorization)
 			if !ok {
-				rejectSignIn(w)
+				s.rejectSession(w)
 				return
 			}
 			account, err = loadAccount(ctx, q, user)
 		} else {
-			digest := browserSessionHash(req)
+			digest := browserSessionHash(req, s.formal != nil)
 			if digest == nil {
-				rejectSignIn(w)
+				s.rejectSession(w)
 				return
 			}
-			if req.Method != http.MethodGet && req.Method != http.MethodHead && !sameOriginWrite(req) {
+			if req.Method != http.MethodGet && req.Method != http.MethodHead && !s.sessionWriteAllowed(req) {
 				failure(w, http.StatusForbidden, "请从工作台发起操作")
 				return
 			}
 			var session store.AccountForSessionRow
-			session, err = q.AccountForSession(ctx, digest)
+			session, err = q.AccountForSession(ctx, store.AccountForSessionParams{TokenHash: digest, Formal: s.formal != nil})
 			user = cases.Identity{Department: session.Department, Name: session.Name}
+			mustChangePassword = session.MustChangePassword
 			account = store.AccountAccessRow{
 				Code: session.Code, AccountEnabled: session.AccountEnabled,
 				SystemAdmin: session.SystemAdmin, AuditReader: session.AuditReader,
@@ -74,14 +83,19 @@ func (s service) authorized(access cases.DemoAccess, handler action) http.Handle
 		}
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
-			rejectSignIn(w)
+			s.rejectSession(w)
 		case err != nil:
-			unavailable(w, "check demo account status")
+			unavailable(w, "check account status")
 		case !account.AccountEnabled:
-			rejectSignIn(w)
+			s.rejectSession(w)
+		case mustChangePassword && !allowPasswordChangeSession:
+			failure(w, http.StatusForbidden, "请先修改初始密码")
 		default:
 			req = withAuditIP(req)
-			handler(w, req.WithContext(context.WithValue(req.Context(), accountAccessKey{}, account)), user)
+			ctx := context.WithValue(req.Context(), accountAccessKey{}, account)
+			ctx = context.WithValue(ctx, formalContextKey{}, s.formal != nil)
+			ctx = context.WithValue(ctx, mustChangePasswordKey{}, mustChangePassword)
+			handler(w, req.WithContext(ctx), user)
 		}
 	}
 }
@@ -99,7 +113,7 @@ func (s service) signIn(access cases.DemoAccess) http.HandlerFunc {
 		if known {
 			err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 				var err error
-				account, secret, expires, err = createSession(ctx, req, q.WithTx(tx), user)
+				account, secret, expires, err = createSession(ctx, req, q.WithTx(tx), user, browserSessionTTL, false)
 				return err
 			})
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -123,12 +137,12 @@ func (s service) signIn(access cases.DemoAccess) http.HandlerFunc {
 			rejectSignIn(w)
 			return
 		}
-		writeBrowserSession(w, secret, expires, int(browserSessionTTL.Seconds()))
-		replyIdentity(w, user, account)
+		writeBrowserSession(w, secret, expires, int(browserSessionTTL.Seconds()), false)
+		replyIdentity(w, user, account, false, false)
 	}
 }
 
-func createSession(ctx context.Context, req *http.Request, q *store.Queries, user cases.Identity) (store.AccountAccessRow, string, time.Time, error) {
+func createSession(ctx context.Context, req *http.Request, q *store.Queries, user cases.Identity, ttl time.Duration, formal bool) (store.AccountAccessRow, string, time.Time, error) {
 	locked, err := q.LockAccountForSignIn(ctx, store.LockAccountForSignInParams{Department: user.Department, Actor: user.Name})
 	account := store.AccountAccessRow(locked)
 	if err != nil {
@@ -145,7 +159,7 @@ func createSession(ctx context.Context, req *http.Request, q *store.Queries, use
 	if err := q.DeleteExpiredSessions(ctx); err != nil {
 		return account, "", time.Time{}, err
 	}
-	if previous := browserSessionHash(req); previous != nil {
+	if previous := browserSessionHash(req, formal); previous != nil {
 		if err := q.RevokeBrowserSession(ctx, previous); err != nil {
 			return account, "", time.Time{}, err
 		}
@@ -154,16 +168,16 @@ func createSession(ctx context.Context, req *http.Request, q *store.Queries, use
 	if err != nil {
 		return account, "", time.Time{}, err
 	}
-	expires := time.Now().Add(browserSessionTTL)
+	expires := time.Now().Add(ttl)
 	err = q.CreateBrowserSession(ctx, store.CreateBrowserSessionParams{
-		TokenHash: digest, AccountCode: account.Code, ExpiresAt: pgtype.Timestamptz{Time: expires, Valid: true},
+		TokenHash: digest, AccountCode: account.Code, Formal: formal, ExpiresAt: pgtype.Timestamptz{Time: expires, Valid: true},
 	})
 	return account, secret, expires, err
 }
 
 func (s service) signOut(w http.ResponseWriter, req *http.Request) {
-	if digest := browserSessionHash(req); digest != nil {
-		if !sameOriginWrite(req) {
+	if digest := browserSessionHash(req, s.formal != nil); digest != nil {
+		if !s.sessionWriteAllowed(req) {
 			failure(w, http.StatusForbidden, "请从工作台退出登录")
 			return
 		}
@@ -172,6 +186,28 @@ func (s service) signOut(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	writeBrowserSession(w, "", time.Unix(0, 0), -1)
+	writeBrowserSession(w, "", time.Unix(0, 0), -1, s.formal != nil)
 	reply(w, http.StatusOK, struct{}{})
+}
+
+type formalContextKey struct{}
+
+func formalIdentity(ctx context.Context) bool {
+	formal, _ := ctx.Value(formalContextKey{}).(bool)
+	return formal
+}
+
+func (s service) rejectSession(w http.ResponseWriter) {
+	if s.formal != nil {
+		failure(w, http.StatusUnauthorized, "请先登录工作台")
+		return
+	}
+	rejectSignIn(w)
+}
+
+func (s service) sessionWriteAllowed(req *http.Request) bool {
+	if s.formal != nil {
+		return s.formal.checkOrigin(req)
+	}
+	return sameOriginWrite(req)
 }

@@ -394,3 +394,8 @@ tbody td.reference { font-weight: var(--weight-semibold); }
   .file-center-grid .file-tree nav { display:flex; flex-wrap:wrap; }
   .file-center-grid .file-tree nav button { width:auto; padding:6px; }
 }
+
+.login-captcha { display: flex; align-items: center; gap: 8px; }
+.login-captcha input { flex: 1; min-width: 0; }
+.login-captcha img { display: block; width: 106px; height: 38px; border-radius: 6px; }
+.password-required { min-height: 100vh; }

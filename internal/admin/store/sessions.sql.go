@@ -12,23 +12,33 @@ import (
 )
 
 const accountForSession = `-- name: AccountForSession :one
-SELECT p.code, p.account_enabled, p.system_admin, p.audit_reader, p.department, p.name
+SELECT p.code, p.account_enabled, p.system_admin, p.audit_reader, p.department, p.name,
+    COALESCE(w.must_change_password, false) AS must_change_password
 FROM pilot_browser_session s
 JOIN pilot_directory_person p ON p.code = s.account_code
-WHERE s.token_hash = $1 AND s.expires_at > now() AND p.account_enabled
+LEFT JOIN workbench_password w ON s.formal AND w.account_code = p.code
+WHERE s.token_hash = $1 AND s.formal = $2 AND s.expires_at > now() AND p.account_enabled
+    AND (NOT s.formal OR (w.account_code IS NOT NULL
+        AND (NOT w.must_change_password OR w.changed_at > now() - interval '24 hours')))
 `
 
-type AccountForSessionRow struct {
-	Code           string
-	AccountEnabled bool
-	SystemAdmin    bool
-	AuditReader    bool
-	Department     string
-	Name           string
+type AccountForSessionParams struct {
+	TokenHash []byte
+	Formal    bool
 }
 
-func (q *Queries) AccountForSession(ctx context.Context, tokenHash []byte) (AccountForSessionRow, error) {
-	row := q.db.QueryRow(ctx, accountForSession, tokenHash)
+type AccountForSessionRow struct {
+	Code               string
+	AccountEnabled     bool
+	SystemAdmin        bool
+	AuditReader        bool
+	Department         string
+	Name               string
+	MustChangePassword bool
+}
+
+func (q *Queries) AccountForSession(ctx context.Context, arg AccountForSessionParams) (AccountForSessionRow, error) {
+	row := q.db.QueryRow(ctx, accountForSession, arg.TokenHash, arg.Formal)
 	var i AccountForSessionRow
 	err := row.Scan(
 		&i.Code,
@@ -37,23 +47,30 @@ func (q *Queries) AccountForSession(ctx context.Context, tokenHash []byte) (Acco
 		&i.AuditReader,
 		&i.Department,
 		&i.Name,
+		&i.MustChangePassword,
 	)
 	return i, err
 }
 
 const createBrowserSession = `-- name: CreateBrowserSession :exec
-INSERT INTO pilot_browser_session (token_hash, account_code, expires_at)
-VALUES ($1, $2, $3)
+INSERT INTO pilot_browser_session (token_hash, account_code, expires_at, formal)
+VALUES ($1, $2, $3, $4)
 `
 
 type CreateBrowserSessionParams struct {
 	TokenHash   []byte
 	AccountCode string
 	ExpiresAt   pgtype.Timestamptz
+	Formal      bool
 }
 
 func (q *Queries) CreateBrowserSession(ctx context.Context, arg CreateBrowserSessionParams) error {
-	_, err := q.db.Exec(ctx, createBrowserSession, arg.TokenHash, arg.AccountCode, arg.ExpiresAt)
+	_, err := q.db.Exec(ctx, createBrowserSession,
+		arg.TokenHash,
+		arg.AccountCode,
+		arg.ExpiresAt,
+		arg.Formal,
+	)
 	return err
 }
 
