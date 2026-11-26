@@ -1,16 +1,12 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowRight, BriefcaseBusiness, CheckCircle2, Download, FileUp, Layers3, UserRound, X } from 'lucide-react';
-import { type Client, displayTime, errorText, postJSON } from './api';
+import { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, Download, FileUp, Layers3 } from 'lucide-react';
+import { type Client, errorText } from './api';
 import { collator, Empty, Notice, PageControls, SearchInput, SortHeading, Tabs, useRows } from './ui';
 import type { WorkbenchView } from './main';
 import type { CaseRow } from './workspace-tools';
 import CaseList from './modules/cases/case-list';
+import CaseDetail from './modules/cases/case-detail';
 
-type Trace = {
-  case: { sourceSystem: string; sourceCaseId: string; caseSerial: string; currentAssignee: string | null };
-  batch: { sourceBatchCode: string };
-  assignments: { sourceTaskId: string; previousAssignee: string | null; assignedAssignee: string; assignedAt: string }[];
-};
 type Preview = { line: number; id: string; serial: string; error?: string };
 
 const tabs = [{ id: 'cases', text: '案件列表' }, { id: 'batches', text: '委案批次' }, { id: 'import', text: '导入中心' }] as const;
@@ -21,8 +17,22 @@ export default function Casework({ client, department, target, initialView }: {
 }) {
   const [tab, setTab] = useState<Tab>(initialView === 'cases-import' ? 'import' : initialView === 'cases-batches' ? 'batches' : 'cases');
   const [selected, setSelected] = useState(target);
+  const detailTrigger = useRef<HTMLButtonElement | undefined>(undefined);
+  const workspace = useRef<HTMLElement>(null);
   const [revision, setRevision] = useState(0);
   const [entry, setEntry] = useState(() => ({ key: 0, batch: '', unassigned: initialView === 'cases-unassigned' }));
+
+  function selectCase(id?: string, trigger?: HTMLButtonElement) {
+    detailTrigger.current = trigger;
+    setSelected(id);
+  }
+
+  function closeDetail() {
+    setSelected(undefined);
+    const trigger = detailTrigger.current;
+    if (trigger?.isConnected) trigger.focus();
+    else workspace.current?.querySelector<HTMLInputElement>('.record-list input[type=search]')?.focus();
+  }
 
   function openBatch(batch: string) {
     setEntry(previous => ({ key: previous.key + 1, batch, unassigned: false }));
@@ -30,14 +40,14 @@ export default function Casework({ client, department, target, initialView }: {
     setTab('cases');
   }
 
-  return <section className="surface" aria-label="案件工作区">
+  return <section ref={workspace} className="surface" aria-label="案件工作区">
     <div className="module-tabs"><Tabs label="案件管理视图" items={tabs} value={tab} onChange={setTab} /></div>
     <div hidden={tab !== 'cases'}>
       <div className={'record-workspace' + (selected ? ' with-details' : '')}>
-        <CaseList key={entry.key} client={client} selected={selected} select={setSelected} revision={revision}
+        <CaseList key={entry.key} client={client} selected={selected} select={selectCase} revision={revision}
           initialBatch={entry.batch} unassigned={entry.unassigned} active={tab === 'cases'} />
-        {tab === 'cases' && selected && <Detail key={selected} id={selected} client={client} department={department} revision={revision}
-          close={() => setSelected(undefined)} onAssignment={() => setRevision(value => value + 1)} />}
+        {tab === 'cases' && selected && <CaseDetail key={selected} id={selected} client={client} department={department} revision={revision}
+          close={closeDetail} onAssignment={() => setRevision(value => value + 1)} />}
       </div>
     </div>
     {tab === 'batches' && <Batches client={client} openBatch={openBatch} />}
@@ -91,85 +101,6 @@ function Batches({ client, openBatch }: { client: Client; openBatch: (id: string
     {rows && batches.length === 0 && <Empty>暂无匹配批次</Empty>}
     {rows && <PageControls page={table.page} onPage={table.setPage} canNext={table.canNext}>共 {batches.length} 个批次</PageControls>}
   </>;
-}
-
-function Detail({ id, client, department, revision, close, onAssignment }: {
-  id: string; client: Client; department: string; revision: number; close: () => void; onAssignment: () => void;
-}) {
-  const [trace, setTrace] = useState<Trace | null>(null);
-  const [loadError, setLoadError] = useState('');
-  const [actionError, setActionError] = useState('');
-  const [done, setDone] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const options = department === 'team-a' ? ['DEMO-AGENT-1', 'DEMO-AGENT-2'] : ['DEMO-AGENT-3', 'DEMO-AGENT-4'];
-  const route = '/cases/' + encodeURIComponent(id);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    client.json<Trace>(route + '/trace', { signal: controller.signal })
-      .then(result => { if (!controller.signal.aborted) { setTrace(result); setLoadError(''); } })
-      .catch(cause => { if (!controller.signal.aborted) setLoadError(errorText(cause)); });
-    return () => controller.abort();
-  }, [client, route, revision]);
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const assignee = new FormData(form).get('assignee');
-    setBusy(true);
-    setDone(false);
-    setActionError('');
-    try {
-      await client.json(route + '/assignments', postJSON({ assignee }));
-      form.reset();
-      setDone(true);
-      onAssignment();
-    } catch (cause) {
-      setActionError(errorText(cause));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return <aside className="detail-pane case-details" aria-label="案件详情">
-    <header className="detail-header"><h2>案件详情</h2>
-      <button className="icon-button" aria-label="关闭案件详情" onClick={close}><X size={17} /></button></header>
-    <div className="detail-body">
-      {loadError && <Notice>{loadError}</Notice>}
-      {!trace && !loadError && <Empty loading>正在读取案件详情…</Empty>}
-      {trace && <>
-        <div className="detail-title"><span className="result-icon"><BriefcaseBusiness size={18} /></span><strong>{trace.case.sourceCaseId}</strong></div>
-        <dl className="facts">
-          <div><dt>个案序列号</dt><dd>{trace.case.caseSerial}</dd></div>
-          <div><dt>委案批次</dt><dd>{trace.batch.sourceBatchCode}</dd></div>
-          <div><dt>来源系统</dt><dd>{trace.case.sourceSystem}</dd></div>
-          <div><dt>当前归属</dt><dd>{trace.case.currentAssignee ?? '未分配'}</dd></div>
-        </dl>
-        <div className="detail-section">
-          <h3>手工分案</h3>
-          <form className="assignment-form" onSubmit={submit}>
-            <select name="assignee" aria-label="手工分案人员" required defaultValue="" disabled={busy}>
-              <option value="" disabled>选择本部门员工</option>
-              {options.map(agent => <option key={agent} disabled={trace.case.currentAssignee === agent}>{agent}</option>)}
-            </select>
-            <button className="button primary" disabled={busy}>{busy ? '分案中…' : '确认分案'}</button>
-          </form>
-          {actionError && <Notice>{actionError}</Notice>}
-          {done && <Notice tone="success">分案已保存。</Notice>}
-        </div>
-        <div className="detail-section">
-          <h3>分案历史</h3>
-          {trace.assignments.length === 0 && <p className="muted">暂无分案历史</p>}
-          <ol className="timeline">{[...trace.assignments].reverse().map(row => <li key={row.sourceTaskId}>
-            <span className="timeline-icon"><UserRound size={14} /></span>
-            <div><time dateTime={row.assignedAt}>{displayTime(row.assignedAt)}</time>
-              <p>{row.previousAssignee || '未分配'} <ArrowRight size={13} /> <strong>{row.assignedAssignee}</strong></p>
-              <small>{row.sourceTaskId}</small></div>
-          </li>)}</ol>
-        </div>
-      </>}
-    </div>
-  </aside>;
 }
 
 function ImportPanel({ client, onImported }: { client: Client; onImported: () => void }) {

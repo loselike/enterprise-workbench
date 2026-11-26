@@ -36,7 +36,8 @@ func TestCaseTraceWithPostgres(t *testing.T) {
 			t.Fatalf("unexpected case or batch %#v", trace)
 		}
 		if len(trace.Assignments) != 2 || trace.Assignments[0].SourceTaskID != "DEMO-TASK-1" ||
-			trace.Assignments[1].SourceTaskID != "DEMO-TASK-2" {
+			trace.Assignments[1].SourceTaskID != "DEMO-TASK-2" ||
+			trace.Assignments[0].ID != "assignment-a1" || trace.Assignments[1].ID != "assignment-a2" {
 			t.Fatalf("unexpected ordered history %#v", trace.Assignments)
 		}
 		if trace.Case.CurrentAssignee == nil || *trace.Case.CurrentAssignee != "DEMO-AGENT-2" ||

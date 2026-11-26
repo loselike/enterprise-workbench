@@ -28,6 +28,7 @@ type BatchSummary struct {
 }
 
 type Assignment struct {
+	ID               string    `json:"id"`
 	SourceTaskID     string    `json:"sourceTaskId"`
 	PreviousAssignee *string   `json:"previousAssignee"`
 	AssignedAssignee string    `json:"assignedAssignee"`
@@ -41,6 +42,7 @@ SELECT c.id, c.source_system, c.source_case_id, c.case_serial, c.current_assigne
        COALESCE((
            SELECT jsonb_agg(
                jsonb_build_object(
+                   'id', h.id,
                    'sourceTaskId', h.source_task_id,
                    'previousAssignee', h.previous_assignee,
                    'assignedAssignee', h.assigned_assignee,

@@ -17,7 +17,7 @@ const columns: { key: SortKey; label: string }[] = [
 ];
 
 export default function CaseList({ client, selected, select, initialBatch, unassigned, active, revision }: {
-  client: Client; selected?: string; select: (id?: string) => void; initialBatch: string;
+  client: Client; selected?: string; select: (id?: string, trigger?: HTMLButtonElement) => void; initialBatch: string;
   unassigned: boolean; active: boolean; revision: number;
 }) {
   const [draft, setDraft] = useState<Filters>(() => ({
@@ -113,7 +113,7 @@ export default function CaseList({ client, selected, select, initialBatch, unass
     {(current?.error || optionsError) && <div className="pane-inset">
       <Notice>{current?.error ?? '来源和人员选项读取失败。' + optionsError}</Notice>
     </div>}
-    <div className="table-scroll"><table aria-label="案件列表">
+    <div className="table-scroll"><table className="case-results" aria-label="案件列表">
       <thead><tr>
         {columns.map(column => <SortHeading key={column.key}
           order={sort.key === column.key ? sort.direction === 'asc' ? 'ascending' : 'descending' : undefined}
@@ -124,12 +124,13 @@ export default function CaseList({ client, selected, select, initialBatch, unass
         <th scope="col">分配状态</th><th scope="col">操作</th>
       </tr></thead>
       <tbody>{currentPage?.rows.map(row => <tr className={selected === row.id ? 'selected-row' : undefined} key={row.id}>
-        <td className="reference"><button className="text-button" onClick={() => select(row.id)}>{row.sourceId}</button></td>
-        <td>{row.serial}</td>
+        <td className="reference"><button className="text-button case-reference" title={row.sourceId} aria-controls={selected === row.id ? 'case-detail' : undefined} onClick={event => select(row.id, event.currentTarget)}>{row.sourceId}</button></td>
+        <td><span className="cell-long" title={row.serial}>{row.serial}</span></td>
         <td><span className="cell-long" title={row.batch}>{row.batch}</span></td>
-        <td>{row.system}</td><td>{row.assignee || '—'}</td>
+        <td><span className="cell-long" title={row.system}>{row.system}</span></td>
+        <td><span className="cell-long" title={row.assignee ?? undefined}>{row.assignee || '—'}</span></td>
         <td><span className={'pill ' + (row.assignee ? 'blue' : 'amber')}>{row.assignee ? '已分配' : '未分配'}</span></td>
-        <td><button className="text-button" aria-pressed={selected === row.id} onClick={() => select(row.id)}>查看详情</button></td>
+        <td><button className="text-button" aria-pressed={selected === row.id} aria-controls={selected === row.id ? 'case-detail' : undefined} onClick={event => select(row.id, event.currentTarget)}>查看详情</button></td>
       </tr>)}</tbody>
     </table></div>
     {!current && <Empty loading>正在读取案件…</Empty>}
