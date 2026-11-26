@@ -27,6 +27,7 @@ const calendar = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', d
 const isImage = (row: ChatMessage) => ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(row.mediaType);
 const fileSize = (size: number) => size < 1024 ? size + ' B' : Math.ceil(size / 1024) + ' KB';
 const chatPath = (key: string) => '/chat/' + encodeURIComponent(key);
+const detailsOverlay = '(max-width: 1119px)';
 
 function dateLabel(value: string, showTime = false) {
   const date = new Date(value);
@@ -55,7 +56,7 @@ export default function Messaging({ client, identity, department, target, initia
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
-  const [showDetails, setShowDetails] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
+  const [showDetails, setShowDetails] = useState(() => !window.matchMedia(detailsOverlay).matches);
   const [refresh, setRefresh] = useState(0);
   const favoriteKey = 'workbench.chat.favorites.v1.' + JSON.stringify([department, identity]);
   const [favorites, setFavorites] = useState(() => loadFavorites(favoriteKey));
@@ -114,7 +115,7 @@ export default function Messaging({ client, identity, department, target, initia
   return <section className={'surface chat-workspace' + (showDetails ? '' : ' chat-wide')} aria-label="即时通讯工作区">
     <aside className="chat-list" aria-label="会话导航">
       <header className="chat-list-header">
-        <div><h2>会话</h2>{unread > 0 && <span className="unread-badge" title={unread + ' 条未读消息'}>{Math.min(unread, 99)}{unread > 99 ? '+' : ''}</span>}</div>
+        <div><h2>会话列表</h2>{unread > 0 && <span className="unread-badge" aria-label={unread + ' 条未读消息'}>{Math.min(unread, 99)}{unread > 99 ? '+' : ''}</span>}</div>
         <div className="chat-list-actions">
           {access?.createGroup && <button className="icon-button" aria-label="创建群聊" title="创建群聊"
             onClick={() => setCreatingGroup(true)}><UsersRound size={18} /></button>}
@@ -128,16 +129,22 @@ export default function Messaging({ client, identity, department, target, initia
       {!threads && !error && <Empty loading>正在读取会话…</Empty>}
       {threads && !list.length && <Empty>{needle ? '没有找到匹配的会话' : filter === 'favorites' ? '点击会话顶部的星标添加收藏' : '暂无符合条件的会话'}</Empty>}
       <ul className="conversation-list" aria-label="会话列表">
-        {list.map(thread => <li key={thread.key}><button aria-current={thread.key === active?.key ? 'true' : undefined}
+        {list.map(thread => <li key={thread.key}><button className={thread.unread > 0 ? 'conversation-unread' : undefined}
+          aria-current={thread.key === active?.key ? 'true' : undefined}
           onClick={() => openThread(thread.key)}>
-          <ThreadIcon thread={thread} /><span className="conversation-copy"><strong>{thread.title}</strong>
-            <small>{thread.last || '暂无消息'}</small></span>
-          <span className="conversation-meta">
-            {thread.lastAt && <time dateTime={thread.lastAt}>{dateLabel(thread.lastAt, true)}</time>}
-            <span className="conversation-markers">
-              {favorites.includes(thread.key) && <Star size={12} className="favorite-mark" aria-hidden="true" />}
-              {thread.mentions > 0 && <AtSign size={13} aria-label="有人提醒你" />}
-              {thread.unread > 0 && <span className="unread-badge" aria-label={thread.unread + ' 条未读'}>{Math.min(thread.unread, 99)}{thread.unread > 99 ? '+' : ''}</span>}
+          <ThreadIcon thread={thread} />
+          <span className="conversation-copy">
+            <span className="conversation-line">
+              <strong title={thread.title}>{thread.title}</strong>
+              {thread.lastAt && <time dateTime={thread.lastAt}>{dateLabel(thread.lastAt, true)}</time>}
+            </span>
+            <span className="conversation-line">
+              <small>{thread.last || '暂无消息'}</small>
+              <span className="conversation-markers">
+                {favorites.includes(thread.key) && <Star size={12} className="favorite-mark" aria-hidden="true" />}
+                {thread.mentions > 0 && <AtSign size={13} aria-label="有人提醒你" />}
+                {thread.unread > 0 && <span className="unread-badge" aria-label={thread.unread + ' 条未读'}>{Math.min(thread.unread, 99)}{thread.unread > 99 ? '+' : ''}</span>}
+              </span>
             </span>
           </span>
         </button></li>)}
@@ -200,9 +207,11 @@ function Conversation({ client, thread, identity, department, target, showDetail
   const subtitle = thread.kind === 'system' ? '来自工作台 · 只读'
     : thread.kind === 'group' ? department + ' · ' + thread.members.length + ' 位成员'
       : contact ? (contact.online ? '在线' : '离线') + ' · ' + peerDepartment : peerDepartment;
-  const recordQuery = query.trim().toLowerCase();
-  const records = detailTab === 'records' ? shown.filter(row => !recordQuery ||
-    [row.body, row.sender, row.fileName, ...row.mentions].join(' ').toLowerCase().includes(recordQuery)).slice(-8).reverse() : [];
+  const recordQuery = useDeferredValue(query.trim().toLowerCase());
+  const records = detailTab === 'records' ? shown.filter(row => (row.body || row.mentions.length) && (!recordQuery ||
+    [row.body, row.sender, ...row.mentions].join(' ').toLowerCase().includes(recordQuery))).slice(recordQuery ? -12 : -8).reverse() : [];
+  const files = detailTab === 'records' ? shown.filter(row => row.fileName &&
+    (!recordQuery || [row.fileName, row.sender].join(' ').toLowerCase().includes(recordQuery))).reverse() : [];
 
   useEffect(() => {
     const controller = new AbortController();
@@ -289,13 +298,15 @@ function Conversation({ client, thread, identity, department, target, showDetail
     if (area && row) {
       area.scrollTop += row.getBoundingClientRect().top - area.getBoundingClientRect().top - 12;
       opened.current = String(id);
+      if (window.matchMedia(detailsOverlay).matches) setDetails(false);
+      row.focus({ preventScroll: true });
     }
   }
 
   return <>
     <div className="chat-content">
       <header className="section-header chat-header">
-        <ThreadIcon thread={thread} /><div><h2>{thread.title}</h2>
+        <ThreadIcon thread={thread} /><div className="chat-heading"><h2 title={thread.title}>{thread.title}</h2>
           <small>{subtitle}</small>
         </div>
         <div className="detail-actions push-end">
@@ -308,7 +319,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
         </div>
       </header>
       {error && <div className="pane-inset"><Notice>{error}</Notice></div>}
-      <ol className="chat-messages" ref={scroller} aria-label="聊天消息" aria-live="polite" onScroll={event => {
+      <ol className="chat-messages" ref={scroller} aria-label="聊天消息" aria-live="polite" tabIndex={0} onScroll={event => {
         const area = event.currentTarget;
         atBottom.current = area.scrollHeight - area.scrollTop - area.clientHeight < 72;
         if (atBottom.current) { setPendingLatest(false); markRead(); }
@@ -319,11 +330,13 @@ function Conversation({ client, thread, identity, department, target, showDetail
         {!page && !error && <li><Empty loading>正在读取消息…</Empty></li>}
         {page && shown.length === 0 && <li><Empty>暂无消息</Empty></li>}
         {shown.map((row, i) => {
-          const date = calendar.format(new Date(row.createdAt));
-          const previous = i > 0 ? calendar.format(new Date(shown[i - 1].createdAt)) : '';
+          const previous = shown[i - 1];
+          const sameDay = previous && calendar.format(new Date(previous.createdAt)) === calendar.format(new Date(row.createdAt));
+          const grouped = Boolean(sameDay && previous.sender === row.sender && !row.replyTo &&
+            Date.parse(row.createdAt) - Date.parse(previous.createdAt) <= 5 * 60 * 1000);
           return <MessageRow key={row.id} client={client} path={path} row={row} own={row.sender === identity}
-            access={access}
-            date={date !== previous ? dateLabel(row.createdAt) : undefined} selected={selected === String(row.id)} peers={readPeerCount}
+            access={access} grouped={grouped}
+            date={sameDay ? undefined : dateLabel(row.createdAt)} selected={selected === String(row.id)} peers={readPeerCount}
             onReply={outgoing && thread.canReply && row.sender !== identity ? () => setReply(row) : undefined} />;
         })}
       </ol>
@@ -354,32 +367,47 @@ function Conversation({ client, thread, identity, department, target, showDetail
           <div><dt>在线状态</dt><dd><span className={'presence-dot' + (contact.online ? ' online' : '')} />{contact.online ? '在线' : '离线'}</dd></div>
           {contact.extension && <div><dt>联系方式</dt><dd>分机 {contact.extension}</dd></div>}
         </dl>}
-        {thread.kind === 'group' && <><h3>会话成员（{thread.members.length}）</h3><ul className="chat-people">
-          {thread.members.map(member => <li key={member.name}><span className="avatar message-avatar">{member.name.slice(-2)}</span>
-            {member.name}{member.name === identity && <small>自己</small>}</li>)}
-        </ul></>}
-        {groups.length > 0 && <><h3>共同群组（{groups.length}）</h3><ul className="chat-records">
+        {thread.kind === 'group' && <section className="chat-context-section">
+          <h3>会话成员（{thread.members.length}）</h3><ul className="chat-people">
+          {thread.members.map(member => <li key={member.name}><span className="avatar message-avatar" aria-hidden="true">{member.name.slice(-2)}</span>
+            <span className="chat-person-name" title={member.name}>{member.name}</span>{member.name === identity && <small>自己</small>}</li>)}
+        </ul></section>}
+        {groups.length > 0 && <section className="chat-context-section"><h3>共同群组（{groups.length}）</h3><ul className="chat-records">
           {groups.map(group => <li key={group.key}><button onClick={() => openThread(group.key)}>
-            <UsersRound size={16} /><span>{group.title}</span><ChevronRight size={15} /></button></li>)}
-        </ul></>}
+            <span className="chat-entry-icon"><UsersRound size={16} /></span>
+            <span className="chat-entry-copy"><strong title={group.title}>{group.title}</strong></span><ChevronRight size={14} /></button></li>)}
+        </ul></section>}
       </div> : <div className="chat-context">
-        <h3>聊天记录</h3>
-        <SearchInput key={searchFocus} autoFocus={searchFocus > 0} label="搜索聊天记录" value={query} onChange={setQuery} placeholder="搜索已载入消息" />
-        {records.length ? <ul className="chat-records">{records.map(row => <li key={row.id}><button onClick={() => jump(row.id)}><MessageCircle size={15} />
-          <span>{row.body || row.fileName || row.mentions.map(name => '@' + name).join(' ')}</span><ChevronRight size={15} /></button></li>)}</ul>
-          : <p className="muted">{recordQuery ? '已载入消息中未找到结果' : '暂无聊天记录'}</p>}
-        <h3>共享文件</h3>
-        {shown.some(row => row.fileName) ? <ul className="chat-records">{shown.filter(row => row.fileName).reverse().map(row =>
-          <li key={row.id}><button onClick={() => jump(row.id)}><FileText size={16} /><span>{row.fileName}</span><ChevronRight size={15} /></button></li>
-        )}</ul> : <p className="muted">已载入消息中暂无共享文件</p>}
+        <SearchInput key={searchFocus} autoFocus={searchFocus > 0} label="搜索聊天记录" value={query} onChange={setQuery}
+          placeholder="搜索已载入消息和文件" />
+        <section className="chat-context-section" aria-labelledby="chat-records-title">
+          <h3 id="chat-records-title">聊天记录</h3>
+          {records.length ? <ul className="chat-records">{records.map(row => {
+            const summary = row.body || row.mentions.map(name => '@' + name).join(' ');
+            return <li key={row.id}><button onClick={() => jump(row.id)}><span className="chat-entry-icon"><MessageCircle size={15} /></span>
+              <span className="chat-entry-copy"><strong title={summary}>{summary}</strong>
+                <small>{row.sender === identity ? '我' : row.sender} · {dateLabel(row.createdAt, true)}</small></span>
+              <ChevronRight size={14} /></button></li>;
+          })}</ul> : <p className="chat-context-empty">{recordQuery ? '没有匹配的消息' : '暂无聊天记录'}</p>}
+        </section>
+        <section className="chat-context-section" aria-labelledby="chat-files-title">
+          <header><h3 id="chat-files-title">共享文件</h3>{files.length > 0 && <small>{files.length} 个</small>}</header>
+          {files.length ? <ul className="chat-records">{files.map(row =>
+            <li key={row.id}><button onClick={() => jump(row.id)}>
+              <span className="chat-entry-icon entry-file"><FileText size={16} /></span>
+              <span className="chat-entry-copy"><strong title={row.fileName}>{row.fileName}</strong>
+                <small>{fileSize(row.fileSize)} · {dateLabel(row.createdAt, true)}</small></span>
+              <ChevronRight size={14} /></button></li>
+          )}</ul> : <p className="chat-context-empty">{recordQuery ? '没有匹配的文件' : '暂无共享文件'}</p>}
+        </section>
       </div>}
     </aside>}
   </>;
 }
 
-function MessageRow({ row, own, date, client, path, selected, peers, onReply, access }: {
+function MessageRow({ row, own, date, client, path, selected, peers, onReply, access, grouped }: {
   row: ChatMessage; own: boolean; date?: string; client: Client; path: string; selected: boolean; peers: number;
-  onReply?: () => void; access?: ChatAccess;
+  onReply?: () => void; access?: ChatAccess; grouped: boolean;
 }) {
   const [preview, setPreview] = useState(false);
   const [error, setError] = useState('');
@@ -387,14 +415,15 @@ function MessageRow({ row, own, date, client, path, selected, peers, onReply, ac
   const canPreview = access?.preview && (isImage(row) || row.mediaType === 'application/pdf');
   const previewLabel = isImage(row) ? '预览图片' : '在线预览 PDF';
   const previewOnly = canPreview && !access.download;
-  return <li id={'message-' + row.id} className={'chat-item' + (selected ? ' highlighted' : '')}>
+  const classes = ['chat-item', grouped && 'grouped', selected && 'highlighted'].filter(Boolean).join(' ');
+  return <li id={'message-' + row.id} className={classes} tabIndex={-1}>
     {date && <div className="chat-date"><span>{date}</span></div>}
     <div className={'chat-message' + (own ? ' own' : '')}>
-      <span className="avatar message-avatar" aria-hidden="true">{row.sender.slice(-2)}</span>
+      {!grouped && <span className="avatar message-avatar" aria-hidden="true">{row.sender.slice(-2)}</span>}
       <div className="message-body">
-        <div className="message-meta"><strong>{own ? '我' : row.sender}</strong><time dateTime={row.createdAt}>{clocks.format(new Date(row.createdAt))}</time></div>
+        <div className={grouped ? 'sr-only' : 'message-meta'}><strong>{own ? '我' : row.sender}</strong><time dateTime={row.createdAt}>{clocks.format(new Date(row.createdAt))}</time></div>
         {row.replyTo && <div className="chat-quoted">{row.replyText}</div>}
-        {row.body && <p>{row.body}</p>}
+        {row.body && <p title={grouped ? clocks.format(new Date(row.createdAt)) : undefined}>{row.body}</p>}
         {row.mentions.length > 0 && <div className="message-mentions">{row.mentions.map(name => <span key={name} className="pill blue">@{name}</span>)}</div>}
         {row.fileName && <div className="message-attachment">
           <span className="result-icon">{isImage(row) ? <ImagePlus size={17} /> : <FileText size={17} />}</span>
@@ -412,7 +441,7 @@ function MessageRow({ row, own, date, client, path, selected, peers, onReply, ac
         {preview && canPreview && <ChatAttachmentPreview key={String(access.watermark)} client={client}
           route={route} name={row.fileName} close={() => setPreview(false)} />}
         {error && <Notice>{error}</Notice>}
-        {onReply && <button className="text-button chat-reply" onClick={onReply}><Reply size={14} />回复</button>}
+        {onReply && <button className="text-button chat-reply" onClick={onReply}><Reply size={13} />回复</button>}
         {own && <small className="read-receipt">{row.readBy > 0 ? <CheckCheck size={15} /> : <Check size={15} />}
           {row.readBy > 0 ? (peers <= 1 ? '已读' : row.readBy + ' 人已读') : '已发送'}</small>}
       </div>
@@ -432,7 +461,10 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
   const [error, setError] = useState('');
   const attachment = useRef<HTMLInputElement>(null);
   const image = useRef<HTMLInputElement>(null);
+  const textarea = useRef<HTMLTextAreaElement>(null);
   const allowed = reply ? canReply : canStart;
+
+  useEffect(() => { if (reply) textarea.current?.focus(); }, [reply]);
 
   function choose(value?: File) {
     if (!value) return;
@@ -476,7 +508,7 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
         <button className="icon-button" type="button" aria-label="取消回复" onClick={cancelReply}><X size={15} /></button>
       </div>}
       {!allowed && <p className="chat-permission-note">{reply ? '当前规则禁止回复' : '当前规则仅允许回复，请从对方的消息选择「回复」。'}</p>}
-      <textarea aria-label="消息内容" value={draft} onChange={event => setDraft(event.target.value)} maxLength={1000} disabled={busy}
+      <textarea ref={textarea} aria-label="消息内容" value={draft} onChange={event => setDraft(event.target.value)} maxLength={1000} disabled={busy}
         placeholder="输入消息…" onKeyDown={event => {
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
             event.preventDefault();

@@ -77,7 +77,9 @@ CCDS 验收 U03 待确认候选资格、权重、按件或按金额均衡、优�
 
 即时通讯参考图在源码包的 `docs/reference/messaging-visual-reference.png`。
 
-沿用统一主导航与顶栏。左栏按最近消息排序，可搜索会话或切换未读、@ 我、群聊和收藏。会话收藏保存在当前浏览器并按账号区分。中间展示消息和收发状态，阅读历史时可跳到最新消息。右栏展示联系人资料或群成员，可切换文件与记录，窄屏时从会话顶部打开。输入区提供附件、图片、@ 提醒和发送。聊天附件只对所属会话成员开放，搜索覆盖已载入的记录，支持继续加载历史。会话已读进度保存在服务端。
+会话、企业通讯录和通信规则共用模块导航。会话页的左栏将搜索、筛选和未读标识放在列表上方，按最近消息排序。会话收藏按账号保存在当前浏览器。中栏按日期分隔消息，同一发送人在五分钟内的连续消息合并头像和时间栏，逐条保留回复及收发状态。输入栏固定在消息列表下方，提供附件、图片和 @ 提醒。 [Teams 会话筛选](https://support.microsoft.com/en-us/teams/teams-channels/explore-the-new-chat-and-channels-experience-in-microsoft-teams) · [Discord 紧凑消息显示](https://support.discord.com/hc/en-us/articles/207260127-How-to-Change-Discord-Color-Themes-and-Customize-Appearance-Settings)
+
+右栏展示会话详情，并可切换到文件与记录。搜索覆盖已载入消息和文件，结果按消息和文件分别显示。选择结果可定位原消息。窄屏的详情以覆盖面板打开，定位时收起。聊天附件按会话成员授权，已读进度保存在服务端。 [Teams 会话详情](https://support.microsoft.com/en-us/teams/chat/show-chat-info-in-microsoft-teams)
 
 ## 文件中心
 
