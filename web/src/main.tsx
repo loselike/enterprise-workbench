@@ -160,7 +160,7 @@ function App() {
         </div>
       </header>
       <main className="main">
-        <div className={module === 'home' ? 'page-heading sr-only' : 'page-heading'}><h1>{title}</h1></div>
+        <div className={module === 'home' || module === 'messages' ? 'page-heading sr-only' : 'page-heading'}><h1>{title}</h1></div>
         <Suspense fallback={<Empty loading>正在加载模块…</Empty>} key={destination.revision}>
           {module === 'home' && <Home client={client} name={identity.name} department={department} navigate={navigate} />}
           {module === 'messages' && <Messaging client={client} identity={identity.name} department={department} target={destination.item} />}

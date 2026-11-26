@@ -1,44 +1,88 @@
-import { useDeferredValue, useEffect, useRef, useState, type FormEvent } from 'react';
-import { AtSign, Bell, Check, CheckCheck, ChevronRight, Download, FileText, ImagePlus, Info,
-  MessageCircle, Paperclip, Reply, Search, Send, UsersRound, X } from 'lucide-react';
-import { type Client, displayTime, errorText, postJSON } from './api';
+import { useCallback, useDeferredValue, useEffect, useRef, useState, type FormEvent } from 'react';
+import { ArrowDown, AtSign, Bell, Check, CheckCheck, ChevronRight, Download, FileText, ImagePlus,
+  MessageCircle, PanelRight, Paperclip, Reply, Search, Send, SquarePen, Star, UsersRound, X } from 'lucide-react';
+import { type Client, errorText, postJSON } from './api';
+import { departmentName } from './directory-data';
 import { Empty, Notice, SearchInput, Tabs } from './ui';
 import type { Message } from './workspace-tools';
 
 type Member = { name: string; department: string };
 type Thread = { key: string; kind: 'group' | 'direct' | 'system'; title: string; members: Member[];
+  contact?: { department: string; job: string; extension: string; online: boolean };
   last: string; lastAt: string | null; unread: number; mentions: number; canStart: boolean; canReply: boolean };
 type ChatMessage = Message & { mentions: string[]; readBy: number; fileName: string; mediaType: string; fileSize: number; replyTo: number | null; replyText: string };
 type ChatPage = { rows: ChatMessage[]; more: boolean };
 
 const filters = [
-  { id: 'all', text: '全部' }, { id: 'unread', text: '未读' }, { id: 'mentions', text: '@我' }, { id: 'groups', text: '群聊' },
+  { id: 'all', text: '全部' }, { id: 'unread', text: '未读' }, { id: 'mentions', text: '@我' },
+  { id: 'groups', text: '群聊' }, { id: 'favorites', text: '收藏' },
 ] as const;
 type Filter = typeof filters[number]['id'];
 const details = [{ id: 'info', text: '会话信息' }, { id: 'records', text: '文件与记录' }] as const;
 type DetailTab = typeof details[number]['id'];
 const days = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric' });
 const clocks = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit' });
+const calendar = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', dateStyle: 'short' });
 const isImage = (row: ChatMessage) => ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(row.mediaType);
 const fileSize = (size: number) => size < 1024 ? size + ' B' : Math.ceil(size / 1024) + ' KB';
 const chatPath = (key: string) => '/chat/' + encodeURIComponent(key);
 
-export default function Messaging({ client, identity, department, target, initialThread }: {
+function dateLabel(value: string, showTime = false) {
+  const date = new Date(value);
+  if (calendar.format(date) === calendar.format(Date.now())) return showTime ? clocks.format(date) : '今天';
+  if (calendar.format(date) === calendar.format(Date.now() - 86400000)) return '昨天';
+  return days.format(date);
+}
+
+function loadFavorites(key: string): string[] {
+  try {
+    const items: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
+    return Array.isArray(items) ? items.filter(item => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export default function Messaging({ client, identity, department, target, initialThread, onContacts, onThreadChange }: {
   client: Client; identity: string; department: string; target?: string; initialThread?: string;
+  onContacts: () => void; onThreadChange: (key: string) => void;
 }) {
   const [threads, setThreads] = useState<Thread[] | null>(null);
   const [threadKey, setThreadKey] = useState(initialThread ?? 'department');
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
-  const [showDetails, setShowDetails] = useState(true);
+  const [showDetails, setShowDetails] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
   const [refresh, setRefresh] = useState(0);
+  const favoriteKey = 'workbench.chat.favorites.v1.' + JSON.stringify([department, identity]);
+  const [favorites, setFavorites] = useState(() => loadFavorites(favoriteKey));
+  const reloadThreads = useCallback(() => setRefresh(value => value + 1), []);
   const needle = useDeferredValue(search.trim().toLowerCase());
   const active = threads?.find(row => row.key === threadKey) ?? threads?.find(row => row.key === 'department');
+  const unread = threads?.reduce((sum, thread) => sum + thread.unread, 0) ?? 0;
   const list = (threads ?? []).filter(thread =>
     (filter === 'all' || (filter === 'unread' && thread.unread > 0) ||
-      (filter === 'mentions' && thread.mentions > 0) || (filter === 'groups' && thread.kind === 'group')) &&
-    (!needle || [thread.title, thread.last, ...thread.members.map(member => member.name)].join(' ').toLowerCase().includes(needle)));
+      (filter === 'mentions' && thread.mentions > 0) || (filter === 'groups' && thread.kind === 'group') ||
+      (filter === 'favorites' && favorites.includes(thread.key))) &&
+    (!needle || [thread.title, thread.last, ...thread.members.map(member => member.name)].join(' ').toLowerCase().includes(needle)))
+    .sort((a, b) => (b.lastAt ? Date.parse(b.lastAt) : -Infinity) - (a.lastAt ? Date.parse(a.lastAt) : -Infinity));
+  const groups = (threads ?? []).filter(thread => thread.kind === 'group'
+    && thread.members.some(member => member.name === active?.title));
+
+  function openThread(key: string) {
+    setThreadKey(key);
+    onThreadChange(key);
+  }
+
+  function toggleFavorite(key: string) {
+    const next = favorites.includes(key) ? favorites.filter(item => item !== key) : [...favorites, key];
+    setFavorites(next);
+    try {
+      localStorage.setItem(favoriteKey, JSON.stringify(next));
+    } catch {
+      // Browser storage can be disabled; keep the current view usable.
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -58,48 +102,64 @@ export default function Messaging({ client, identity, department, target, initia
   }, [client, refresh]);
 
   return <section className={'surface chat-workspace' + (showDetails ? '' : ' chat-wide')} aria-label="即时通讯工作区">
-    <aside className="chat-list">
-      <div className="pane-inset"><SearchInput label="搜索会话、联系人或群组" value={search} onChange={setSearch}
-        placeholder="搜索会话、联系人或群组" /></div>
+    <aside className="chat-list" aria-label="会话导航">
+      <header className="chat-list-header">
+        <div><h2>会话</h2>{unread > 0 && <span className="unread-badge" title={unread + ' 条未读消息'}>{Math.min(unread, 99)}{unread > 99 ? '+' : ''}</span>}</div>
+        <button className="icon-button" aria-label="发起会话" title="发起会话" onClick={onContacts}><SquarePen size={18} /></button>
+      </header>
+      <div className="chat-search"><SearchInput label="搜索会话、联系人或群组" value={search} onChange={setSearch}
+        placeholder="搜索会话、联系人、群组" /></div>
       <Tabs items={filters} value={filter} onChange={setFilter} label="会话筛选" />
       {error && <div className="pane-inset"><Notice>{error}</Notice></div>}
       {!threads && !error && <Empty loading>正在读取会话…</Empty>}
-      {threads && !list.length && <Empty>暂无匹配会话</Empty>}
+      {threads && !list.length && <Empty>{needle ? '没有找到匹配的会话' : filter === 'favorites' ? '点击会话顶部的星标添加收藏' : '暂无符合条件的会话'}</Empty>}
       <ul className="conversation-list" aria-label="会话列表">
         {list.map(thread => <li key={thread.key}><button aria-current={thread.key === active?.key ? 'true' : undefined}
-          onClick={() => setThreadKey(thread.key)}>
+          onClick={() => openThread(thread.key)}>
           <ThreadIcon thread={thread} /><span className="conversation-copy"><strong>{thread.title}</strong>
             <small>{thread.last || '暂无消息'}</small></span>
           <span className="conversation-meta">
-            {thread.lastAt && <time dateTime={thread.lastAt}>{clocks.format(new Date(thread.lastAt))}</time>}
-            {thread.unread > 0 && <span className="unread-badge" aria-label={thread.unread + ' 条未读'}>{Math.min(thread.unread, 99)}{thread.unread > 99 ? '+' : ''}</span>}
+            {thread.lastAt && <time dateTime={thread.lastAt}>{dateLabel(thread.lastAt, true)}</time>}
+            <span className="conversation-markers">
+              {favorites.includes(thread.key) && <Star size={12} className="favorite-mark" aria-hidden="true" />}
+              {thread.mentions > 0 && <AtSign size={13} aria-label="有人提醒你" />}
+              {thread.unread > 0 && <span className="unread-badge" aria-label={thread.unread + ' 条未读'}>{Math.min(thread.unread, 99)}{thread.unread > 99 ? '+' : ''}</span>}
+            </span>
           </span>
         </button></li>)}
       </ul>
     </aside>
     {active && <Conversation key={active.key} client={client} thread={active} identity={identity} department={department}
-      target={active.key === 'department' ? target : undefined} showDetails={showDetails} setDetails={setShowDetails} refresh={() => setRefresh(value => value + 1)} />}
+      target={active.key === 'department' ? target : undefined} showDetails={showDetails} setDetails={setShowDetails}
+      refresh={reloadThreads} favorite={favorites.includes(active.key)} toggleFavorite={() => toggleFavorite(active.key)}
+      groups={groups} openThread={openThread} />}
   </section>;
 }
 
 function ThreadIcon({ thread, size = 18 }: { thread: Thread; size?: number }) {
-  const Icon = thread.kind === 'group' ? UsersRound : thread.kind === 'system' ? Bell : MessageCircle;
-  return <span className={'channel-icon thread-' + thread.kind}><Icon size={size} aria-hidden="true" /></span>;
+  const Icon = thread.kind === 'system' ? Bell : UsersRound;
+  return <span className={'channel-icon thread-' + thread.kind} aria-hidden="true">
+    {thread.kind === 'direct' ? thread.title.slice(-2) : <Icon size={size} />}
+    {thread.contact?.online && <i />}
+  </span>;
 }
 
-function Conversation({ client, thread, identity, department, target, showDetails, setDetails, refresh }: {
+function Conversation({ client, thread, identity, department, target, showDetails, setDetails, refresh, favorite, toggleFavorite, groups, openThread }: {
   client: Client; thread: Thread; identity: string; department: string; target?: string;
   showDetails: boolean; setDetails: (visible: boolean) => void; refresh: () => void;
+  favorite: boolean; toggleFavorite: () => void; groups: Thread[]; openThread: (key: string) => void;
 }) {
   const [page, setPage] = useState<ChatPage | null>(null);
   const [older, setOlder] = useState<ChatMessage[]>([]);
   const [reply, setReply] = useState<ChatMessage>();
   const [detailTab, setDetailTab] = useState<DetailTab>('info');
   const [query, setQuery] = useState('');
+  const [searchFocus, setSearchFocus] = useState(0);
   const [selected, setSelected] = useState(target);
   const [error, setError] = useState('');
   const [historyBusy, setHistoryBusy] = useState(false);
   const [historyMore, setHistoryMore] = useState<boolean | undefined>(undefined);
+  const [pendingLatest, setPendingLatest] = useState(false);
   const scroller = useRef<HTMLOListElement>(null);
   const atBottom = useRef(true);
   const through = useRef(0);
@@ -107,10 +167,20 @@ function Conversation({ client, thread, identity, department, target, showDetail
   const earlierOffset = useRef<{ height: number; position: number } | undefined>(undefined);
   const opened = useRef('');
   const path = chatPath(thread.key);
-  const shown = [...older, ...(page?.rows ?? []).filter(row => !older.some(previous => previous.id === row.id))];
+  const latest = page?.rows ?? [];
+  const firstLatest = latest[0]?.id ?? Infinity;
+  const shown = [...older.filter(row => row.id < firstLatest), ...latest];
   const currentID = page?.rows.at(-1)?.id ?? 0;
   const outgoing = thread.kind !== 'system';
   const readPeerCount = thread.members.filter(member => member.name !== identity).length;
+  const contact = thread.contact;
+  const peerDepartment = contact ? departmentName(contact.department) : department;
+  const subtitle = thread.kind === 'system' ? '来自工作台 · 只读'
+    : thread.kind === 'group' ? department + ' · ' + thread.members.length + ' 位成员'
+      : contact ? (contact.online ? '在线' : '离线') + ' · ' + peerDepartment : peerDepartment;
+  const recordQuery = query.trim().toLowerCase();
+  const records = detailTab === 'records' ? shown.filter(row => !recordQuery ||
+    [row.body, row.sender, row.fileName, ...row.mentions].join(' ').toLowerCase().includes(recordQuery)).slice(-8).reverse() : [];
 
   useEffect(() => {
     const controller = new AbortController();
@@ -120,8 +190,11 @@ function Conversation({ client, thread, identity, department, target, showDetail
         const result = await client.json<ChatPage>(path, { signal: controller.signal });
         if (!controller.signal.aborted) {
           setPage(previous => {
-            if (!previous || (previous.rows.at(-1)?.id ?? 0) <= (result.rows.at(-1)?.id ?? 0)) return result;
-            return previous;
+            if (!previous) return result;
+            if ((previous.rows.at(-1)?.id ?? 0) > (result.rows.at(-1)?.id ?? 0)) return previous;
+            const start = result.rows[0]?.id;
+            if (start === undefined || !previous.rows.some(row => row.id === start)) return result;
+            return { rows: [...previous.rows.filter(row => row.id < start), ...result.rows], more: previous.more };
           });
           setError('');
         }
@@ -148,25 +221,27 @@ function Conversation({ client, thread, identity, department, target, showDetail
         area.scrollTop += row.getBoundingClientRect().top - area.getBoundingClientRect().top - 12;
         opened.current = selected;
       }
-    } else if (atBottom.current && priorLast.current !== currentID) {
-      area.scrollTop = area.scrollHeight;
+    } else if (priorLast.current !== currentID) {
+      if (atBottom.current) area.scrollTop = area.scrollHeight;
+      else setPendingLatest(true);
     }
     priorLast.current = currentID;
   }, [page, older, selected, currentID]);
 
-  function markRead() {
+  const markRead = useCallback(() => {
     if (document.hidden || !atBottom.current || currentID <= through.current) return;
     through.current = currentID;
     void client.json(path + '/read', postJSON({ through: currentID })).then(refresh).catch(() => {
       if (through.current === currentID) through.current = 0;
     });
-  }
+  }, [client, currentID, path, refresh]);
+
+  useEffect(() => markRead(), [markRead, page]);
 
   useEffect(() => {
-    markRead();
     document.addEventListener('visibilitychange', markRead);
     return () => document.removeEventListener('visibilitychange', markRead);
-  });
+  }, [markRead]);
 
   async function loadOlder() {
     const earliest = shown[0]?.id;
@@ -199,19 +274,22 @@ function Conversation({ client, thread, identity, department, target, showDetail
     <div className="chat-content">
       <header className="section-header chat-header">
         <ThreadIcon thread={thread} /><div><h2>{thread.title}</h2>
-          <small>{thread.kind === 'system' ? '来自工作台 · 只读' : thread.kind === 'group' ? department + ' · ' + thread.members.length + ' 位成员' : department}</small>
+          <small>{subtitle}</small>
         </div>
         <div className="detail-actions push-end">
-          <button className="icon-button" aria-label="搜索聊天记录" onClick={() => { setDetailTab('records'); setDetails(true); }}><Search size={18} /></button>
-          <button className="icon-button" aria-expanded={showDetails} aria-label="会话信息"
-            onClick={() => setDetails(!showDetails)}><Info size={18} /></button>
+          <button className="icon-button" aria-label={favorite ? '取消收藏会话' : '收藏会话'} title={favorite ? '取消收藏会话' : '收藏会话'}
+            aria-pressed={favorite} onClick={toggleFavorite}><Star size={18} className={favorite ? 'favorite-mark' : undefined} /></button>
+          <button className="icon-button" aria-label="搜索聊天记录" title="搜索聊天记录"
+            onClick={() => { setDetailTab('records'); setDetails(true); setSearchFocus(value => value + 1); }}><Search size={18} /></button>
+          <button className="icon-button" aria-expanded={showDetails} aria-label="会话信息" title="会话信息"
+            onClick={() => setDetails(!showDetails)}><PanelRight size={18} /></button>
         </div>
       </header>
       {error && <div className="pane-inset"><Notice>{error}</Notice></div>}
       <ol className="chat-messages" ref={scroller} aria-label="聊天消息" aria-live="polite" onScroll={event => {
         const area = event.currentTarget;
         atBottom.current = area.scrollHeight - area.scrollTop - area.clientHeight < 72;
-        markRead();
+        if (atBottom.current) { setPendingLatest(false); markRead(); }
       }}>
         {(historyMore ?? page?.more) && <li className="chat-history"><button className="text-button" onClick={() => void loadOlder()} disabled={historyBusy}>
           {historyBusy ? '正在读取…' : '加载更早消息'}
@@ -219,13 +297,20 @@ function Conversation({ client, thread, identity, department, target, showDetail
         {!page && !error && <li><Empty loading>正在读取消息…</Empty></li>}
         {page && shown.length === 0 && <li><Empty>暂无消息</Empty></li>}
         {shown.map((row, i) => {
-          const date = days.format(new Date(row.createdAt));
-          const previous = i > 0 ? days.format(new Date(shown[i - 1].createdAt)) : '';
+          const date = calendar.format(new Date(row.createdAt));
+          const previous = i > 0 ? calendar.format(new Date(shown[i - 1].createdAt)) : '';
           return <MessageRow key={row.id} client={client} path={path} row={row} own={row.sender === identity}
-            date={date !== previous ? date : undefined} selected={selected === String(row.id)} peers={readPeerCount}
+            date={date !== previous ? dateLabel(row.createdAt) : undefined} selected={selected === String(row.id)} peers={readPeerCount}
             onReply={outgoing && thread.canReply && row.sender !== identity ? () => setReply(row) : undefined} />;
         })}
       </ol>
+      {pendingLatest && <button className="button jump-latest" onClick={() => {
+        const area = scroller.current;
+        if (area) area.scrollTop = area.scrollHeight;
+        atBottom.current = true;
+        setPendingLatest(false);
+        markRead();
+      }}><ArrowDown size={15} />查看最新消息</button>}
       {outgoing && (thread.canStart || thread.canReply) ? <Composer client={client} path={path} members={thread.members.filter(member => member.name !== identity)}
         reply={reply} cancelReply={() => setReply(undefined)} canStart={thread.canStart} canReply={thread.canReply}
         sent={row => {
@@ -236,26 +321,34 @@ function Conversation({ client, thread, identity, department, target, showDetail
           refresh();
         }} /> : <div className="chat-readonly"><Bell size={15} />{thread.kind === 'system' ? '系统通知为只读' : '当前通信规则禁止发送和回复'}</div>}
     </div>
-    {showDetails && <aside className="chat-info">
+    {showDetails && <aside className="chat-info" aria-label="会话详情">
       <header className="section-header"><Tabs items={details} value={detailTab} onChange={setDetailTab}
         label="会话详情视图" /><button className="icon-button push-end" aria-label="关闭会话信息" onClick={() => setDetails(false)}><X size={16} /></button></header>
       {detailTab === 'info' ? <div className="chat-context">
-        <div className="chat-profile"><ThreadIcon thread={thread} size={21} /><div><h3>{thread.title}</h3><p className="muted">{thread.kind === 'system' ? '工作台' : department}</p></div></div>
-        {outgoing && <><h3>会话成员（{thread.members.length}）</h3><ul className="chat-people">
+        <div className="chat-profile"><ThreadIcon thread={thread} size={21} /><div><h3>{thread.title}</h3>
+          <p className="muted">{contact ? [peerDepartment, contact.job].filter(Boolean).join(' · ') : subtitle}</p></div></div>
+        {contact && <dl className="contact-facts">
+          <div><dt>在线状态</dt><dd><span className={'presence-dot' + (contact.online ? ' online' : '')} />{contact.online ? '在线' : '离线'}</dd></div>
+          {contact.extension && <div><dt>联系方式</dt><dd>分机 {contact.extension}</dd></div>}
+        </dl>}
+        {thread.kind === 'group' && <><h3>会话成员（{thread.members.length}）</h3><ul className="chat-people">
           {thread.members.map(member => <li key={member.name}><span className="avatar message-avatar">{member.name.slice(-2)}</span>
             {member.name}{member.name === identity && <small>自己</small>}</li>)}
-        </ul><h3>所在群组</h3>
-        <div className="chat-group-label"><UsersRound size={16} />部门会话</div></>}
+        </ul></>}
+        {groups.length > 0 && <><h3>共同群组（{groups.length}）</h3><ul className="chat-records">
+          {groups.map(group => <li key={group.key}><button onClick={() => openThread(group.key)}>
+            <UsersRound size={16} /><span>{group.title}</span><ChevronRight size={15} /></button></li>)}
+        </ul></>}
       </div> : <div className="chat-context">
+        <h3>聊天记录</h3>
+        <SearchInput key={searchFocus} autoFocus={searchFocus > 0} label="搜索聊天记录" value={query} onChange={setQuery} placeholder="搜索已载入消息" />
+        {records.length ? <ul className="chat-records">{records.map(row => <li key={row.id}><button onClick={() => jump(row.id)}><MessageCircle size={15} />
+          <span>{row.body || row.fileName || row.mentions.map(name => '@' + name).join(' ')}</span><ChevronRight size={15} /></button></li>)}</ul>
+          : <p className="muted">{recordQuery ? '已载入消息中未找到结果' : '暂无聊天记录'}</p>}
         <h3>共享文件</h3>
-        {shown.filter(row => row.fileName).length ? <ul className="chat-records">{shown.filter(row => row.fileName).reverse().map(row =>
+        {shown.some(row => row.fileName) ? <ul className="chat-records">{shown.filter(row => row.fileName).reverse().map(row =>
           <li key={row.id}><button onClick={() => jump(row.id)}><FileText size={16} /><span>{row.fileName}</span><ChevronRight size={15} /></button></li>
         )}</ul> : <p className="muted">已载入消息中暂无共享文件</p>}
-        <h3>聊天记录</h3>
-        <SearchInput label="搜索聊天记录" value={query} onChange={setQuery} placeholder="搜索已载入消息" />
-        <ul className="chat-records">{shown.filter(row => !query.trim() || [row.body, row.sender, row.fileName].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
-          .slice(-8).reverse().map(row => <li key={row.id}><button onClick={() => jump(row.id)}><MessageCircle size={15} />
-            <span>{row.body || row.fileName}</span><ChevronRight size={15} /></button></li>)}</ul>
       </div>}
     </aside>}
   </>;
@@ -297,7 +390,7 @@ function MessageRow({ row, own, date, client, path, selected, peers, onReply }: 
     <div className={'chat-message' + (own ? ' own' : '')}>
       <span className="avatar message-avatar" aria-hidden="true">{row.sender.slice(-2)}</span>
       <div className="message-body">
-        <div className="message-meta"><strong>{row.sender}</strong><time dateTime={row.createdAt}>{displayTime(row.createdAt)}</time></div>
+        <div className="message-meta"><strong>{own ? '我' : row.sender}</strong><time dateTime={row.createdAt}>{clocks.format(new Date(row.createdAt))}</time></div>
         {row.replyTo && <div className="chat-quoted">{row.replyText}</div>}
         {row.body && <p>{row.body}</p>}
         {row.mentions.length > 0 && <div className="message-mentions">{row.mentions.map(name => <span key={name} className="pill blue">@{name}</span>)}</div>}
@@ -375,7 +468,14 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
         <button className="icon-button" type="button" aria-label="取消回复" onClick={cancelReply}><X size={15} /></button>
       </div>}
       {!allowed && <p className="chat-permission-note">{reply ? '当前规则禁止回复' : '当前规则仅允许回复，请从对方的消息选择「回复」。'}</p>}
-      <div className="compose-tools">
+      <textarea aria-label="消息内容" value={draft} onChange={event => setDraft(event.target.value)} maxLength={1000} disabled={busy}
+        placeholder="输入消息…" onKeyDown={event => {
+          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }
+        }} />
+      <div className="compose-actions"><div className="compose-tools">
         <input type="file" ref={attachment} hidden onChange={event => { choose(event.target.files?.[0]); event.target.value = ''; }} />
         <input type="file" ref={image} accept="image/png,image/jpeg,image/webp,image/gif" hidden
           onChange={event => { choose(event.target.files?.[0]); event.target.value = ''; }} />
@@ -385,7 +485,10 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
           onClick={() => image.current?.click()}><ImagePlus size={18} /></button>
         {members.length > 0 && <button className="icon-button" type="button" aria-label="@提醒" title="@提醒" aria-expanded={showMentions}
           disabled={busy} onClick={() => setShowMentions(value => !value)}><AtSign size={18} /></button>}
-      </div>
+      </div><small>Ctrl / ⌘ + Enter</small>
+        <button className="button primary" disabled={!allowed || busy || (!draft.trim() && !file && !mentions.length)}>
+          <Send size={16} />{busy ? '发送中…' : '发送'}
+        </button></div>
       {showMentions && <div className="mention-picker">{members.map(member => <button key={member.name} type="button" className="button"
         aria-pressed={mentions.includes(member.name)} disabled={busy} onClick={() => setMentions(current => current.includes(member.name)
           ? current.filter(name => name !== member.name) : [...current, member.name])}>@{member.name}</button>)}</div>}
@@ -393,17 +496,6 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
         {mentions.map(name => <span className="pill blue" key={name}>@{name}</span>)}
         {file && <button className="button" type="button" aria-label={'移除附件 ' + file.name} disabled={busy} onClick={() => setFile(null)}>{file.name}<X size={13} /></button>}
       </div>}
-      <textarea aria-label="消息内容" value={draft} onChange={event => setDraft(event.target.value)} maxLength={1000} disabled={busy}
-        placeholder="输入消息…" onKeyDown={event => {
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            event.currentTarget.form?.requestSubmit();
-          }
-        }} />
-      <div className="compose-actions"><small>Ctrl / ⌘ + Enter 发送</small>
-        <button className="button primary" disabled={!allowed || busy || (!draft.trim() && !file && !mentions.length)}>
-          <Send size={16} />{busy ? '发送中…' : '发送'}
-        </button></div>
     </form>
   </div>;
 }

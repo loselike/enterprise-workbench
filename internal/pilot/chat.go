@@ -22,6 +22,7 @@ type chatThread struct {
 	Kind     string           `json:"kind"`
 	Title    string           `json:"title"`
 	Members  []cases.Identity `json:"members"`
+	Contact  *chatContact     `json:"contact,omitempty"`
 	Last     string           `json:"last"`
 	LastAt   *time.Time       `json:"lastAt"`
 	Unread   int              `json:"unread"`
@@ -31,6 +32,13 @@ type chatThread struct {
 	storage  string
 	sqlKey   string
 	peer     string
+}
+
+type chatContact struct {
+	Department string `json:"department"`
+	Job        string `json:"job"`
+	Extension  string `json:"extension"`
+	Online     bool   `json:"online"`
 }
 
 func directThread(me, peer directoryPerson) chatThread {
@@ -63,6 +71,9 @@ func availableThreads(policies policySet, user cases.Identity, showRestricted bo
 			continue
 		}
 		thread := directThread(me, person)
+		thread.Contact = &chatContact{
+			Department: person.Department, Job: person.Job, Extension: person.Extension, Online: person.Online,
+		}
 		thread.CanStart = mask&canStart != 0
 		thread.CanReply = mask&canReply != 0
 		out = append(out, thread)
