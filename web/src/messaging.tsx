@@ -1,8 +1,9 @@
 import { useCallback, useDeferredValue, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowDown, AtSign, Bell, Check, CheckCheck, ChevronRight, Download, FileText, ImagePlus,
-  MessageCircle, PanelRight, Paperclip, Reply, Search, Send, SquarePen, Star, UsersRound, X } from 'lucide-react';
+  Eye, MessageCircle, PanelRight, Paperclip, Reply, Search, Send, SquarePen, Star, UsersRound, X } from 'lucide-react';
 import { type Client, errorText, postJSON } from './api';
-import { departmentName } from './directory-data';
+import { departmentName, type ChatAccess } from './directory-data';
+import { ChatAttachmentPreview, CreateChatGroup } from './chat-dialogs';
 import { Empty, Notice, SearchInput, Tabs } from './ui';
 import type { Message } from './workspace-tools';
 
@@ -48,6 +49,8 @@ export default function Messaging({ client, identity, department, target, initia
   onContacts: () => void; onThreadChange: (key: string) => void;
 }) {
   const [threads, setThreads] = useState<Thread[] | null>(null);
+  const [access, setAccess] = useState<ChatAccess>();
+  const [creatingGroup, setCreatingGroup] = useState(false);
   const [threadKey, setThreadKey] = useState(initialThread ?? 'department');
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
@@ -89,8 +92,15 @@ export default function Messaging({ client, identity, department, target, initia
     let handle = 0;
     async function load() {
       try {
-        const rows = await client.json<Thread[]>('/chat', { signal: controller.signal });
-        if (!controller.signal.aborted) { setThreads(rows); setError(''); }
+        const [rows, permissions] = await Promise.all([
+          client.json<Thread[]>('/chat', { signal: controller.signal }),
+          client.json<ChatAccess>('/chat/access', { signal: controller.signal }),
+        ]);
+        if (!controller.signal.aborted) {
+          setThreads(rows);
+          setAccess(permissions);
+          setError('');
+        }
       } catch (cause) {
         if (!controller.signal.aborted) setError(errorText(cause));
       } finally {
@@ -105,7 +115,11 @@ export default function Messaging({ client, identity, department, target, initia
     <aside className="chat-list" aria-label="会话导航">
       <header className="chat-list-header">
         <div><h2>会话</h2>{unread > 0 && <span className="unread-badge" title={unread + ' 条未读消息'}>{Math.min(unread, 99)}{unread > 99 ? '+' : ''}</span>}</div>
-        <button className="icon-button" aria-label="发起会话" title="发起会话" onClick={onContacts}><SquarePen size={18} /></button>
+        <div className="chat-list-actions">
+          {access?.createGroup && <button className="icon-button" aria-label="创建群聊" title="创建群聊"
+            onClick={() => setCreatingGroup(true)}><UsersRound size={18} /></button>}
+          <button className="icon-button" aria-label="发起会话" title="发起会话" onClick={onContacts}><SquarePen size={18} /></button>
+        </div>
       </header>
       <div className="chat-search"><SearchInput label="搜索会话、联系人或群组" value={search} onChange={setSearch}
         placeholder="搜索会话、联系人、群组" /></div>
@@ -132,7 +146,14 @@ export default function Messaging({ client, identity, department, target, initia
     {active && <Conversation key={active.key} client={client} thread={active} identity={identity} department={department}
       target={active.key === 'department' ? target : undefined} showDetails={showDetails} setDetails={setShowDetails}
       refresh={reloadThreads} favorite={favorites.includes(active.key)} toggleFavorite={() => toggleFavorite(active.key)}
-      groups={groups} openThread={openThread} />}
+      groups={groups} openThread={openThread} access={access} />}
+    {creatingGroup && <CreateChatGroup client={client} close={() => setCreatingGroup(false)} created={key => {
+      setCreatingGroup(false);
+      setFilter('all');
+      setSearch('');
+      openThread(key);
+      reloadThreads();
+    }} />}
   </section>;
 }
 
@@ -144,10 +165,11 @@ function ThreadIcon({ thread, size = 18 }: { thread: Thread; size?: number }) {
   </span>;
 }
 
-function Conversation({ client, thread, identity, department, target, showDetails, setDetails, refresh, favorite, toggleFavorite, groups, openThread }: {
+function Conversation({ client, thread, identity, department, target, showDetails, setDetails, refresh, favorite, toggleFavorite, groups, openThread, access }: {
   client: Client; thread: Thread; identity: string; department: string; target?: string;
   showDetails: boolean; setDetails: (visible: boolean) => void; refresh: () => void;
   favorite: boolean; toggleFavorite: () => void; groups: Thread[]; openThread: (key: string) => void;
+  access?: ChatAccess;
 }) {
   const [page, setPage] = useState<ChatPage | null>(null);
   const [older, setOlder] = useState<ChatMessage[]>([]);
@@ -300,6 +322,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
           const date = calendar.format(new Date(row.createdAt));
           const previous = i > 0 ? calendar.format(new Date(shown[i - 1].createdAt)) : '';
           return <MessageRow key={row.id} client={client} path={path} row={row} own={row.sender === identity}
+            access={access}
             date={date !== previous ? dateLabel(row.createdAt) : undefined} selected={selected === String(row.id)} peers={readPeerCount}
             onReply={outgoing && thread.canReply && row.sender !== identity ? () => setReply(row) : undefined} />;
         })}
@@ -354,37 +377,16 @@ function Conversation({ client, thread, identity, department, target, showDetail
   </>;
 }
 
-function MessageRow({ row, own, date, client, path, selected, peers, onReply }: {
-  row: ChatMessage; own: boolean; date?: string; client: Client; path: string; selected: boolean; peers: number; onReply?: () => void;
+function MessageRow({ row, own, date, client, path, selected, peers, onReply, access }: {
+  row: ChatMessage; own: boolean; date?: string; client: Client; path: string; selected: boolean; peers: number;
+  onReply?: () => void; access?: ChatAccess;
 }) {
-  const [preview, setPreview] = useState('');
+  const [preview, setPreview] = useState(false);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const url = useRef('');
-  const controller = useRef<AbortController | null>(null);
-  useEffect(() => () => {
-    controller.current?.abort();
-    if (url.current) URL.revokeObjectURL(url.current);
-  }, []);
   const route = path + '/attachments/' + row.id;
-  async function openImage() {
-    if (preview || busy) return;
-    setBusy(true);
-    setError('');
-    const request = new AbortController();
-    controller.current = request;
-    try {
-      const blob = await client.blob(route, { signal: request.signal });
-      if (!request.signal.aborted) {
-        url.current = URL.createObjectURL(blob);
-        setPreview(url.current);
-      }
-    } catch (cause) {
-      if (!request.signal.aborted) setError(errorText(cause));
-    } finally {
-      if (!request.signal.aborted) setBusy(false);
-    }
-  }
+  const canPreview = access?.preview && (isImage(row) || row.mediaType === 'application/pdf');
+  const previewLabel = isImage(row) ? '预览图片' : '在线预览 PDF';
+  const previewOnly = canPreview && !access.download;
   return <li id={'message-' + row.id} className={'chat-item' + (selected ? ' highlighted' : '')}>
     {date && <div className="chat-date"><span>{date}</span></div>}
     <div className={'chat-message' + (own ? ' own' : '')}>
@@ -396,13 +398,19 @@ function MessageRow({ row, own, date, client, path, selected, peers, onReply }: 
         {row.mentions.length > 0 && <div className="message-mentions">{row.mentions.map(name => <span key={name} className="pill blue">@{name}</span>)}</div>}
         {row.fileName && <div className="message-attachment">
           <span className="result-icon">{isImage(row) ? <ImagePlus size={17} /> : <FileText size={17} />}</span>
-          <div><strong>{row.fileName}</strong><small>{fileSize(row.fileSize)}</small></div>
-          {isImage(row) && !preview && <button className="icon-button" aria-label="预览图片" title="预览图片"
-            disabled={busy} onClick={() => void openImage()}><ImagePlus size={17} /></button>}
-          <button className="icon-button" aria-label="下载聊天附件" title="下载聊天附件"
-            onClick={() => void client.download(route, row.fileName).catch(cause => setError(errorText(cause)))}><Download size={17} /></button>
+          <div><strong title={row.fileName}>{row.fileName}</strong><small>
+            {fileSize(row.fileSize)}{previewOnly ? ' · 仅可预览' : !canPreview && !access?.download ? ' · 无可用操作' : ''}
+          </small></div>
+          {canPreview && <button className="icon-button" aria-label={previewLabel} title={previewLabel}
+            onClick={() => setPreview(true)}><Eye size={17} /></button>}
+          {access?.download && <button className="icon-button" aria-label="下载聊天附件" title="下载聊天附件"
+            onClick={() => {
+              setError('');
+              void client.download(route, row.fileName).catch(cause => setError(errorText(cause)));
+            }}><Download size={17} /></button>}
         </div>}
-        {preview && <img className="chat-image-preview" src={preview} alt={row.fileName} />}
+        {preview && canPreview && <ChatAttachmentPreview key={String(access.watermark)} client={client}
+          route={route} name={row.fileName} close={() => setPreview(false)} />}
         {error && <Notice>{error}</Notice>}
         {onReply && <button className="text-button chat-reply" onClick={onReply}><Reply size={14} />回复</button>}
         {own && <small className="read-receipt">{row.readBy > 0 ? <CheckCheck size={15} /> : <Check size={15} />}

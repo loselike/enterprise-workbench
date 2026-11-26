@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
 	"image/draw"
 	"image/jpeg"
 	"strconv"
@@ -19,10 +18,8 @@ import (
 	"github.com/klippa-app/go-pdfium/requests"
 	"github.com/klippa-app/go-pdfium/webassembly"
 	"github.com/tetratelabs/wazero"
-	"golang.org/x/image/font"
-	"golang.org/x/image/font/gofont/gomedium"
-	"golang.org/x/image/font/opentype"
-	"golang.org/x/image/math/fixed"
+
+	"workbench.local/workbench/internal/files/preview"
 )
 
 const MaxPages = 40
@@ -148,31 +145,11 @@ func (doc document) render(ctx context.Context, page, width int, mark string) ([
 	paper := image.NewRGBA(bounds)
 	draw.Draw(paper, bounds, image.White, image.Point{}, draw.Src)
 	draw.Draw(paper, bounds, original, bounds.Min, draw.Over)
-	if mark != "" {
-		watermark(paper, mark)
+	if mark != "" && !preview.Mark(paper, mark) {
+		return nil, 0, 0, ErrDocument
 	}
 	var output bytes.Buffer
 	err = jpeg.Encode(&output, paper, &jpeg.Options{Quality: 83})
 	ratio := result.Result.PointToPixelRatio
 	return output.Bytes(), float64(bounds.Dx()) / ratio, float64(bounds.Dy()) / ratio, err
-}
-
-var watermarkFont, _ = opentype.Parse(gomedium.TTF)
-
-func watermark(paper *image.RGBA, mark string) {
-	width, height := paper.Bounds().Dx(), paper.Bounds().Dy()
-	size := float64(max(7, min(24, width/32)))
-	face, err := opentype.NewFace(watermarkFont, &opentype.FaceOptions{Size: size, DPI: 72})
-	if err != nil {
-		return
-	}
-	defer face.Close()
-	d := font.Drawer{Dst: paper, Src: image.NewUniform(color.NRGBA{R: 56, G: 81, B: 126, A: 132}), Face: face}
-	textWidth := d.MeasureString(mark).Ceil()
-	for y := max(22, height/7); y < height-6; y += max(24, height/4) {
-		for x := max(4, (width-textWidth)/3); x < width-textWidth+6; x += textWidth + 60 {
-			d.Dot = fixed.P(x, y)
-			d.DrawString(mark)
-		}
-	}
 }

@@ -1,4 +1,5 @@
 """Read-only deployment probes. The optional protocol run uses disposable pilot records."""
+import base64
 import io
 import json
 import os
@@ -586,6 +587,51 @@ if "--write" in sys.argv:
     post_chat("/api/chat/peer-E003", token_a, "规则删除后拒绝", 403)
     request("/api/directory/rules/specified", token_a, {**cross_rule, "enabled": False, "mask": 3}, method="PUT")
     print("通过：发起和回复独立校验、管理权限、跨部门双向语义、权限继承及规则删除")
+
+    policy_path = "/api/directory/people/chat-access"
+    group_path = "/api/chat/groups"
+    default_access = {"preview": True, "download": True, "watermark": False, "createGroup": False}
+    restricted = {**default_access, "download": False, "watermark": True}
+    assert request("/api/chat/access", token_a2) == default_access
+    group = {"title": "权限验收群", "members": ["E002"]}
+    request(group_path, token_a, group, 403)
+    request("/api/chat/group-candidates", token_a, expected=403)
+    request(policy_path, token_a2, {"target": "E002", **restricted}, 403, method="PUT")
+    request(policy_path, token_a, {"target": "E003", **restricted}, 400, method="PUT")
+    request(policy_path, token_a, {"target": "E002", **restricted}, method="PUT")
+    assert request("/api/chat/access", token_a2) == restricted
+    request(attachment, token_a2, expected=403)
+    request(attachment + "/preview?page=1", token_a2, expected=415)
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC")
+    image_form = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"image.png\"\r\n\r\n".encode()
+                  + png + f"\r\n--{boundary}--\r\n".encode())
+    request(policy_path, token_a, {"target": "E001", **default_access, "createGroup": True}, method="PUT")
+    assert [person["code"] for person in request("/api/chat/group-candidates", token_a)] == ["E002"]
+    request(group_path, token_a, {**group, "members": ["E002", "E003"]}, 400)
+    created_group = request(group_path, token_a, group, 201)["key"]
+    group_thread = "/api/chat/" + created_group
+    assert any(row["key"] == created_group for row in request("/api/chat", token_a2))
+    assert all(row["key"] != created_group for row in request("/api/chat", token_b))
+    request(group_thread, token_b, expected=404)
+    post_chat(group_thread, token_b, "非群成员不可发言", 404)
+    group_message = request(group_thread, token_a, image_form, 201, form_headers)
+    group_file = group_thread + "/attachments/" + str(group_message["id"])
+    request(group_file, token_a2, expected=403)
+    assert request(group_file + "/preview", token_a2) == {"pages": 1, "watermark": True}
+    watermarked = request(group_file + "/preview?page=1", token_a2)
+    assert watermarked.startswith(b"\xff\xd8") and len(watermarked) > 2000
+    assert request(group_file, token_a) == png
+    assert request(group_file + "/preview?page=1", token_a) != watermarked
+    request(group_file + "/preview?page=1", token_b, expected=404)
+    assert all(row["id"] != group_message["id"] for row in request("/api/messages", token_a))
+    request(policy_path, token_a, {"target": "E002", **default_access, "preview": False}, method="PUT")
+    request(group_file + "/preview?page=1", token_a2, expected=403)
+    assert request(group_file, token_a2) == png
+    request(policy_path, token_a, {"target": "E002", **default_access}, method="PUT")
+    request(policy_path, token_a, {"target": "E001", **default_access}, method="PUT")
+    post_chat(group_thread, token_a, "已有群继续可用")
+    assert any(row["action"] == "chat_attachment_preview" for row in request(operations + "?q=chat_attachment_preview", token_a)["items"])
+    print("通过：聊天附件预览与原件下载分离、渲染水印、群聊权限与成员隔离")
 
     print("通过：私聊附件隔离、@ 提醒、未读与已读回执、系统通知只读")
     print("通过：部门消息收发、共享文件字节一致、XLSX 预览提交去重、分案写入和审计链")
