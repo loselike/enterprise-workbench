@@ -8,7 +8,7 @@ const fields = [
   { key: 'preview', name: '允许在线预览聊天附件', icon: Eye },
   { key: 'download', name: '允许下载聊天附件原件', icon: Download },
   { key: 'watermark', name: '聊天附件预览添加水印', icon: FileLock2 },
-  { key: 'createGroup', name: '允许创建同部门群聊', icon: UsersRound },
+  { key: 'createGroup', name: '允许创建群聊', icon: UsersRound },
 ] as const;
 
 export function ChatAccessEditor({ client, code, access, editable, reload }: {

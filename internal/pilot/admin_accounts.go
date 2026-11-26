@@ -27,16 +27,18 @@ type accountState struct {
 }
 
 type managedAccount struct {
-	Code             string `json:"code"`
-	Name             string `json:"name"`
-	Department       string `json:"department"`
-	Login            string `json:"login,omitempty"`
-	NeedsCredentials bool   `json:"needsCredentials,omitempty"`
-	Job              string `json:"job"`
-	Revision         int32  `json:"revision"`
-	SystemAdmin      bool   `json:"systemAdmin"`
-	AuditReader      bool   `json:"auditReader"`
-	Editable         bool   `json:"editable"`
+	Code                      string `json:"code"`
+	Name                      string `json:"name"`
+	Department                string `json:"department"`
+	Login                     string `json:"login,omitempty"`
+	CrossDepartmentChat       bool   `json:"crossDepartmentChat"`
+	CanSetCrossDepartmentChat bool   `json:"canSetCrossDepartmentChat"`
+	NeedsCredentials          bool   `json:"needsCredentials,omitempty"`
+	Job                       string `json:"job"`
+	Revision                  int32  `json:"revision"`
+	SystemAdmin               bool   `json:"systemAdmin"`
+	AuditReader               bool   `json:"auditReader"`
+	Editable                  bool   `json:"editable"`
 	accountState
 }
 
@@ -55,8 +57,10 @@ func accountView(row store.ListManagedAccountsRow, actorCode string) managedAcco
 		Code: row.Code, Name: row.Name, Department: row.Department, Login: row.Login, NeedsCredentials: row.NeedsCredentials,
 		Job: row.Job, Revision: row.AccountRevision,
 		SystemAdmin: row.SystemAdmin, AuditReader: row.AuditReader,
-		Editable:     row.Code != actorCode && !row.SystemAdmin,
-		accountState: accountState{Enabled: row.AccountEnabled, Roles: roles},
+		CrossDepartmentChat:       row.ChatCrossDepartment,
+		CanSetCrossDepartmentChat: row.Code == actorCode || !row.SystemAdmin,
+		Editable:                  row.Code != actorCode && !row.SystemAdmin,
+		accountState:              accountState{Enabled: row.AccountEnabled, Roles: roles},
 	}
 }
 
@@ -280,5 +284,63 @@ func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, us
 		unavailable(w, "update managed account")
 	default:
 		reply(w, http.StatusOK, result)
+	}
+}
+
+func (s service) setCrossDepartmentChat(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	ctx := req.Context()
+	if !accountAccess(ctx).SystemAdmin {
+		failure(w, http.StatusForbidden, "需要系统管理权限")
+		return
+	}
+	var input struct {
+		Allowed *bool `json:"allowed"`
+	}
+	if !readJSON(w, req, &input) {
+		return
+	}
+	if input.Allowed == nil {
+		failure(w, http.StatusBadRequest, "请选择是否允许跨部门拉群")
+		return
+	}
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		admin, err := loadAccount(ctx, q, user)
+		if err != nil {
+			return err
+		}
+		if !admin.AccountEnabled || !admin.SystemAdmin {
+			return errAccountPrivilege
+		}
+		target, err := q.LockManagedAccount(ctx, store.LockManagedAccountParams{
+			Department: user.Department, Code: chi.URLParam(req, "code"), AllowRtx: s.canManageRTX(admin),
+		})
+		if err != nil {
+			return err
+		}
+		if target.SystemAdmin && target.Code != admin.Code {
+			return errAccountPrivilege
+		}
+		if target.ChatCrossDepartment == *input.Allowed {
+			return nil
+		}
+		if err := q.SetCrossDepartmentChat(ctx, store.SetCrossDepartmentChatParams{Code: target.Code, Allowed: *input.Allowed}); err != nil {
+			return err
+		}
+		action := "chat_cross_department_revoked"
+		if *input.Allowed {
+			action = "chat_cross_department_granted"
+		}
+		return audit(ctx, tx, user, action, target.Code)
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		failure(w, http.StatusNotFound, "未找到可管理的账号")
+	case errors.Is(err, errAccountPrivilege):
+		failure(w, http.StatusForbidden, "当前账号不能调整这项权限")
+	case err != nil:
+		unavailable(w, "save cross-department chat access")
+	default:
+		reply(w, http.StatusOK, map[string]bool{"allowed": *input.Allowed})
 	}
 }

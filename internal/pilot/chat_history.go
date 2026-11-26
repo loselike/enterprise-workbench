@@ -67,7 +67,7 @@ func (s service) chatHistory(w http.ResponseWriter, req *http.Request, user case
 		}
 	}
 	rows, err := chatstore.New(s.db).SearchHistory(req.Context(), chatstore.SearchHistoryParams{
-		Scope: thread.storage, Thread: thread.messageThreadKey(), OnlySystem: thread.sqlKey == "system",
+		Scope: thread.storage, Thread: thread.messageThreadKey(), OnlySystem: thread.sqlKey == "system", VisibleAfter: thread.visibleAfter,
 		FilesOnly: files, FileKind: kind, Keyword: keyword, BeforeID: before,
 	})
 	if err != nil {
@@ -102,7 +102,7 @@ func (s service) chatMessageContext(w http.ResponseWriter, req *http.Request, us
 		return
 	}
 	rows, err := chatstore.New(s.db).MessageContext(req.Context(), chatstore.MessageContextParams{
-		Scope: thread.storage, Thread: thread.messageThreadKey(), OnlySystem: thread.sqlKey == "system",
+		Scope: thread.storage, Thread: thread.messageThreadKey(), OnlySystem: thread.sqlKey == "system", VisibleAfter: thread.visibleAfter,
 		ReadKey: thread.sqlKey, AnchorID: id,
 	})
 	if err != nil {

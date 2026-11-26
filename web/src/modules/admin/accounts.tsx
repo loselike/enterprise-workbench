@@ -6,7 +6,7 @@ import { Empty, Modal, Notice, PageControls, SearchInput } from '../../ui';
 import { roleDelta, roleName, type AccountState, type Page, type Role } from './roles';
 
 type Account = AccountState & {
-  code: string; name: string; department: string; job: string; login?: string; needsCredentials?: boolean; revision: number; systemAdmin: boolean; auditReader: boolean; editable: boolean;
+  code: string; name: string; department: string; job: string; login?: string; needsCredentials?: boolean; revision: number; systemAdmin: boolean; auditReader: boolean; editable: boolean; crossDepartmentChat: boolean; canSetCrossDepartmentChat: boolean;
 };
 
 export default function AdminAccounts({ client, department, role, setRole, roles, openHistory }: {
@@ -99,6 +99,7 @@ function AccountDetails({ client, account, department, roles, edit, close, start
   startEdit: () => void; openHistory?: () => void; saved: () => void; reload: () => void;
 }) {
   const [enabled, setEnabled] = useState(account.enabled);
+  const [crossDepartment, setCrossDepartment] = useState(account.crossDepartmentChat);
   const [selectedRoles, setRoles] = useState(account.roles);
   const [reason, setReason] = useState('');
   const [name, setName] = useState(account.name);
@@ -127,6 +128,22 @@ function AccountDetails({ client, account, department, roles, edit, close, start
       saved();
     } catch (cause) {
       setFault({ text: errorText(cause), conflict: cause instanceof ApiError && cause.status === 409 });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveCrossDepartment() {
+    if (busy || crossDepartment === account.crossDepartmentChat) return;
+    setBusy(true);
+    setFault(undefined);
+    try {
+      await client.json('/admin/users/' + encodeURIComponent(account.code) + '/cross-department-chat', {
+        ...postJSON({ allowed: crossDepartment }), method: 'PUT',
+      });
+      saved();
+    } catch (cause) {
+      setFault({ text: errorText(cause), conflict: false });
     } finally {
       setBusy(false);
     }
@@ -174,6 +191,16 @@ function AccountDetails({ client, account, department, roles, edit, close, start
         <div className="toolbar"><button className="button push-end" type="button" disabled={busy} onClick={close}>取消</button>
           <button className="button primary" type="submit" disabled={busy || !changed || fault?.conflict}>{busy ? '正在保存…' : '保存设置'}</button></div>
       </form> : <>
+        <section className="admin-grants" aria-label="群聊权限">
+          <h3>群聊权限</h3>
+          {account.canSetCrossDepartmentChat ? <div className="toolbar">
+            <label className="inline-field"><input type="checkbox" checked={crossDepartment} disabled={busy}
+              onChange={event => setCrossDepartment(event.target.checked)} />允许跨部门拉群</label>
+            <button className="button" disabled={busy || crossDepartment === account.crossDepartmentChat}
+              onClick={() => void saveCrossDepartment()}>保存群聊权限</button>
+          </div> : <p>跨部门拉群 · {account.crossDepartmentChat ? '已授权' : '未授权'}</p>}
+          {fault && <Notice>{fault.text}</Notice>}
+        </section>
         <section className="admin-grants">
           <h3>已分配的角色和权限</h3>
           {!account.enabled && <Notice tone="info">账号停用期间，以下授权暂停生效。</Notice>}

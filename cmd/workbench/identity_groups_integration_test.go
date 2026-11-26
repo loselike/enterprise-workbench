@@ -276,6 +276,121 @@ func TestRTXGroups(t *testing.T) {
 	if strings.Contains(departmentFeed.Body.String(), "合成群消息") {
 		t.Fatal("group traffic leaked into the member department")
 	}
+	// The source group now has a designated RTX steward, while B is an ordinary original member.
+	exec("UPDATE workbench_registration SET managed_account=true WHERE source_id=ANY($1)", []string{memberA, memberB})
+	exec("UPDATE pilot_directory_person SET system_admin=true WHERE code=$1", codes[0])
+	exec("UPDATE pilot_directory_person SET chat_download=true WHERE code=$1", codes[2])
+	adminRoute := "/api/admin/users/" + codes[1] + "/cross-department-chat"
+	managed := chat + "/registered-" + id + "/group-management"
+	memberPolicy := groupPath + "/group-management"
+	groupMember := func(route, action, code string, cookie *http.Cookie, expected int) {
+		t.Helper()
+		payload := []byte(fmt.Sprintf(`{"action":%q,"members":[%q]}`, action, code))
+		call("POST", route+"/members", "application/json", payload, cookie, expected)
+	}
+	patch := func(route, value string, cookie *http.Cookie, expected int) {
+		t.Helper()
+		call("PUT", route, "application/json", []byte(value), cookie, expected)
+	}
+	call("GET", managed, "", nil, cookies[1], 404)
+	call("GET", memberPolicy, "", nil, cookies[2], 404)
+	call("GET", managed, "", nil, cookies[0], 200)
+	call("GET", memberPolicy+"/candidates", "", nil, cookies[1], 403)
+	patch(memberPolicy, `{"announcement":"群成员不能发公告"}`, cookies[1], 403)
+	patch(managed, `{"title":"正式群新名称","announcement":"群公告已发布","membersInvite":true}`, cookies[0], 200)
+	groupInfo := call("GET", memberPolicy, "", nil, cookies[1], 200)
+	if !strings.Contains(groupInfo.Body.String(), "群公告已发布") || !strings.Contains(groupInfo.Body.String(), "正式群新名称") {
+		t.Fatal("original members did not see the current group name and announcement")
+	}
+	patch(memberPolicy, `{"membersInvite":false}`, cookies[1], 403)
+	groupMember(managed, "promote", codes[1], cookies[0], 200)
+	patch(memberPolicy, `{"announcement":"群管理员更新的公告"}`, cookies[1], 200)
+	groupMember(memberPolicy, "remove", codes[0], cookies[1], 403)
+	beforeGrant := call("GET", memberPolicy+"/candidates", "", nil, cookies[1], 200)
+	if strings.Contains(beforeGrant.Body.String(), codes[2]) {
+		t.Fatal("a group administrator without the account grant can see cross-department invite candidates")
+	}
+	groupMember(memberPolicy, "invite", codes[2], cookies[1], 400)
+	patch(adminRoute, `{"allowed":true}`, cookies[1], 403)
+	patch(adminRoute, `{"allowed":true}`, cookies[0], 200)
+	afterGrant := call("GET", memberPolicy+"/candidates", "", nil, cookies[1], 200)
+	if !strings.Contains(afterGrant.Body.String(), codes[2]) {
+		t.Fatal("the configured account cannot invite an eligible cross-department colleague")
+	}
+	groupMember(memberPolicy, "invite", codes[2], cookies[1], 200)
+	invited := call("GET", groupPath, "", nil, cookies[2], 200)
+	if !strings.Contains(invited.Body.String(), `"rows":[]`) {
+		t.Fatalf("new members should see an empty initial message window: %s", invited.Body.String())
+	}
+	listed := call("GET", chat, "", nil, cookies[2], 200)
+	var receivedThreads []struct {
+		Key, Last string
+		Unread    int
+	}
+	if err := json.Unmarshal(listed.Body.Bytes(), &receivedThreads); err != nil {
+		t.Fatal(err)
+	}
+	visibleGroup := false
+	for _, thread := range receivedThreads {
+		if chat+"/"+thread.Key == groupPath {
+			visibleGroup = true
+			if thread.Last != "" || thread.Unread != 0 {
+				t.Fatal("group preview disclosed pre-join activity")
+			}
+		}
+	}
+	if !visibleGroup {
+		t.Fatal("invited group is missing from the conversation list")
+	}
+	hidden := call("GET", groupPath+"/history?view=files", "", nil, cookies[2], 200)
+	if strings.Contains(hidden.Body.String(), "group-test.txt") {
+		t.Fatal("pre-join files are visible in shared-file history")
+	}
+	call("GET", fmt.Sprintf("%s/context?message=%d", groupPath, message.ID), "", nil, cookies[2], 404)
+	call("GET", path, "", nil, cookies[2], 404)
+	call("GET", path+"/preview", "", nil, cookies[2], 404)
+	call("POST", groupPath+"/read", "application/json", []byte(fmt.Sprintf(`{"through":%d}`, message.ID)), cookies[2], 404)
+
+	sendQuote := func(cookie *http.Cookie, expected int) {
+		t.Helper()
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		if err := form.WriteField("body", "入群后可见消息"); err != nil {
+			t.Fatal(err)
+		}
+		if err := form.WriteField("replyTo", fmt.Sprint(message.ID)); err != nil {
+			t.Fatal(err)
+		}
+		if err := form.Close(); err != nil {
+			t.Fatal(err)
+		}
+		call("POST", groupPath, form.FormDataContentType(), body.Bytes(), cookie, expected)
+	}
+	sendQuote(cookies[2], 400)
+	sendQuote(cookies[1], 201)
+	newWindow := call("GET", groupPath, "", nil, cookies[2], 200)
+	if !strings.Contains(newWindow.Body.String(), "入群后可见消息") || strings.Contains(newWindow.Body.String(), "合成群消息") ||
+		!strings.Contains(newWindow.Body.String(), `"replyTo":null`) {
+		t.Fatalf("post-join replies must not disclose the original message: %s", newWindow.Body.String())
+	}
+	groupMember(managed, "demote", codes[1], cookies[0], 200)
+	patch(memberPolicy, `{"announcement":"降级后无法发布"}`, cookies[1], 403)
+	groupMember(managed, "remove", codes[2], cookies[0], 200)
+	call("GET", groupPath, "", nil, cookies[2], 404)
+	patch(adminRoute, `{"allowed":false}`, cookies[0], 200)
+	groupMember(memberPolicy, "invite", codes[2], cookies[1], 400)
+	// A roster administrator can configure an eligible cross-department group without joining its chat.
+	patch("/api/admin/users/"+codes[0]+"/cross-department-chat", `{"allowed":true}`, cookies[0], 200)
+	crossGroup := []byte(fmt.Sprintf(`{"title":"授权跨部门创群","members":[%q]}`, codes[1]))
+	createdCross := call("POST", chat+"/groups", "application/json", crossGroup, cookies[0], 201)
+	var cross struct{ Key string }
+	if err := json.Unmarshal(createdCross.Body.Bytes(), &cross); err != nil || !strings.HasPrefix(cross.Key, "group-") {
+		t.Fatal("expected a real cross-department group")
+	}
+	defer exec("DELETE FROM pilot_chat_group WHERE id=$1::uuid", strings.TrimPrefix(cross.Key, "group-"))
+	call("GET", chat+"/"+cross.Key, "", nil, cookies[1], 200)
+	call("GET", chat+"/"+cross.Key, "", nil, cookies[2], 404)
+
 	exec("UPDATE pilot_directory_person SET account_enabled=false WHERE code=$1", codes[1])
 	call("GET", groupPath, "", nil, cookies[1], 401)
 
@@ -356,6 +471,12 @@ func TestRTXGroups(t *testing.T) {
 		t.Fatal("another administrator can see the registered group roster")
 	}
 	call("GET", chat+"/registered-"+pendingGroup, "", nil, cookies[0], 404)
+	stewardPath := chat + "/registered-" + pendingGroup + "/group-management"
+	steward := call("GET", stewardPath, "", nil, cookies[0], 200)
+	if !strings.Contains(steward.Body.String(), `"role":"steward"`) {
+		t.Fatal("configured roster administrator cannot manage a group they have not joined")
+	}
+	patch(stewardPath, `{"announcement":"已登记群公告"}`, cookies[0], 200)
 	call("GET", chat+"/group-"+pendingGroup+"/history", "", nil, cookies[0], 404)
 	call("GET", "/api/admin/rtx-roster", "", nil, cookies[0], 404)
 	activation := []byte(fmt.Sprintf(`{"enabled":true,"roles":[],"revision":%d,"activation":{"name":"待开通测试姓名","department":%q,"username":"pending.synthetic","password":"Aa1*xxxx"}}`, pending.Revision, deptB))

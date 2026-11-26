@@ -4,7 +4,7 @@ WHERE name = sqlc.arg(actor) AND department = sqlc.arg(department);
 
 -- name: ListManagedAccounts :many
 SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
-       p.performance_rule_admin, p.performance_settlement_admin, p.system_admin, p.audit_reader,
+       p.performance_rule_admin, p.performance_settlement_admin, p.system_admin, p.audit_reader, p.chat_cross_department,
        COALESCE(w.username, r.source_login, '') AS login,
        COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials
 FROM pilot_directory_person p
@@ -30,7 +30,7 @@ LIMIT 13 OFFSET sqlc.arg(start_at);
 
 -- name: LockManagedAccount :one
 SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
-       p.performance_rule_admin, p.performance_settlement_admin, p.system_admin, p.audit_reader,
+       p.performance_rule_admin, p.performance_settlement_admin, p.system_admin, p.audit_reader, p.chat_cross_department,
        COALESCE(w.username, r.source_login, '') AS login,
        COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials
 FROM pilot_directory_person p
@@ -48,6 +48,10 @@ UPDATE pilot_directory_person SET
     account_revision = account_revision + 1,
     last_seen = CASE WHEN sqlc.arg(enabled) THEN last_seen END
 WHERE department = sqlc.arg(department) AND code = sqlc.arg(code);
+
+-- name: SetCrossDepartmentChat :exec
+UPDATE pilot_directory_person SET chat_cross_department=sqlc.arg(allowed)
+WHERE code=sqlc.arg(code);
 
 -- name: RecordOperation :exec
 INSERT INTO pilot_audit (department, actor, action, target, source_ip)
