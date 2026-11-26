@@ -30,6 +30,7 @@ services:
       - ./migrations/0015_rtx_chat_groups.sql:/docker-entrypoint-initdb.d/17-rtx-chat-groups-schema.sql:ro
       - ./migrations/0016_rtx_managed_accounts.sql:/docker-entrypoint-initdb.d/18-rtx-managed-accounts.sql:ro
       - ./migrations/0017_chat_group_management.sql:/docker-entrypoint-initdb.d/19-chat-group-management.sql:ro
+      - ./migrations/0018_file_services.sql:/docker-entrypoint-initdb.d/20-file-services-schema.sql:ro
     networks: [database]
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "workbench", "-d", "workbench"]

@@ -54,7 +54,7 @@ ssh 47 "sed -n 's/^WB_DEMO_TEAM_A_TOKEN=//p' /opt/enterprise-workbench/.env"
 
 浏览器通过 HTTPS 入口登录后，会话自登录起有效 30 天，刷新页面或重新打开浏览器时自动恢复。主动退出或账号停用会撤销会话。通过反向代理时，工作台 API 与页面须使用同一来源。
 
-已部署的测试数据库升级时，先备份数据库，再按顺序执行尚未应用的 `migrations/0003_chat.sql` 、`migrations/0004_directory.sql` 、`migrations/0005_file_center.sql` 、`migrations/0006_file_documents.sql` 、`migrations/0007_case_assignment.sql`、`migrations/0008_case_import_center.sql`、`migrations/0009_performance_rules.sql`、`migrations/0010_performance_settlement.sql` 和 `migrations/0011_system_administration.sql`。新建 Compose 数据库会按顺序初始化全部迁移。
+已部署的测试数据库升级时，先备份数据库，再按顺序执行尚未应用的 `migrations/` 脚本。新建 Compose 数据库会按顺序初始化全部迁移。
 
 ## 本地运行
 
@@ -81,6 +81,7 @@ psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0014_formal_identity.sq
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0015_rtx_chat_groups.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0016_rtx_managed_accounts.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0017_chat_group_management.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0018_file_services.sql
 WB_DEMO_PORT=18147 go run ./cmd/workbench
 ```
 
@@ -108,3 +109,11 @@ WB_DEMO_PORT=18147 go run ./cmd/workbench
 工作台原生 PDF 支持缩略图、分页缩放、内部授权、独立的下载和打印控制、带工号与 UTC 时间的页内水印，以及保留历史的版本恢复。测试环境每份 PDF 限 5 MB、40 页、10 个版本。带水印的下载与打印使用逐页渲染的 PDF。SMB 文件的访问遵循挂载授权。
 
 公网测试环境通过 Caddy 反向代理。使用 `WB_TRUSTED_PROXY_IP` 指定应用所见的代理连接 IP，应用仅接受该代理附加的来源地址。旧审计记录可能没有来源地址。
+
+### 文件服务
+
+`0018_file_services.sql` 需要数据库管理员安装 `pg_trgm`。升级数据库后即有文件名及文件夹名的跨目录搜索。需要在已有 Compose 实例启用大文件、Office 预览和文档正文索引时，叠加 `deploy/compose.file-services.yaml`（发布包中为 `compose.file-services.yaml`），配置 `.env.example` 中的独立密钥。用同一份配置启动、更新和停止容器，备份 PostgreSQL 和 `file_objects` 数据卷。
+
+`WB_FILE_OFFICE_URL` 填浏览器能访问的独立 HTTPS 服务地址，由反向代理转到回环地址的 `WB_FILE_OFFICE_PORT`，开发时可用本机 HTTP。应用的 8081 端口仅供隔离网络中的文档服务读取源文件，请勿发布到宿主机或反向代理。文件对象存储及正文提取服务均由应用通过内部网络访问。
+
+文件中心将 5 MiB 以上至 256 MiB 的上传流写入 SeaweedFS，现存数据库文件仍由原路径读取。Office 文档预览为只读，上限 32 MiB。正文索引异步抽取 32 MiB 以内的文档文本，索引每个文档最多 256 KiB 文本。扫描版 PDF 的图像不会进入文本索引。索引范围为工作台文件库中的受管文件，外部 SMB 目录继续按现有方式访问。

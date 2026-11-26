@@ -1,12 +1,18 @@
-import { useDeferredValue, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useDeferredValue, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Clock, Copy, Download, Ellipsis, Eye, File as FileOutline, FileSpreadsheet, FileText,
   Filter, Folder, FolderInput, FolderOpen, FolderPlus, Info, LayoutGrid, List, Network, RefreshCw, Share2, Star, Trash2,
-  Upload, X } from 'lucide-react';
+  Search, Upload, X } from 'lucide-react';
 import { type Client, displayTime, downloadBlob, errorText, postJSON } from './api';
 import { FilePermissions, FileVersions, PDFReader, isPDF, type Permissions } from './modules/files/document';
+import { FileSearch } from './modules/files/file-search';
 import { FilePopover } from './modules/files/file-popover';
 import { collator, Empty, Modal, Notice, PageControls, SearchInput, SortHeading, Tabs, useRows, useWideDetail } from './ui';
 import './modules/files/file-center.css';
+
+const OfficePreview = lazy(() => import('./modules/files/office-preview'));
+const inlineFileLimit = 5 * 1024 * 1024;
+const officeTypes = /\.(docx?|xlsx?|pptx?|odt|ods|odp|rtf)$/i;
+type FileConfig = { uploadLimit: number; officePreview: boolean; contentSearch: boolean };
 
 type View = 'personal'|'department'|'recent'|'favorites'|'shared'|'received'|'trash'|'smb';
 type Space = 'personal'|'department';
@@ -95,6 +101,9 @@ export default function Files({ client, department, target, startUpload }: {
   const [departmentExpanded, setDepartmentExpanded] = useState(true);
   const [rootFolders, setRootFolders] = useState<Crumb[]>([]);
   const [selected, setSelected] = useState(target);
+  const [fileConfig, setFileConfig] = useState<FileConfig>();
+  const [office, setOffice] = useState<Entry>();
+  const [searchOpen, setSearchOpen] = useState(false);
   const [pdf, setPDF] = useState<Entry>();
   const [pdfVersion, setPDFVersion] = useState(0);
   const [pdfRevision, setPDFRevision] = useState(0);
@@ -122,6 +131,14 @@ export default function Files({ client, department, target, startUpload }: {
   const canCreate = view === 'personal' || view === 'department' || (view === 'smb' && smb?.writable);
   const allOnPage = table.rows.length > 0 && table.rows.every(row => checked.includes(row.id));
   const base = rootName(view) + (view === 'department' ? ' / ' + department : '');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void client.json<FileConfig>('/file-center/config', { signal: controller.signal })
+      .then(value => { if (!controller.signal.aborted) setFileConfig(value); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [client]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -160,7 +177,13 @@ export default function Files({ client, department, target, startUpload }: {
   async function download(items:Entry[]) {
     setError(''); setBusyDownload(true);
     try {
-      if (items.length === 1) await client.download(contentPath(items[0]),items[0].name);
+      if (items.length === 1 && items[0].space !== 'smb' && items[0].size > inlineFileLimit) {
+        const link = document.createElement('a');
+        link.href = new URL('api' + contentPath(items[0]), window.location.href).href;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.click();
+      } else if (items.length === 1) await client.download(contentPath(items[0]),items[0].name);
       else downloadBlob(await client.blob('/file-center/download',postJSON({ids:items.map(row => row.id)})), '文件批量下载.zip');
       setRevision(value => value + 1);
     } catch (cause) { setError(errorText(cause)); }
@@ -248,7 +271,9 @@ export default function Files({ client, department, target, startUpload }: {
     return <button className="file-link" aria-pressed={row.id === selected} onClick={() => {
       if (row.kind === 'folder') openFolder(row);
       else if (row.space !== 'smb' && !row.deleted && isPDF(row.name)) openPDF(row);
-      else openDetails(row);
+      else if (fileConfig?.officePreview && row.space !== 'smb' && !row.deleted && officeTypes.test(row.name)) {
+        openDetails(row); setOffice(row);
+      } else openDetails(row);
     }}><FileIcon entry={row} /><span title={row.name}>{row.name}</span></button>;
   }
 
@@ -347,6 +372,7 @@ export default function Files({ client, department, target, startUpload }: {
           <div className="file-toolbar-group file-toolbar-search">
             <SearchInput label="按文件名搜索" value={filter} onChange={value => { setFilter(value); setChecked([]); changePage(1); }}
               placeholder="在当前目录搜索" />
+            <button type="button" className="button" onClick={() => setSearchOpen(true)}><Search size={16} />跨目录搜索</button>
             <FilePopover label={typeFilter ? '筛选，当前类型 ' + typeLabels[typeFilter] : '筛选'}
               trigger={<><Filter size={18} aria-hidden="true" />筛选{typeFilter && <span className="file-filter-dot" aria-hidden="true" />}</>}>
               {close => <>
@@ -414,10 +440,14 @@ export default function Files({ client, department, target, startUpload }: {
       </div></>}
       {selected && <FileDetails key={view + ':' + selected} client={client} id={selected} external={smbSelected} department={department}
         close={closeDetail} revision={revision} tab={tab} onTab={setTab} updateDetail={setDetail}
-        auditRevision={auditRevision} previewPDF={(row, version) => openPDF(row, version, true)}
+        auditRevision={auditRevision} openFolder={openFolder}
+        previewOffice={fileConfig?.officePreview ? setOffice : undefined} previewPDF={(row, version) => openPDF(row, version, true)}
         pdfVersion={pdfVersion} previewing={!!pdf} drawer={!wideDetails && !pdf} actions={!pdf && single && actions([single])} reload={refresh} refreshDocument={refreshDocument} download={row => void download([row])} />}
     </div>
-    {modal === 'upload' && <CreateDialog kind="file" client={client} view={view} parent={parent} close={() => setModal(null)}
+    {searchOpen && <FileSearch client={client} contentSearch={fileConfig?.contentSearch ?? false}
+      close={() => setSearchOpen(false)} open={match => { setSearchOpen(false); setPDF(undefined); setTab('details'); setSMBSelected(undefined); setSelected(match.id); }} />}
+    {office && <Suspense fallback={null}><OfficePreview client={client} id={office.id} name={office.name} close={() => setOffice(undefined)} /></Suspense>}
+    {modal === 'upload' && <CreateDialog kind="file" uploadLimit={view === 'smb' ? inlineFileLimit : fileConfig?.uploadLimit ?? inlineFileLimit} client={client} view={view} parent={parent} close={() => setModal(null)}
       done={() => { setModal(null); setFilter(''); table.setPage(1); refresh('文件已上传。'); }} />}
     {modal === 'folder' && <CreateDialog kind="folder" client={client} view={view} parent={parent} close={() => setModal(null)}
       done={() => { setModal(null); setFilter(''); table.setPage(1); refresh('已新建文件夹。'); }} />}
@@ -427,9 +457,10 @@ export default function Files({ client, department, target, startUpload }: {
 }
 
 function FileDetails({ id, client, external, department, revision, close, reload, download, tab, onTab,
-  updateDetail, auditRevision, previewPDF, pdfVersion, previewing, refreshDocument, drawer, actions }: {
+  updateDetail, auditRevision, previewPDF, previewOffice, openFolder, pdfVersion, previewing, refreshDocument, drawer, actions }: {
   id:string; client:Client; external?:Entry; department:string; revision:number; close:()=>void; reload:(message:string)=>void;
   download:(row:Entry)=>void; tab:DetailTab; onTab:(tab:DetailTab)=>void; updateDetail:(detail:Details)=>void;
+  openFolder:(row:Entry)=>void; previewOffice?:(row:Entry)=>void;
   auditRevision:number; previewPDF:(row:Entry, version:number)=>void; pdfVersion:number; previewing:boolean; refreshDocument:()=>void; drawer: boolean; actions?: ReactNode;
 }) {
   const [detail,setDetail] = useState<Details>();
@@ -518,10 +549,12 @@ function FileDetails({ id, client, external, department, revision, close, reload
             <div><dt>创建人</dt><dd>{entry.creator || '—'}</dd></div><div><dt>修改人</dt><dd>{entry.modifiedBy || '—'}</dd></div>
             <div><dt>修改时间</dt><dd>{displayTime(entry.modifiedAt)}</dd></div>
           </dl>
+          {entry.kind === 'folder' && !entry.deleted && <button className="button" onClick={() => openFolder(entry)}><FolderOpen size={16} />打开文件夹</button>}
           {entry.kind === 'file' && !entry.deleted && !previewing && <div className="detail-actions">
             <button className="button primary" disabled={!entry.canDownload} onClick={() => download(entry)}><Download size={16} />下载</button>
             {pdf && <button className="button" onClick={() => previewPDF(entry, 0)}><Eye size={16} />在线预览</button>}
-            {textTypes.test(entry.name) && <button className="button" disabled={busy} onClick={() => void previewText(entry)}>
+            {previewOffice && entry.space !== 'smb' && officeTypes.test(entry.name) && <button className="button" onClick={() => previewOffice(entry)}><Eye size={16} />在线预览</button>}
+            {entry.size <= inlineFileLimit && textTypes.test(entry.name) && <button className="button" disabled={busy} onClick={() => void previewText(entry)}>
               <Eye size={16} />{busy ? '读取中…' : '在线预览'}</button>}
           </div>}
           {actions && <div className="detail-actions">{actions}</div>}
@@ -567,8 +600,8 @@ function FileDetails({ id, client, external, department, revision, close, reload
   </aside>;
 }
 
-function CreateDialog({ kind, client, view, parent, close, done }: {
-  kind:Entry['kind']; client:Client; view:View; parent:string; close:()=>void; done:()=>void;
+function CreateDialog({ kind, client, view, parent, close, done, uploadLimit = inlineFileLimit }: {
+  kind:Entry['kind']; client:Client; view:View; parent:string; uploadLimit?:number; close:()=>void; done:()=>void;
 }) {
   const [error,setError] = useState('');
   const [busy,setBusy] = useState(false);
@@ -583,9 +616,12 @@ function CreateDialog({ kind, client, view, parent, close, done }: {
         else await client.json('/file-center/folders',postJSON({name,view,parent}));
       } else {
         const file=form.get('file');
-        if (!(file instanceof File) || !file.size || file.size > 5*1024*1024) throw new Error('请选择不超过 5 MB 的非空文件。');
+        if (!(file instanceof File) || !file.size || file.size > uploadLimit) throw new Error('请选择不超过 ' + (uploadLimit / (1024 * 1024)) + ' MB 的非空文件。');
         const endpoint=view === 'smb' ? '/file-center/smb' + query({path:parent,name:file.name,kind})
           : '/file-center/upload' + query({view,parent,name:file.name});
+        if (view !== 'smb' && file.size > inlineFileLimit) {
+          await client.json('/file-center/upload-check' + query({view,parent,name:file.name}), { method:'POST' });
+        }
         await client.json(endpoint,{method:'POST',body:file});
       }
       done();
@@ -598,7 +634,7 @@ function CreateDialog({ kind, client, view, parent, close, done }: {
     <form className="modal-form" onSubmit={submit}>
       {kind === 'folder' ? <label className="field">文件夹名称<input name="name" maxLength={180} required disabled={busy} /></label>
         : <><label className="field">选择文件<input type="file" name="file" disabled={busy} required /></label>
-          <p className="muted">单个文件最多 5 MB。</p></>}
+          <p className="muted">单个文件最多 {uploadLimit / (1024 * 1024)} MB。</p></>}
       {error && <Notice>{error}</Notice>}
       <div className="detail-actions"><button className="button" type="button" onClick={close} disabled={busy}>取消</button>
         <button className="button primary" disabled={busy}>{kind === 'folder' ? '新建' : '上传'}</button></div>

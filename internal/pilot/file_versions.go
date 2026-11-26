@@ -50,9 +50,9 @@ func (s service) fileVersions(w http.ResponseWriter, req *http.Request, user cas
 		}
 		rows, err := tx.Query(ctx, `WITH allowed AS (
 			SELECT f.* FROM pilot_file f `+fileCenterJoin+` WHERE `+fileCenterVisible+` AND f.id=$3::uuid AND f.deleted_at IS NULL
-		) SELECT version_no, COALESCE(modified_by,uploaded_by), modified_at, octet_length(contents), true
+		) SELECT version_no, COALESCE(modified_by,uploaded_by), modified_at, COALESCE(object_size,octet_length(contents)), true
 		FROM allowed UNION ALL
-		SELECT v.version_no,v.author,v.created_at,octet_length(v.contents),false
+		SELECT v.version_no,v.author,v.created_at,COALESCE(v.object_size,octet_length(v.contents)),false
 		FROM pilot_file_version v JOIN allowed a ON a.id=v.file_id ORDER BY 1 DESC`, user.Department, user.Name, id)
 		if err == nil {
 			versions, err = pgx.CollectRows(rows, pgx.RowToStructByPos[documentVersion])
@@ -125,8 +125,11 @@ func (s service) setPDFVersion(w http.ResponseWriter, req *http.Request, user ca
 		if current >= maxFileVersions {
 			return errVersionLimit
 		}
+		content := fileContent{Bytes: body}
 		if restore != 0 {
-			body, err = queries.ReadArchivedPDF(ctx, store.ReadArchivedPDFParams{FileID: fileID, VersionNo: int32(restore)})
+			var archived store.ReadArchivedPDFRow
+			archived, err = queries.ReadArchivedPDF(ctx, store.ReadArchivedPDFParams{FileID: fileID, VersionNo: int32(restore)})
+			content = fileContent{Bytes: archived.Contents, Object: archived.ObjectKey, Size: archived.ObjectSize}
 		} else {
 			err = validatePDF(ctx, body)
 		}
@@ -137,7 +140,7 @@ func (s service) setPDFVersion(w http.ResponseWriter, req *http.Request, user ca
 			return err
 		}
 		if err := queries.AdvancePDFVersion(ctx, store.AdvancePDFVersionParams{
-			Contents: body, Author: pgtype.Text{String: user.Name, Valid: true}, FileID: fileID,
+			Contents: content.Bytes, ObjectKey: content.Object, ObjectSize: content.Size, Author: pgtype.Text{String: user.Name, Valid: true}, FileID: fileID,
 		}); err != nil {
 			return err
 		}

@@ -790,17 +790,26 @@ if "--write" in sys.argv:
     request(center + "/actions", token_a, {"action":"move","ids":[cent_file],"parent":subfolder})
     item = request(center + "/" + cent_file, token_a)
     assert item["location"] == ["验证目录", "验证子目录"]
+    nested_search = center + "/search?q=case-center.txt"
+    nested = next(row for row in request(nested_search, token_a2) if row["id"] == cent_file)
+    assert nested["location"] == item["location"] and nested["matchedName"]
+    assert request(nested_search, token_b) == []
+    assert [row["id"] for row in request(center + "/search?q=" + quote("验证子目录"), token_a2)] == [subfolder]
     request(center + "/actions", token_a, {"action":"copy","ids":[cent_file],"parent":folder})
     assert any(row["name"] == "case-center.txt" for row in request(center + "?view=department&parent=" + folder, token_a))
     request(center + "/actions", token_a2, {"action":"trash","ids":[cent_file],"parent":""}, 403)
     request(center + "/actions", token_a, {"action":"trash","ids":[folder],"parent":""})
     assert folder in {row["id"] for row in request(center + "?view=trash", token_a)}
     request(center + "/" + cent_file + "/content", token_a, expected=404)
+    assert request(nested_search, token_a) == []
     request(center + "/actions", token_a, {"action":"restore","ids":[folder],"parent":""})
     assert request(center + "/" + cent_file + "/content", token_a) == b"file center"
     personal = request(center + "/upload?view=personal&name=private-center.txt", token_a, b"private", 201)["id"]
     request(center + "/" + personal + "/content", token_a2, expected=404)
+    private_search = center + "/search?q=private-center.txt"
+    assert request(private_search, token_a2) == []
     request(center + "/" + personal + "/shares", token_a, {"members":["E002"]}, method="PUT")
+    assert [row["id"] for row in request(private_search, token_a2)] == [personal]
     request(center + "/" + personal + "/shares", token_a, {"members":["E003"]}, expected=403, method="PUT")
     assert request(center + "/" + personal + "/content", token_a2) == b"private"
     request(center + "/" + personal + "/content", token_b, expected=404)
@@ -808,5 +817,6 @@ if "--write" in sys.argv:
     assert personal in {row["id"] for row in request(center + "?view=received", token_a2)}
     request(center + "/" + personal + "/shares", token_a, {"members":[]}, method="PUT")
     request(center + "/" + personal + "/content", token_a2, expected=404)
+    assert request(private_search, token_a2) == []
     assert any(event["action"]=="file_move" for event in request(center + "/" + cent_file, token_a)["activity"])
-    print("通过：文件夹、上传下载、收藏、访问记录、批量下载、移动复制、回收恢复和按部门授权")
+    print("通过：文件夹、上传下载、收藏、访问记录、批量下载、跨目录搜索及授权撤销、移动复制和回收恢复")

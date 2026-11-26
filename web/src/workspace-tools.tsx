@@ -3,6 +3,7 @@ import { ChevronRight, FileText, MessageSquare, BriefcaseBusiness } from 'lucide
 import { displayTime, errorText, type Client } from './api';
 import { Empty, Modal, Notice, SearchInput } from './ui';
 import type { Destination } from './main';
+import { fileMatchPath, type FileMatch } from './modules/files/file-search';
 
 export type Message = { id: number; sender: string; body: string; createdAt: string };
 export type SharedFile = { id: string; name: string; uploader: string; size: number; createdAt: string };
@@ -46,7 +47,7 @@ export function WorkspaceSearch({ client, close, navigate }: {
     const { signal } = controller;
     void Promise.allSettled([
       client.json<CaseRow[]>('/cases?' + params, { signal }),
-      client.json<SharedFile[]>('/files?' + params, { signal }),
+      client.json<FileMatch[]>('/file-center/search?' + params, { signal }),
       client.json<Message[]>('/messages?' + params, { signal }),
     ] as const).then(([cases, files, messages]) => {
       if (signal.aborted) return;
@@ -58,7 +59,7 @@ export function WorkspaceSearch({ client, close, navigate }: {
           title: row.sourceId, description: row.serial + ' · ' + row.batch, target: { module: 'cases' as const, item: row.id },
         })) : []),
         ...(files.status === 'fulfilled' ? files.value.map(row => ({
-          title: row.name, description: row.uploader + ' · ' + displayTime(row.createdAt), target: { module: 'files' as const, item: row.id },
+          title: row.name, description: fileMatchPath(row) + (row.matchedName ? '' : ' · 正文匹配'), target: { module: 'files' as const, item: row.id },
         })) : []),
         ...(messages.status === 'fulfilled' ? [...messages.value].reverse().map(row => ({
           title: row.body, description: row.sender + ' · ' + displayTime(row.createdAt), target: { module: 'messages' as const, item: String(row.id) },
@@ -91,7 +92,7 @@ export function WorkspaceSearch({ client, close, navigate }: {
   return <Modal title="全局搜索" close={close} initialFocus='input[type="search"]'>
     <div className="operator-search" onKeyDown={moveResult}>
       <form className="toolbar modal-toolbar" onSubmit={submit}>
-        <SearchInput label="全局搜索关键词" value={query} onChange={setQuery} placeholder="案件 ID、批次、文件名或消息" />
+        <SearchInput label="全局搜索关键词" value={query} onChange={setQuery} placeholder="案件 ID、批次、文件名、文件正文或消息" />
         <button className="button primary" disabled={!query.trim()}>搜索</button>
       </form>
       {!request && <p className="search-instructions">搜索当前可访问的案件、文件和近期部门消息。</p>}
