@@ -49,8 +49,22 @@ services:
       interval: 5s
       timeout: 3s
       retries: 18
+
+  document-proxy:
+    image: caddy:2.11.9-alpine
+    environment:
+      NO_PROXY: "*"
+      no_proxy: "*"
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    restart: unless-stopped
+    depends_on:
+      document-editor:
+        condition: service_healthy
+    networks: [doc_preview, doc_frontend]
+    volumes:
+      - ./deploy/onlyoffice.caddy:/etc/caddy/Caddyfile:ro
     ports:
-      - "127.0.0.1:${WB_FILE_OFFICE_PORT:-18149}:80"
+      - "127.0.0.1:${WB_FILE_OFFICE_PORT:-18149}:8080"
 
 networks:
   file_storage:
@@ -59,6 +73,7 @@ networks:
     internal: true
   doc_preview:
     internal: true
+  doc_frontend:
 
 volumes:
   file_objects:

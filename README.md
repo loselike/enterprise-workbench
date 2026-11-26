@@ -114,6 +114,6 @@ WB_DEMO_PORT=18147 go run ./cmd/workbench
 
 `0018_file_services.sql` 需要数据库管理员安装 `pg_trgm`。升级数据库后即有文件名及文件夹名的跨目录搜索。需要在已有 Compose 实例启用大文件、Office 预览和文档正文索引时，叠加 `deploy/compose.file-services.yaml`（发布包中为 `compose.file-services.yaml`），配置 `.env.example` 中的独立密钥。用同一份配置启动、更新和停止容器，备份 PostgreSQL 和 `file_objects` 数据卷。
 
-`WB_FILE_OFFICE_URL` 填浏览器能访问的独立 HTTPS 服务地址，由反向代理转到回环地址的 `WB_FILE_OFFICE_PORT`，开发时可用本机 HTTP。应用的 8081 端口仅供隔离网络中的文档服务读取源文件，请勿发布到宿主机或反向代理。文件对象存储及正文提取服务均由应用通过内部网络访问。
+`WB_FILE_OFFICE_URL` 填浏览器能访问的独立 HTTPS 服务地址，由反向代理转到回环地址的 `WB_FILE_OFFICE_PORT` 并传递 `X-Forwarded-Proto`，开发时可用本机 HTTP。应用的 8081 端口仅供隔离网络中的文档服务读取源文件，请勿发布到宿主机或反向代理。文件对象存储及正文提取服务均由应用通过内部网络访问。
 
 文件中心将 5 MiB 以上至 256 MiB 的上传流写入 SeaweedFS，现存数据库文件仍由原路径读取。Office 文档预览为只读，上限 32 MiB。正文索引异步抽取 32 MiB 以内的文档文本，索引每个文档最多 256 KiB 文本。扫描版 PDF 的图像不会进入文本索引。索引范围为工作台文件库中的受管文件，外部 SMB 目录继续按现有方式访问。

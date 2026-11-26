@@ -1,0 +1,10 @@
+{
+	admin off
+	auto_https off
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+:8080 {
+	reverse_proxy document-editor:80
+}
