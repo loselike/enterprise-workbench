@@ -175,6 +175,9 @@ func TestFormalAuthentication(t *testing.T) {
 	expect(login(username, temporary, id, "0372"), 401)
 	expect(request("GET", "/api/me", "", nil, cookie), 200)
 	expect(request("GET", "/api/directory", "", nil, cookie), 403)
+	exec("UPDATE workbench_password SET changed_at=now()-interval '25 hours' WHERE account_code=$1", code)
+	expect(request("GET", "/api/me", "", nil, cookie), 401)
+	exec("UPDATE workbench_password SET changed_at=now() WHERE account_code=$1", code)
 	change := map[string]string{"current": temporary, "next": permanent}
 	expect(request("POST", "/api/me/password", "https://other.test", change, cookie), 403)
 	expect(request("POST", "/api/me/password", origin, change, cookie), 200)

@@ -41,7 +41,7 @@ services:
       context: .
       args:
         NODE_IMAGE: ${WB_NODE_IMAGE:-node:22-alpine}
-        GO_IMAGE: ${WB_GO_IMAGE:-golang:1.24-alpine}
+        GO_IMAGE: ${WB_GO_IMAGE:-golang:1.26.11-alpine}
     restart: unless-stopped
     read_only: true
     tmpfs: ["/tmp:size=24m,mode=1777"]

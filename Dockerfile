@@ -1,5 +1,5 @@
 ARG NODE_IMAGE=node:22-alpine
-ARG GO_IMAGE=golang:1.24-alpine
+ARG GO_IMAGE=golang:1.26.11-alpine
 
 FROM ${NODE_IMAGE} AS web
 WORKDIR /src/web
