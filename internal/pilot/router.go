@@ -85,6 +85,8 @@ func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS) http.Handle
 	r.Post("/api/files", auth(s.uploadFile))
 	r.Get("/api/files/{id}", auth(s.downloadFile))
 	r.Get("/api/cases", auth(s.listCases))
+	r.Get("/api/cases/workspace", auth(s.caseWorkspace))
+	r.Get("/api/cases/workspace/options", auth(s.caseWorkspaceOptions))
 	r.Post("/api/cases/{caseID}/assignments", auth(s.assign))
 	r.Get("/api/cases/imports/template", auth(s.caseTemplate))
 	r.Post("/api/cases/imports/preview", auth(s.previewCases))

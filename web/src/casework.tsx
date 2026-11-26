@@ -4,6 +4,7 @@ import { type Client, displayTime, errorText, postJSON } from './api';
 import { collator, Empty, Notice, PageControls, SearchInput, SortHeading, Tabs, useRows } from './ui';
 import type { WorkbenchView } from './main';
 import type { CaseRow } from './workspace-tools';
+import CaseList from './modules/cases/case-list';
 
 type Trace = {
   case: { sourceSystem: string; sourceCaseId: string; caseSerial: string; currentAssignee: string | null };
@@ -14,112 +15,50 @@ type Preview = { line: number; id: string; serial: string; error?: string };
 
 const tabs = [{ id: 'cases', text: '案件列表' }, { id: 'batches', text: '委案批次' }, { id: 'import', text: '导入中心' }] as const;
 type Tab = typeof tabs[number]['id'];
-type SortKey = 'sourceId' | 'serial' | 'batch' | 'assignee';
-const compare = (a: CaseRow, b: CaseRow, key: SortKey) => collator.compare(a[key] ?? '', b[key] ?? '');
 
 export default function Casework({ client, department, target, initialView }: {
   client: Client; department: string; target?: string; initialView?: WorkbenchView;
 }) {
   const [tab, setTab] = useState<Tab>(initialView === 'cases-import' ? 'import' : initialView === 'cases-batches' ? 'batches' : 'cases');
-  const [cases, setCases] = useState<CaseRow[] | null>(null);
-  const [filter, setFilter] = useState('');
-  const [query, setQuery] = useState('');
-  const [ownership, setOwnership] = useState(initialView === 'cases-unassigned' ? 'unassigned' : '');
-  const [batch, setBatch] = useState('');
   const [selected, setSelected] = useState(target);
   const [revision, setRevision] = useState(0);
-  const [error, setError] = useState('');
-  const rows = (cases ?? []).filter(row => {
-    if (batch && row.batch !== batch) return false;
-    return ownership === '' || (ownership === 'assigned' ? !!row.assignee : !row.assignee);
-  });
-  const table = useRows<CaseRow, SortKey>(rows, 'sourceId', compare);
+  const [entry, setEntry] = useState(() => ({ key: 0, batch: '', unassigned: initialView === 'cases-unassigned' }));
 
-  useEffect(() => {
-    const controller = new AbortController();
-    client.json<CaseRow[]>('/cases?q=' + encodeURIComponent(query), { signal: controller.signal })
-      .then(rows => { if (!controller.signal.aborted) { setCases(rows); setError(''); } })
-      .catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
-    return () => controller.abort();
-  }, [client, query, revision]);
-
-  function search(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const next = filter.trim();
-    if (next !== query) {
-      setError('');
-      setCases(null);
-      setQuery(next);
-      setSelected(undefined);
-      table.setPage(1);
-    }
-  }
-
-  function changeTab(next: Tab) {
-    if (next === 'batches' && query) {
-      setCases(null);
-      setFilter('');
-      setQuery('');
-    }
-    setTab(next);
+  function openBatch(batch: string) {
+    setEntry(previous => ({ key: previous.key + 1, batch, unassigned: false }));
+    setSelected(undefined);
+    setTab('cases');
   }
 
   return <section className="surface" aria-label="案件工作区">
-    <div className="module-tabs"><Tabs label="案件管理视图" items={tabs} value={tab} onChange={changeTab} /></div>
-    {tab === 'cases' && <div className={'record-workspace' + (selected ? ' with-details' : '')}>
-      <div className="record-list">
-        <form className="toolbar pane-inset" onSubmit={search}>
-          <SearchInput label="搜索案件" value={filter} onChange={setFilter} placeholder="案件 ID、序列号或批次号" />
-          <select aria-label="案件归属筛选" value={ownership} onChange={event => { setOwnership(event.target.value); table.setPage(1); }}>
-            <option value="">全部归属</option><option value="assigned">已分配</option><option value="unassigned">未分配</option>
-          </select>
-          <button className="button primary">查询</button>
-          {(filter || query || ownership || batch) && <button className="button" type="button" onClick={() => {
-            setFilter('');
-            if (query) setCases(null);
-            setQuery('');
-            setBatch('');
-            setOwnership('');
-            table.setPage(1);
-          }}>重置</button>}
-        </form>
-        {batch && <div className="pane-inset"><span className="pill blue">委案批次 · {batch}</span></div>}
-        {error && <div className="pane-inset"><Notice>{error}</Notice></div>}
-        <div className="table-scroll"><table aria-label="案件列表">
-          <thead><tr>
-            <SortHeading order={table.order('sourceId')} onClick={() => table.sort('sourceId')}>原案件 ID</SortHeading>
-            <SortHeading order={table.order('serial')} onClick={() => table.sort('serial')}>个案序列号</SortHeading>
-            <SortHeading order={table.order('batch')} onClick={() => table.sort('batch')}>委案批次</SortHeading>
-            <SortHeading order={table.order('assignee')} onClick={() => table.sort('assignee')}>当前归属</SortHeading>
-            <th scope="col">操作</th>
-          </tr></thead>
-          <tbody>{table.rows.map(row => <tr className={selected === row.id ? 'selected-row' : undefined} key={row.id}>
-            <td className="reference"><button className="text-button" onClick={() => setSelected(row.id)}>{row.sourceId}</button></td>
-            <td>{row.serial}</td><td><span className="cell-long" title={row.batch}>{row.batch}</span></td>
-            <td>{row.assignee ?? <span className="pill amber">未分配</span>}</td>
-            <td><button className="text-button" aria-pressed={selected === row.id} onClick={() => setSelected(row.id)}>查看详情</button></td>
-          </tr>)}</tbody>
-        </table></div>
-        {!cases && !error && <Empty loading>正在读取案件…</Empty>}
-        {cases && rows.length === 0 && <Empty>暂无匹配案件</Empty>}
-        {cases && <PageControls page={table.page} onPage={table.setPage} canNext={table.canNext}>
-          已载入 {rows.length} 条匹配案件
-        </PageControls>}
+    <div className="module-tabs"><Tabs label="案件管理视图" items={tabs} value={tab} onChange={setTab} /></div>
+    <div hidden={tab !== 'cases'}>
+      <div className={'record-workspace' + (selected ? ' with-details' : '')}>
+        <CaseList key={entry.key} client={client} selected={selected} select={setSelected} revision={revision}
+          initialBatch={entry.batch} unassigned={entry.unassigned} active={tab === 'cases'} />
+        {tab === 'cases' && selected && <Detail key={selected} id={selected} client={client} department={department} revision={revision}
+          close={() => setSelected(undefined)} onAssignment={() => setRevision(value => value + 1)} />}
       </div>
-      {selected && <Detail key={selected} id={selected} client={client} department={department} revision={revision}
-        close={() => setSelected(undefined)} onAssignment={() => setRevision(value => value + 1)} />}
-    </div>}
-    {tab === 'batches' && <Batches rows={cases} error={error} openBatch={id => {
-      setBatch(id); setOwnership(''); setSelected(undefined); table.setPage(1); setTab('cases');
-    }} />}
+    </div>
+    {tab === 'batches' && <Batches client={client} openBatch={openBatch} />}
     {tab === 'import' && <ImportPanel client={client} onImported={() => {
-      setFilter(''); setQuery(''); setBatch(''); setOwnership(''); setSelected(undefined);
-      table.setPage(1); setRevision(value => value + 1);
+      setEntry(previous => ({ key: previous.key + 1, batch: '', unassigned: false }));
+      setSelected(undefined);
+      setRevision(value => value + 1);
     }} />}
   </section>;
 }
 
-function Batches({ rows, error, openBatch }: { rows: CaseRow[] | null; error: string; openBatch: (id: string) => void }) {
+function Batches({ client, openBatch }: { client: Client; openBatch: (id: string) => void }) {
+  const [rows, setRows] = useState<CaseRow[] | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    client.json<CaseRow[]>('/cases', { signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted) setRows(data); })
+      .catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
+    return () => controller.abort();
+  }, [client]);
   const [filter, setFilter] = useState('');
   const counts = new Map<string, { total: number; assigned: number }>();
   for (const row of rows ?? []) {
