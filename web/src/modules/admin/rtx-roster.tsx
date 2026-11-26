@@ -45,19 +45,19 @@ export default function RTXRegistrationReview({ client }: { client: Client }) {
   return <>
     <div className="toolbar pane-inset admin-filters">
       <SearchInput label="搜索腾讯通登记名单" value={query} onChange={setQuery} placeholder="搜索账号、姓名、部门或群名" />
-      <label className="inline-field">部门
-        <select value={department} onChange={event => setDepartment(event.target.value)}>
+      <div className="inline-field"><label htmlFor="rtx-roster-department">部门</label>
+        <select id="rtx-roster-department" value={department} onChange={event => setDepartment(event.target.value)}>
           <option value="">全部部门</option>
           <option value="unconfirmed">部门待确认</option>
           {departments.map(name => <option key={name} value={'dept:' + name}>{name}</option>)}
         </select>
-      </label>
-      <label className="inline-field">群聊
-        <select value={groupID} onChange={event => { setGroupID(event.target.value); setDepartment(''); }}>
+      </div>
+      <div className="inline-field"><label htmlFor="rtx-roster-group">群聊</label>
+        <select id="rtx-roster-group" value={groupID} onChange={event => { setGroupID(event.target.value); setDepartment(''); }}>
           <option value="">全部待开通人员</option>
           {data.groups.map(group => <option key={group.id} value={group.id}>{group.title}（{group.members.length} 人）</option>)}
         </select>
-      </label>
+      </div>
     </div>
     <div className="pane-inset muted" aria-live="polite">
       {pending.length} 个待开通账号 · {data.groups.length} 个群 · {data.groups.reduce((total, group) => total + group.members.length, 0)} 条群成员关系
