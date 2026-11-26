@@ -31,6 +31,7 @@
 .chat-list > .tabs button { min-height: 29px; border: 0; border-radius: 5px; padding-inline: 3px; font-size: var(--text-compact); }
 .chat-list > .tabs button[aria-current] { color: var(--primary); background: #fff; box-shadow: 0 1px 3px #23395918; }
 .conversation-list { list-style: none; padding: 0 7px 8px; overflow: auto; min-height: 0; overscroll-behavior: contain; }
+.conversation-section { padding: 10px 9px 4px; color: var(--quiet); font-size: var(--text-caption); font-weight: var(--weight-semibold); }
 .conversation-list button {
   width: 100%; min-width: 0; min-height: 49px; display: flex; align-items: center; gap: 8px;
   padding: 6px 9px; border: 0; border-radius: 7px; background: transparent; color: inherit; text-align: left;
@@ -137,6 +138,7 @@
 .chat-people li { display: flex; align-items: center; gap: 7px; min-height: 36px; padding-inline: 3px; font-size: var(--text-compact); }
 .chat-person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-people li > small { margin-inline-start: auto; }
+.chat-member-detail { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-records button {
   width: 100%; min-width: 0; min-height: 44px; align-items: center; display: flex; gap: 8px; padding: 4px; color: #274368;
   background: transparent; border: 0; border-radius: 7px; text-align: left; font-size: var(--text-compact);

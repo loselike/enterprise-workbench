@@ -12,36 +12,29 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"workbench.local/workbench/internal/cases"
+	"workbench.local/workbench/internal/pilot/chatstore"
 )
 
 func (s service) groupThreads(ctx context.Context, user cases.Identity, key string) ([]chatThread, error) {
-	// A private group's storage key keeps messages out of the department feed and search.
-	rows, err := s.db.Query(ctx, `SELECT g.id::text,g.title,
-	    array_agg(p.name ORDER BY p.code)
-	    FROM pilot_chat_group g
-	    JOIN pilot_chat_group_member self ON self.group_id=g.id
-	    JOIN pilot_directory_person actor ON actor.code=self.person_code
-	    JOIN pilot_chat_group_member member ON member.group_id=g.id
-	    JOIN pilot_directory_person p ON p.code=member.person_code AND p.department=g.department
-	    WHERE actor.name=$1 AND actor.department=$2 AND actor.account_enabled AND g.department=$2
-	        AND ($3='' OR g.id::text=$3)
-	    GROUP BY g.id ORDER BY g.created_at DESC`, user.Name, user.Department, key)
+	rows, err := chatstore.New(s.db).GroupThreads(ctx, chatstore.GroupThreadsParams{
+		AccountCode: accountAccess(ctx).Code,
+		Department:  pgtype.Text{String: user.Department, Valid: true},
+		Formal:      formalIdentity(ctx), GroupID: key,
+	})
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (chatThread, error) {
-		var id, title string
-		var names []string
-		if err := row.Scan(&id, &title, &names); err != nil {
-			return chatThread{}, err
+	threads := make([]chatThread, 0, len(rows))
+	for _, row := range rows {
+		members := make([]cases.Identity, len(row.Names))
+		for i, name := range row.Names {
+			members[i] = cases.Identity{Name: name, Department: row.Departments[i]}
 		}
-		members := make([]cases.Identity, 0, len(names))
-		for _, name := range names {
-			members = append(members, cases.Identity{Name: name, Department: user.Department})
-		}
-		return chatThread{Key: "group-" + id, Kind: "group", Title: title, Members: members,
-			CanStart: true, CanReply: true, storage: "group:" + id, sqlKey: "group"}, nil
-	})
+		// The group scope keeps messages out of department feeds.
+		threads = append(threads, chatThread{Key: "group-" + row.ID, Kind: "group", Title: row.Title, Members: members,
+			Imported: row.RtxSourceID.Valid, CanStart: true, CanReply: true, storage: "group:" + row.ID, sqlKey: "group"})
+	}
+	return threads, nil
 }
 
 func (s service) createChatGroup(w http.ResponseWriter, req *http.Request, user cases.Identity) {

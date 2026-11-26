@@ -51,10 +51,10 @@ func main() {
 	}
 	check, cancel := context.WithTimeout(ctx, 5*time.Second)
 	var schemaReady bool
-	err = pool.QueryRow(check, "SELECT to_regclass('workbench_password') IS NOT NULL").Scan(&schemaReady)
+	err = pool.QueryRow(check, "SELECT to_regclass('workbench_chat_group_member') IS NOT NULL").Scan(&schemaReady)
 	cancel()
 	if err != nil || !schemaReady {
-		log.Fatal("workbench database unavailable or missing migration 0014")
+		log.Fatal("workbench database unavailable or missing migration 0015")
 	}
 	if len(os.Args) > 1 && os.Args[1] == "identity" {
 		if mode != "formal" {
