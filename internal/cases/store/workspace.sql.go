@@ -11,32 +11,32 @@ import (
 
 const listWorkspaceCases = `-- name: ListWorkspaceCases :many
 WITH matching AS (
-    SELECT c.id, c.source_case_id, c.case_serial, c.source_system, b.source_batch_code,
-        NULLIF(c.current_assignee, '') AS current_assignee,
+    SELECT c.id, c.source_case_id, c.case_serial, c.source_system, c.source_batch_code,
+        NULLIF(c.current_assignee, '') AS current_assignee, c.imported,
         CASE $3::text
             WHEN 'serial' THEN c.case_serial
-            WHEN 'batch' THEN b.source_batch_code
+            WHEN 'batch' THEN c.source_batch_code
             WHEN 'system' THEN c.source_system
             WHEN 'assignee' THEN NULLIF(c.current_assignee, '')
             ELSE c.source_case_id
         END AS sort_value
-    FROM collection_case c
-    JOIN import_batch b ON b.id = c.batch_id
+    FROM case_workspace_record c
     WHERE c.scope_key = $4::text
         AND ($5::text = '' OR
             strpos(lower(c.source_case_id), lower($5)) > 0 OR
             strpos(lower(c.case_serial), lower($5)) > 0 OR
-            strpos(lower(b.source_batch_code), lower($5)) > 0)
-        AND ($6::text = '' OR lower(b.source_batch_code) = lower($6))
+            strpos(lower(c.source_batch_code), lower($5)) > 0)
+        AND ($6::text = '' OR lower(c.source_batch_code) = lower($6))
         AND ($7::text = '' OR c.source_system = $7)
         AND ($8::text = '' OR c.current_assignee = $8)
         AND ($9::text = ''
-            OR ($9 = 'assigned' AND NULLIF(c.current_assignee, '') IS NOT NULL)
-            OR ($9 = 'unassigned' AND NULLIF(c.current_assignee, '') IS NULL))
+            OR ($9 = 'imported' AND c.imported)
+            OR ($9 = 'assigned' AND NOT c.imported AND NULLIF(c.current_assignee, '') IS NOT NULL)
+            OR ($9 = 'unassigned' AND NOT c.imported AND NULLIF(c.current_assignee, '') IS NULL))
 ), totals AS (
     SELECT count(*)::bigint AS total FROM matching
 ), selection AS (
-    SELECT id, source_case_id, case_serial, source_system, source_batch_code, current_assignee, sort_value, row_number() OVER (
+    SELECT id, source_case_id, case_serial, source_system, source_batch_code, current_assignee, imported, sort_value, row_number() OVER (
         ORDER BY CASE WHEN NOT $10::boolean THEN sort_value END ASC NULLS LAST,
             CASE WHEN $10 THEN sort_value END DESC NULLS LAST, id
     ) AS position
@@ -48,7 +48,8 @@ SELECT totals.total,
     COALESCE(selection.case_serial, '')::text AS case_serial,
     COALESCE(selection.source_system, '')::text AS source_system,
     COALESCE(selection.source_batch_code, '')::text AS source_batch_code,
-    COALESCE(selection.current_assignee, '')::text AS current_assignee
+    COALESCE(selection.current_assignee, '')::text AS current_assignee,
+    COALESCE(selection.imported, false)::bool AS imported
 FROM totals
 LEFT JOIN selection ON selection.position > LEAST($1::bigint, GREATEST(total - 1, 0) / $2::bigint * $2)
     AND selection.position <= LEAST($1, GREATEST(total - 1, 0) / $2 * $2) + $2
@@ -76,6 +77,7 @@ type ListWorkspaceCasesRow struct {
 	SourceSystem    string
 	SourceBatchCode string
 	CurrentAssignee string
+	Imported        bool
 }
 
 func (q *Queries) ListWorkspaceCases(ctx context.Context, arg ListWorkspaceCasesParams) ([]ListWorkspaceCasesRow, error) {
@@ -106,6 +108,7 @@ func (q *Queries) ListWorkspaceCases(ctx context.Context, arg ListWorkspaceCases
 			&i.SourceSystem,
 			&i.SourceBatchCode,
 			&i.CurrentAssignee,
+			&i.Imported,
 		); err != nil {
 			return nil, err
 		}
@@ -121,7 +124,7 @@ const workspaceCaseOptions = `-- name: WorkspaceCaseOptions :one
 SELECT COALESCE(array_agg(DISTINCT source_system ORDER BY source_system), '{}')::text[] AS systems,
     COALESCE(array_agg(DISTINCT current_assignee ORDER BY current_assignee)
         FILTER (WHERE NULLIF(current_assignee, '') IS NOT NULL), '{}')::text[] AS assignees
-FROM collection_case
+FROM case_workspace_record
 WHERE scope_key = $1::text
 `
 

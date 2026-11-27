@@ -75,9 +75,7 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	authAccount := func(handler action) http.HandlerFunc { return s.authorized(access, handler, true) }
 	legacy := cases.NewRouter(db, access)
 	r.Get("/healthz", legacy.ServeHTTP)
-	r.Get("/api/cases/{caseID}/trace", authDepartment(func(w http.ResponseWriter, req *http.Request, user cases.Identity) {
-		cases.ServeTrace(db, w, req, user)
-	}))
+	r.Get("/api/cases/{caseID}/trace", authDepartment(s.caseTrace))
 	r.Get("/api/login/config", func(w http.ResponseWriter, req *http.Request) {
 		reply(w, http.StatusOK, map[string]bool{"formal": s.formal != nil})
 	})
