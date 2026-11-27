@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Download, SlidersHorizontal } from 'lucide-react';
 import { displayTime, downloadBlob, errorText, type Client } from '../../api';
-import { Empty, Modal, Notice, PageControls, SearchInput } from '../../ui';
+import { Empty, Modal, Notice, SearchInput } from '../../ui';
 import { RoleDelta } from './accounts';
+import AdminPaging from './paging';
 import { accountStateText, roleDelta, type AccountState, type Role } from './roles';
 
 type Module = { id: string; label: string };
@@ -14,7 +15,7 @@ type LogEvent = {
 type LogPage = { items: LogEvent[]; nextCursor: string; modules: Module[] | null };
 type LogMode = 'operations' | 'logins';
 
-const emptyFilters = { q: '', from: '', to: '', result: '', module: '', actor: '', target: '', action: '' };
+const emptyFilters = { q: '', from: '', to: '', result: '', module: '', accountType: '', actor: '', target: '', action: '' };
 const resultLabels: Record<string, string> = { success: '成功', denied: '拒绝', disabled: '账号停用', unknown: '未识别访问' };
 const resultLabel = (outcome: string) => resultLabels[outcome] ?? '失败';
 
@@ -31,6 +32,7 @@ export default function AdminLogs({ client, mode, roles, initialTarget }: {
   const [filters, setFilters] = useState({ ...emptyFilters, target: initialTarget });
   const [advanced, setAdvanced] = useState(Boolean(initialTarget));
   const [cursors, setCursors] = useState(['']);
+  const [size, setSize] = useState(10);
   const [modules, setModules] = useState<Module[]>([]);
   const [data, setData] = useState<LogPage>();
   const [error, setError] = useState('');
@@ -40,6 +42,7 @@ export default function AdminLogs({ client, mode, roles, initialTarget }: {
   const [detail, setDetail] = useState<LogEvent>();
   const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value.trim() !== '')).toString();
   const request = new URLSearchParams(query);
+  request.set('size', String(size));
   const cursor = cursors.at(-1);
   if (cursor) request.set('cursor', cursor);
   const pageRoute = route + '?' + request;
@@ -85,8 +88,11 @@ export default function AdminLogs({ client, mode, roles, initialTarget }: {
   return <>
     <div className="pane-inset admin-log-tools">
       <div className="toolbar admin-filters">
-        <SearchInput label="搜索日志" value={filters.q} onChange={value => update('q', value)}
-          placeholder={login ? '搜索账号或来源 IP' : '搜索操作人、对象、操作码或 IP'} />
+        <div className="admin-date-range" role="group" aria-label="日志日期范围">
+          <input type="date" aria-label="起始日期" value={filters.from} onChange={event => update('from', event.target.value)} />
+          <span aria-hidden="true">～</span>
+          <input type="date" aria-label="结束日期" value={filters.to} onChange={event => update('to', event.target.value)} />
+        </div>
         {!login && <label className="inline-field">模块<select aria-label="日志模块" value={filters.module} onChange={event => update('module', event.target.value)}>
           <option value="">全部模块</option>{modules.map(module => <option key={module.id} value={module.id}>{module.label}</option>)}
         </select></label>}
@@ -95,16 +101,19 @@ export default function AdminLogs({ client, mode, roles, initialTarget }: {
           {login ? <><option value="disabled">账号停用</option><option value="unknown">未识别访问</option></>
             : <><option value="denied">拒绝</option><option value="failed">执行失败</option></>}
         </select></label>
+        {login && <label className="inline-field">账号类型<select value={filters.accountType} onChange={event => update('accountType', event.target.value)}>
+          <option value="">全部账号类型</option><option value="known">已识别账号</option><option value="unknown">未识别访问</option>
+        </select></label>}
         <button className="button" aria-expanded={advanced} onClick={() => setAdvanced(value => !value)}>
-          <SlidersHorizontal size={16} />高级筛选
+          <SlidersHorizontal size={15} />高级筛选
         </button>
-        <button className="button push-end" disabled={exporting || invalidDates || !data} onClick={() => void exportResults()}>
-          <Download size={16} />{exporting ? '正在导出…' : '导出 CSV'}
+        <button className="button admin-export push-end" disabled={exporting || invalidDates || !data} onClick={() => void exportResults()}>
+          <Download size={15} />{exporting ? '正在导出…' : '导出 CSV'}
         </button>
       </div>
       {advanced && <div className="toolbar admin-filters admin-advanced">
-        <label className="inline-field">起始日期<input type="date" value={filters.from} onChange={event => update('from', event.target.value)} /></label>
-        <label className="inline-field">结束日期<input type="date" value={filters.to} onChange={event => update('to', event.target.value)} /></label>
+        <SearchInput label="搜索日志" value={filters.q} onChange={value => update('q', value)}
+          placeholder={login ? '搜索账号或来源 IP' : '搜索操作人、对象、操作码或 IP'} />
         <label className="inline-field">{login ? '账号' : '操作人'}<input value={filters.actor} onChange={event => update('actor', event.target.value)} /></label>
         {!login && <>
           <label className="inline-field">对象编号<input value={filters.target} onChange={event => update('target', event.target.value)} /></label>
@@ -113,35 +122,34 @@ export default function AdminLogs({ client, mode, roles, initialTarget }: {
       </div>}
       {Object.values(filters).some(Boolean) && <div className="toolbar admin-active-filters">
         {filters.target && <span className="pill blue">对象 {filters.target}</span>}
-        {filters.from && <span className="pill blue">起始 {filters.from}</span>}
-        {filters.to && <span className="pill blue">结束 {filters.to}</span>}
+        {filters.q && <span className="pill blue">关键词 {filters.q}</span>}
         {filters.actor && <span className="pill blue">{login ? '账号 ' : '操作人 '}{filters.actor}</span>}
         {filters.action && <span className="pill blue">操作码 {filters.action}</span>}
         <button className="text-button" onClick={() => { setFilters(emptyFilters); setCursors(['']); setExportMessage(undefined); }}>清空筛选</button>
       </div>}
-      {login && <p className="muted">未识别的访问按分钟合并，仅记录时间。</p>}
+      {login && advanced && <p className="muted">未识别的访问按分钟合并，仅记录时间。</p>}
       {invalidDates && <Notice>开始日期不得晚于结束日期</Notice>}
       {exportMessage && <Notice tone={exportMessage.error ? 'error' : 'success'}>{exportMessage.text}</Notice>}
     </div>
     {error && <div className="pane-inset"><Notice>{error} <button className="text-button" onClick={() => refresh(value => value + 1)}>重试</button></Notice></div>}
     {!data && !error && !invalidDates && <Empty loading>正在读取日志…</Empty>}
-    {!invalidDates && data?.items.length === 0 && <Empty>暂无匹配日志</Empty>}
-    {!invalidDates && !!data?.items.length && <div className="table-scroll"><table aria-label={login ? '登录审计记录' : '操作审计记录'}>
+    {!invalidDates && data && <div className="table-scroll"><table className="admin-log-table" aria-label={login ? '登录审计记录' : '操作审计记录'}>
       <thead><tr><th scope="col">时间</th><th scope="col">{login ? '账号' : '操作人'}</th>
         {!login && <th scope="col">模块</th>}<th scope="col">事件</th>{!login && <th scope="col">对象</th>}
         <th scope="col">来源 IP</th><th scope="col">结果</th><th scope="col">详情</th></tr></thead>
       <tbody>{data.items.map(item => <tr key={item.id}>
         <td><time dateTime={item.createdAt}>{displayTime(item.createdAt)}</time></td><td>{item.actor || '未识别账号'}</td>
         {!login && <td>{item.module?.label}</td>}<td>{item.actionLabel}</td>
-        {!login && <td className="admin-target">{item.target || '—'}</td>}
+        {!login && <td><span className="admin-target" title={item.target}>{item.target || '—'}</span></td>}
         <td className="admin-ip">{item.ip || '—'}</td>
         <td><Result outcome={item.outcome} /></td>
-        <td><button className="text-button" onClick={() => setDetail(item)}>{item.details ? '变更详情' : '查看详情'}</button></td>
+        <td><button className="text-button" onClick={() => setDetail(item)}>详情</button></td>
       </tr>)}</tbody>
     </table></div>}
-    {!invalidDates && data && (cursors.length > 1 || data.nextCursor) && <PageControls page={cursors.length} canNext={Boolean(data.nextCursor)} onPage={page => {
-      setCursors(previous => page < previous.length ? previous.slice(0, -1) : [...previous, data.nextCursor]);
-    }} />}
+    {!invalidDates && data?.items.length === 0 && <Empty>暂无匹配日志</Empty>}
+    {!invalidDates && data && <AdminPaging page={cursors.length} size={size} count={data.items.length} canNext={Boolean(data.nextCursor)}
+      setPage={page => setCursors(previous => page < previous.length ? previous.slice(0, -1) : [...previous, data.nextCursor])}
+      setSize={value => { setSize(value); setCursors(['']); }} />}
     {detail && <EventDetails key={detail.id} client={client} route={route} login={login} initial={detail} roles={roles}
       close={() => setDetail(undefined)}
       filterTarget={target => {

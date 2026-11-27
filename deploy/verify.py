@@ -91,11 +91,17 @@ request(admin_users, token_a2, expected=403)
 request(operations, token_a2, expected=403)
 request(logins, token_b, expected=403)
 request(admin + "/roles", token_a2, expected=403)
+request(admin + "/roles?members=1", token_a2, expected=403)
 roles = request(admin + "/roles", token_a)
 assert [item["id"] for item in roles if item["assignable"]] == ["communication", "performanceRules", "settlement", "caseAssignee"]
 assert [item["id"] for item in roles if not item["assignable"]] == ["system", "audit"]
 assert [item["code"] for item in request(admin_users + "?role=audit", token_a)["items"]] == ["E001"]
+for role in request(admin + "/roles?members=1", token_a):
+    members = request(admin_users + "?size=50&role=" + role["id"], token_a)
+    assert not members["hasNext"] and role["memberCount"] == len(members["items"])
 request(admin_users + "?role=invalid", token_a, expected=400)
+request(admin_users + "?size=7", token_a, expected=400)
+assert request(admin_users + "?status=pending&size=10", token_a)["items"] == []
 request(operations + "?module=invalid", token_a, expected=400)
 request(operations + "?cursor=not-a-cursor", token_a, expected=400)
 request(operations + "/export", token_a2, {}, 403, method="POST")
@@ -106,6 +112,7 @@ assert account_list[0]["systemAdmin"] and account_list[0]["auditReader"] and not
 assert account_list[1]["enabled"] and account_list[1]["editable"]
 request(operations + "?from=2026-11-27&to=2026-11-26", token_a, expected=400)
 request(logins + "?result=invalid", token_a, expected=400)
+request(logins + "?accountType=invalid", token_a, expected=400)
 
 for path in ("/api/messages", "/api/files", "/api/cases", "/api/cases/case-a/trace", "/api/performance"):
     request(path, expected=401)
@@ -336,12 +343,15 @@ if "--write" in sys.argv:
     assert not request(logins + "?result=disabled&actor=B1", token_a)["items"]
     login_export = request(logins + "/export?result=disabled&actor=A2", token_a, {}, method="POST")
     assert list(csv.DictReader(io.StringIO(login_export.decode("utf-8-sig"))))[0]["结果"] == "账号停用"
+    unknown_logins = request(logins + "?accountType=unknown&size=10", token_a)["items"]
+    assert unknown_logins and all(event["outcome"] == "unknown" for event in unknown_logins)
+    assert request(logins + "?accountType=unknown&result=disabled", token_a)["items"] == []
     for _ in range(15):
         request(sign_in, token_a, {}, method="POST")
-    recent_audit = request(logins, token_a)
-    assert recent_audit["hasNext"]
+    recent_audit = request(logins + "?size=10", token_a)
+    assert recent_audit["hasNext"] and len(recent_audit["items"]) == 10
     request(sign_in, token_a, {}, method="POST")
-    earlier_audit = request(logins + "?cursor=" + recent_audit["nextCursor"], token_a)
+    earlier_audit = request(logins + "?size=10&cursor=" + recent_audit["nextCursor"], token_a)
     assert earlier_audit["items"] and not {row["id"] for row in recent_audit["items"]} & {row["id"] for row in earlier_audit["items"]}
     print("通过：后端角色目录、账号权限筛选、审计详情、游标分页及 CSV 导出检查")
     restored = request(target, token_a, {"enabled": True, "roles": [], "revision": disabled["revision"]}, method="PUT")

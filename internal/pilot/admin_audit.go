@@ -29,9 +29,11 @@ type logFilter struct {
 	since, until, beforeTime                   pgtype.Timestamptz
 	beforeID, eventID                          int64
 	keyword, outcome, operator, action, target string
+	accountType                                string
 	patterns                                   []string
 	excludePatterns                            bool
 	offset                                     int32
+	pageSize                                   int32
 }
 
 func requireAuditReader(w http.ResponseWriter, req *http.Request) bool {
@@ -50,6 +52,7 @@ func adminAuditFilters(w http.ResponseWriter, req *http.Request, mode auditMode)
 	filter.operator = strings.TrimSpace(query.Get("actor"))
 	filter.target = query.Get("target")
 	filter.action = strings.TrimSpace(query.Get("action"))
+	filter.accountType = query.Get("accountType")
 
 	patterns, validModule := modulePatterns(query.Get("module"))
 	validResult := filter.outcome == "" || filter.outcome == "success" || filter.outcome == "failure"
@@ -59,8 +62,9 @@ func adminAuditFilters(w http.ResponseWriter, req *http.Request, mode auditMode)
 	} else {
 		validResult = validResult || filter.outcome == "denied" || filter.outcome == "failed"
 	}
-	if !validModule || !validResult {
-		failure(w, http.StatusBadRequest, "请检查日志模块和结果")
+	validAccountType := filter.accountType == "" || (mode == loginLog && (filter.accountType == "known" || filter.accountType == "unknown"))
+	if !validModule || !validResult || !validAccountType {
+		failure(w, http.StatusBadRequest, "请检查日志模块、结果和账号类型")
 		return filter, false
 	}
 	criteria := filter.keyword + filter.operator + filter.action + filter.target
@@ -92,6 +96,11 @@ func adminAuditFilters(w http.ResponseWriter, req *http.Request, mode auditMode)
 		failure(w, http.StatusBadRequest, "开始日期不得晚于结束日期")
 		return filter, false
 	}
+	size, ok := readAdminPageSize(w, req)
+	if !ok {
+		return filter, false
+	}
+	filter.pageSize = size
 	if cursor := query.Get("cursor"); cursor != "" {
 		id, timestamp, ok := parseAuditCursor(cursor)
 		if !ok || query.Get("page") != "" {
@@ -100,7 +109,7 @@ func adminAuditFilters(w http.ResponseWriter, req *http.Request, mode auditMode)
 		}
 		filter.beforeID, filter.beforeTime = id, pgtype.Timestamptz{Time: timestamp, Valid: true}
 	} else {
-		offset, ok := assignmentPage(w, req, adminPageSize)
+		offset, ok := assignmentPage(w, req, size)
 		if !ok {
 			return filter, false
 		}
@@ -128,7 +137,7 @@ func readAuditEvents(ctx context.Context, q *store.Queries, department string, m
 		rows, err := q.ListLoginAudit(ctx, store.ListLoginAuditParams{
 			Department: department, EventID: filter.eventID, Since: filter.since, Until: filter.until,
 			BeforeTime: filter.beforeTime, BeforeID: filter.beforeID, ResultFilter: filter.outcome,
-			Operator: filter.operator, Keyword: filter.keyword, StartAt: filter.offset, MaxRows: limit,
+			AccountType: filter.accountType, Operator: filter.operator, Keyword: filter.keyword, StartAt: filter.offset, MaxRows: limit,
 		})
 		if err != nil {
 			return nil, err
@@ -197,14 +206,14 @@ func (s service) listAudit(mode auditMode) action {
 		if !ok {
 			return
 		}
-		items, err := readAuditEvents(req.Context(), store.New(s.db), user.Department, mode, filter, adminPageSize+1)
+		items, err := readAuditEvents(req.Context(), store.New(s.db), user.Department, mode, filter, filter.pageSize+1)
 		if err != nil {
 			unavailable(w, "list audit events")
 			return
 		}
 		var next string
-		if len(items) > adminPageSize {
-			items = items[:adminPageSize]
+		if len(items) > int(filter.pageSize) {
+			items = items[:filter.pageSize]
 			next = auditCursor(items[len(items)-1])
 		}
 		modules := auditModules

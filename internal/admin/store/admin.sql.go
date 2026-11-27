@@ -91,6 +91,48 @@ func (q *Queries) CommunicationRuleAuditHistory(ctx context.Context, arg Communi
 	return items, nil
 }
 
+const countManagedRoleMembers = `-- name: CountManagedRoleMembers :one
+SELECT count(*) FILTER (WHERE p.communication_admin) AS communication,
+       count(*) FILTER (WHERE p.performance_rule_admin) AS performance_rules,
+       count(*) FILTER (WHERE p.performance_settlement_admin) AS settlement,
+       count(*) FILTER (WHERE p.case_assignee) AS case_assignee,
+       count(*) FILTER (WHERE p.system_admin) AS system_admin,
+       count(*) FILTER (WHERE p.audit_reader) AS audit_reader
+FROM pilot_directory_person p
+LEFT JOIN workbench_registration r ON r.provisioned_code = p.code
+LEFT JOIN workbench_password w ON w.account_code = p.code
+WHERE ((p.department = $1 AND (NOT COALESCE(r.managed_account, false) OR w.account_code IS NOT NULL))
+        OR ($2::boolean AND r.managed_account))
+`
+
+type CountManagedRoleMembersParams struct {
+	Department string
+	AllowRtx   bool
+}
+
+type CountManagedRoleMembersRow struct {
+	Communication    int64
+	PerformanceRules int64
+	Settlement       int64
+	CaseAssignee     int64
+	SystemAdmin      int64
+	AuditReader      int64
+}
+
+func (q *Queries) CountManagedRoleMembers(ctx context.Context, arg CountManagedRoleMembersParams) (CountManagedRoleMembersRow, error) {
+	row := q.db.QueryRow(ctx, countManagedRoleMembers, arg.Department, arg.AllowRtx)
+	var i CountManagedRoleMembersRow
+	err := row.Scan(
+		&i.Communication,
+		&i.PerformanceRules,
+		&i.Settlement,
+		&i.CaseAssignee,
+		&i.SystemAdmin,
+		&i.AuditReader,
+	)
+	return i, err
+}
+
 const latestCommunicationRuleAudit = `-- name: LatestCommunicationRuleAudit :many
 SELECT DISTINCT ON (target) id, target, action, actor, created_at
 FROM pilot_audit
@@ -138,22 +180,28 @@ const listLoginAudit = `-- name: ListLoginAudit :many
 SELECT id, actor, outcome, COALESCE(host(source_ip),'')::text AS ip, created_at
 FROM pilot_login_event
 WHERE (department = $1 OR department = '')
-    AND ($2::bigint = 0 OR id = $2::bigint)
-    AND ($3::timestamptz IS NULL OR (created_at, id) < ($3, $4::bigint))
-    AND ($5::timestamptz IS NULL OR created_at >= $5)
-    AND ($6::timestamptz IS NULL OR created_at < $6)
-    AND CASE $7::text
-        WHEN '' THEN true WHEN 'failure' THEN outcome <> 'success'
-        ELSE outcome = $7
+    AND CASE $2::text
+        WHEN 'known' THEN department <> ''
+        WHEN 'unknown' THEN department = ''
+        ELSE true
     END
-    AND ($8::text = '' OR strpos(lower(actor), lower($8)) > 0)
-    AND ($9::text = '' OR strpos(lower(actor),lower($9)) > 0
-        OR host(source_ip) = $9)
-ORDER BY created_at DESC, id DESC LIMIT $11 OFFSET $10
+    AND ($3::bigint = 0 OR id = $3::bigint)
+    AND ($4::timestamptz IS NULL OR (created_at, id) < ($4, $5::bigint))
+    AND ($6::timestamptz IS NULL OR created_at >= $6)
+    AND ($7::timestamptz IS NULL OR created_at < $7)
+    AND CASE $8::text
+        WHEN '' THEN true WHEN 'failure' THEN outcome <> 'success'
+        ELSE outcome = $8
+    END
+    AND ($9::text = '' OR strpos(lower(actor), lower($9)) > 0)
+    AND ($10::text = '' OR strpos(lower(actor),lower($10)) > 0
+        OR host(source_ip) = $10)
+ORDER BY created_at DESC, id DESC LIMIT $12 OFFSET $11
 `
 
 type ListLoginAuditParams struct {
 	Department   string
+	AccountType  string
 	EventID      int64
 	BeforeTime   pgtype.Timestamptz
 	BeforeID     int64
@@ -177,6 +225,7 @@ type ListLoginAuditRow struct {
 func (q *Queries) ListLoginAudit(ctx context.Context, arg ListLoginAuditParams) ([]ListLoginAuditRow, error) {
 	rows, err := q.db.Query(ctx, listLoginAudit,
 		arg.Department,
+		arg.AccountType,
 		arg.EventID,
 		arg.BeforeTime,
 		arg.BeforeID,
@@ -224,10 +273,11 @@ LEFT JOIN workbench_password w ON w.account_code = p.code
 WHERE ((p.department = $1 AND (NOT COALESCE(r.managed_account, false) OR w.account_code IS NOT NULL))
         OR ($2::boolean AND r.managed_account))
     AND ($3::boolean IS NULL OR p.account_enabled = $3)
-    AND ($4::text = '' OR strpos(lower(p.code), lower($4)) > 0
-         OR strpos(lower(p.name), lower($4)) > 0
-         OR strpos(lower(COALESCE(w.username, r.source_login, '')), lower($4)) > 0)
-    AND CASE $5::text
+    AND (NOT $4::boolean OR (r.managed_account AND w.account_code IS NULL))
+    AND ($5::text = '' OR strpos(lower(p.code), lower($5)) > 0
+         OR strpos(lower(p.name), lower($5)) > 0
+         OR strpos(lower(COALESCE(w.username, r.source_login, '')), lower($5)) > 0)
+    AND CASE $6::text
         WHEN '' THEN true
         WHEN 'communication' THEN p.communication_admin
         WHEN 'performanceRules' THEN p.performance_rule_admin
@@ -238,16 +288,18 @@ WHERE ((p.department = $1 AND (NOT COALESCE(r.managed_account, false) OR w.accou
         ELSE false
     END
 ORDER BY COALESCE($2::boolean AND r.managed_account, false) DESC, p.code
-LIMIT 13 OFFSET $6
+LIMIT $8 OFFSET $7
 `
 
 type ListManagedAccountsParams struct {
-	Department string
-	AllowRtx   bool
-	Enabled    pgtype.Bool
-	Keyword    string
-	Role       string
-	StartAt    int32
+	Department  string
+	AllowRtx    bool
+	Enabled     pgtype.Bool
+	OnlyPending bool
+	Keyword     string
+	Role        string
+	StartAt     int32
+	MaxRows     int32
 }
 
 type ListManagedAccountsRow struct {
@@ -274,9 +326,11 @@ func (q *Queries) ListManagedAccounts(ctx context.Context, arg ListManagedAccoun
 		arg.Department,
 		arg.AllowRtx,
 		arg.Enabled,
+		arg.OnlyPending,
 		arg.Keyword,
 		arg.Role,
 		arg.StartAt,
+		arg.MaxRows,
 	)
 	if err != nil {
 		return nil, err

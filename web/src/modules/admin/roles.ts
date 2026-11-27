@@ -1,4 +1,4 @@
-export type Role = { id: string; name: string; permissions: string[]; assignable: boolean };
+export type Role = { id: string; name: string; permissions: string[]; assignable: boolean; memberCount?: number };
 export type AccountState = { enabled: boolean; roles: string[] };
 export type Page<T> = { items: T[]; hasNext: boolean };
 
