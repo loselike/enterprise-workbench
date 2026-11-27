@@ -17,7 +17,7 @@ const Casework = lazy(() => import('./casework'));
 const Performance = lazy(() => import('./performance'));
 const Administration = lazy(() => import('./modules/admin/admin'));
 
-type Identity = { department: string; name: string; systemAdmin: boolean; auditReader: boolean; formal: boolean; mustChangePassword: boolean };
+type Identity = { department: string; name: string; systemAdmin: boolean; auditReader: boolean; formal: boolean; mustChangePassword: boolean; canSelectPerformanceDepartment?: boolean };
 type Session = { client: Client; identity: Identity };
 
 function sessionClient(onUnauthorized: (client: Client) => void) {
@@ -255,7 +255,7 @@ function App() {
           {module === 'home' && <Home client={client} name={identity.name} department={department} month={homeMonth} onMonth={setHomeMonth} navigate={navigate} />}
           {module === 'messages' && <Messaging client={client} identity={identity.name} department={department} target={destination.item} initialThread={destination.chatThread} auditReader={identity.auditReader} />}
           {module === 'files' && <Files client={client} department={department} target={destination.item} startUpload={destination.view === 'files-upload'} />}
-          {module === 'performance' && <Performance client={client} department={department} initialView={destination.view} initialMonth={destination.month} />}
+          {module === 'performance' && <Performance client={client} department={department} canSelectDepartment={identity.canSelectPerformanceDepartment ?? false} initialView={destination.view} initialMonth={destination.month} />}
           {module === 'admin' && <Administration client={client} department={department} systemAdmin={identity.systemAdmin} auditReader={identity.auditReader} />}
         </Suspense>
         {caseDestination && <div hidden={module !== 'cases'}>

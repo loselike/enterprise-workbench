@@ -45,15 +45,13 @@ func settlementMonth(raw string) (pgtype.Date, error) {
 	return pgtype.Date{Time: value, Valid: true}, nil
 }
 
-func requireSettlementAccess(ctx context.Context, q *store.Queries, user cases.Identity) error {
-	role, err := q.CanManageSettlements(ctx, store.CanManageSettlementsParams{Department: user.Department, Actor: user.Name})
+func requireSettlementAccess(ctx context.Context, q *store.Queries, user cases.Identity, lock bool) error {
+	allowed, err := performancePermission(ctx, q, user, authorization.ManageSettlements, lock)
 	if err != nil {
 		return err
 	}
-	facts := accountPolicy(accountAccess(ctx))
-	facts.SettlementAdmin = role
-	if !facts.Allows(authorization.ManageSettlements) {
-		return settlementError{http.StatusForbidden, "此工作区仅向本部门的佣金结算管理员开放"}
+	if !allowed {
+		return settlementError{http.StatusForbidden, "当前账号无权管理该部门的业绩结算"}
 	}
 	return nil
 }
@@ -115,7 +113,7 @@ func (s service) settlementWorkspace(w http.ResponseWriter, req *http.Request, u
 	result := settlementResponse{Items: []settlementLineView{}}
 	err = pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := store.New(tx)
-		if err := requireSettlementAccess(ctx, q, user); err != nil {
+		if err := requireSettlementAccess(ctx, q, user, false); err != nil {
 			return err
 		}
 		batch, err := q.SettlementForMonth(ctx, store.SettlementForMonthParams{Department: user.Department, DataMonth: month})
@@ -180,7 +178,7 @@ func (s service) settlementAdjustmentHistory(w http.ResponseWriter, req *http.Re
 	}
 	ctx := req.Context()
 	q := store.New(s.db)
-	if err := requireSettlementAccess(ctx, q, user); err != nil {
+	if err := requireSettlementAccess(ctx, q, user, false); err != nil {
 		settlementFailure(w, err, "read settlement permission")
 		return
 	}

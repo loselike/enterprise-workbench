@@ -10,8 +10,9 @@ p, 10, account:grant_cross_department, cross_grant, r.facts.Enabled && r.facts.S
 p, 10, department:access, department, r.facts.Enabled && r.facts.Department != '', allow
 p, 10, communication:manage, communication, r.facts.Enabled && r.facts.CommunicationAdmin, allow
 p, 10, communication:inspect_access, access, r.facts.Enabled && (r.facts.SameAccount || (r.facts.CommunicationAdmin && r.facts.Department == r.facts.TargetDepartment)), allow
-p, 10, performance:manage_rules, rule_admin, r.facts.Enabled && r.facts.RuleAdmin, allow
-p, 10, performance:manage_settlements, settlement_admin, r.facts.Enabled && r.facts.SettlementAdmin, allow
+p, 10, performance:select_department, super_admin, r.facts.Enabled && r.facts.Formal && r.facts.SystemAdmin && r.facts.SuperAdmin, allow
+p, 10, performance:manage_rules, rule_admin, r.facts.Enabled && ((r.facts.Formal && r.facts.SuperAdmin && r.facts.SystemAdmin) || (r.facts.Department == r.facts.TargetDepartment && r.facts.RuleAdmin)), allow
+p, 10, performance:manage_settlements, settlement_admin, r.facts.Enabled && ((r.facts.Formal && r.facts.SuperAdmin && r.facts.SystemAdmin) || (r.facts.Department == r.facts.TargetDepartment && r.facts.SettlementAdmin)), allow
 p, 10, chat:create_group, create, r.facts.CreateGroup, allow
 p, 10, chat:create_cross_department_group, create_cross, r.facts.CreateGroup && r.facts.CrossDepartment, allow
 p, 10, chat:preview_attachment, preview, r.facts.Preview, allow

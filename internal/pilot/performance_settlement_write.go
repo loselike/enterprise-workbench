@@ -26,7 +26,7 @@ func (s service) writeSettlement(w http.ResponseWriter, req *http.Request, user 
 	var change settlementChange
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		q := store.New(tx)
-		if err := requireSettlementAccess(ctx, q, user); err != nil {
+		if err := requireSettlementAccess(ctx, q, user, true); err != nil {
 			return err
 		}
 		var err error

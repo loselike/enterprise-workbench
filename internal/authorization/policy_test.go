@@ -5,31 +5,33 @@ import "testing"
 func bits(mask, bit uint) bool { return mask&(1<<bit) != 0 }
 
 func TestAccountDecisionsMatchCurrentPolicy(t *testing.T) {
-	for mask := uint(0); mask < 1<<11; mask++ {
+	for mask := uint(0); mask < 1<<12; mask++ {
 		a := Account{
 			Enabled: bits(mask, 0), SystemAdmin: bits(mask, 1), AuditReader: bits(mask, 2),
 			Formal: bits(mask, 3), ConfiguredReviewer: bits(mask, 4), TargetSystemAdmin: bits(mask, 5),
 			SameAccount: bits(mask, 6), CommunicationAdmin: bits(mask, 7), RuleAdmin: bits(mask, 8), SettlementAdmin: bits(mask, 9),
-			Department: "sales", TargetDepartment: "finance",
+			Department: "sales", TargetDepartment: "finance", SuperAdmin: bits(mask, 11),
 		}
 		if bits(mask, 10) {
 			a.TargetDepartment = a.Department
 		}
+		super := a.Enabled && a.Formal && a.SuperAdmin && a.SystemAdmin
 		for action, want := range map[AccountAction]bool{
-			ManageAccounts:         a.Enabled && a.SystemAdmin,
-			ReadRoleCatalog:        a.Enabled && (a.SystemAdmin || a.AuditReader),
-			ReadAudit:              a.Enabled && a.AuditReader,
-			ReviewRTX:              a.Enabled && a.Formal && a.SystemAdmin && a.ConfiguredReviewer,
-			EditAccount:            a.Enabled && a.SystemAdmin && !a.SameAccount && !a.TargetSystemAdmin,
-			GrantCrossDepartment:   a.Enabled && a.SystemAdmin && (a.SameAccount || !a.TargetSystemAdmin),
-			AccessDepartment:       a.Enabled,
-			ManageCommunication:    a.Enabled && a.CommunicationAdmin,
-			InspectChatAccess:      a.Enabled && (a.SameAccount || (a.CommunicationAdmin && a.Department == a.TargetDepartment)),
-			ManagePerformanceRules: a.Enabled && a.RuleAdmin,
-			ManageSettlements:      a.Enabled && a.SettlementAdmin,
+			ManageAccounts:              a.Enabled && a.SystemAdmin,
+			ReadRoleCatalog:             a.Enabled && (a.SystemAdmin || a.AuditReader),
+			ReadAudit:                   a.Enabled && a.AuditReader,
+			ReviewRTX:                   a.Enabled && a.Formal && a.SystemAdmin && a.ConfiguredReviewer,
+			EditAccount:                 a.Enabled && a.SystemAdmin && !a.SameAccount && !a.TargetSystemAdmin,
+			GrantCrossDepartment:        a.Enabled && a.SystemAdmin && (a.SameAccount || !a.TargetSystemAdmin),
+			AccessDepartment:            a.Enabled,
+			ManageCommunication:         a.Enabled && a.CommunicationAdmin,
+			InspectChatAccess:           a.Enabled && (a.SameAccount || (a.CommunicationAdmin && a.Department == a.TargetDepartment)),
+			SelectPerformanceDepartment: super,
+			ManagePerformanceRules:      super || (a.Enabled && a.Department == a.TargetDepartment && a.RuleAdmin),
+			ManageSettlements:           super || (a.Enabled && a.Department == a.TargetDepartment && a.SettlementAdmin),
 		} {
 			if got := a.Allows(action); got != want {
-				t.Fatalf("%s mask %011b = %t, want %t", action, mask, got, want)
+				t.Fatalf("%s mask %012b = %t, want %t", action, mask, got, want)
 			}
 		}
 	}

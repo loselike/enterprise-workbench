@@ -14,11 +14,13 @@ import (
 
 func (s service) exportSettlementPayroll(w http.ResponseWriter, req *http.Request, user cases.Identity) {
 	// Export is scoped by the commission month, independently of the screen's current search and pagination.
-	if len(req.URL.Query()) != 1 || len(req.URL.Query()["month"]) != 1 {
+	query := req.URL.Query()
+	_, scoped := query["department"]
+	if len(query["month"]) != 1 || (len(query) != 1 && !(scoped && len(query) == 2)) {
 		failure(w, http.StatusBadRequest, "工资表导出仅接受佣金月")
 		return
 	}
-	monthText := req.URL.Query().Get("month")
+	monthText := query.Get("month")
 	month, err := settlementMonth(monthText)
 	if err != nil {
 		settlementFailure(w, err, "export settlement payroll")
@@ -28,7 +30,7 @@ func (s service) exportSettlementPayroll(w http.ResponseWriter, req *http.Reques
 	var content *bytes.Buffer
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		q := store.New(tx)
-		if err := requireSettlementAccess(ctx, q, user); err != nil {
+		if err := requireSettlementAccess(ctx, q, user, true); err != nil {
 			return err
 		}
 		batch, err := q.SettlementForMonth(ctx, store.SettlementForMonthParams{Department: user.Department, DataMonth: month})

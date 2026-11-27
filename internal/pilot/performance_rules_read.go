@@ -78,14 +78,8 @@ func ruleQueryDate(w http.ResponseWriter, req *http.Request, today time.Time) (p
 	return pgtype.Date{Time: date, Valid: true}, true
 }
 
-func rulePermission(ctx context.Context, q *store.Queries, user cases.Identity) (bool, error) {
-	role, err := q.CanManagePerformanceRules(ctx, store.CanManagePerformanceRulesParams{Department: user.Department, Actor: user.Name})
-	if err != nil {
-		return false, err
-	}
-	facts := accountPolicy(accountAccess(ctx))
-	facts.RuleAdmin = role
-	return facts.Allows(authorization.ManagePerformanceRules), nil
+func rulePermission(ctx context.Context, q *store.Queries, user cases.Identity, lock bool) (bool, error) {
+	return performancePermission(ctx, q, user, authorization.ManagePerformanceRules, lock)
 }
 
 func (s service) listPerformanceRules(w http.ResponseWriter, req *http.Request, user cases.Identity) {
@@ -106,7 +100,7 @@ func (s service) listPerformanceRules(w http.ResponseWriter, req *http.Request, 
 	}
 	ctx := req.Context()
 	q := store.New(s.db)
-	manage, err := rulePermission(ctx, q, user)
+	manage, err := rulePermission(ctx, q, user, false)
 	if err != nil {
 		unavailable(w, "read performance rule access")
 		return
@@ -156,7 +150,7 @@ func (s service) performanceRuleDetail(w http.ResponseWriter, req *http.Request,
 	var active int32
 	err := pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := store.New(tx)
-		manage, err := rulePermission(ctx, q, user)
+		manage, err := rulePermission(ctx, q, user, false)
 		if err != nil {
 			return err
 		}

@@ -137,6 +137,7 @@ func (s service) managedAccountPermissions(row store.ListManagedAccountsRow) []a
 	department := "本部门"
 	facts := authorization.Account{
 		Enabled: row.AccountEnabled, SystemAdmin: row.SystemAdmin, AuditReader: row.AuditReader,
+		Department: row.Department, TargetDepartment: row.Department,
 		Formal: s.formal != nil, ConfiguredReviewer: s.rtxReviewerCode != "" && s.rtxReviewerCode == row.Code,
 		AnnouncementPublisher: s.announcementPublisherCode != "" && s.announcementPublisherCode == row.Code,
 		CommunicationAdmin:    row.CommunicationAdmin, RuleAdmin: row.PerformanceRuleAdmin,
@@ -160,12 +161,18 @@ func (s service) managedAccountPermissions(row store.ListManagedAccountsRow) []a
 	if facts.Formal && facts.ConfiguredReviewer {
 		accountScope = "本部门及腾讯通登记账号"
 	}
+	superAdmin := facts.Formal && row.SystemAdmin && s.superAdminCode != "" && s.superAdminCode == row.Code
+	facts.SuperAdmin = superAdmin
+	performanceScope, ruleSource, settlementSource := department, "业绩规则管理员角色", "佣金结算管理员角色"
+	if superAdmin {
+		performanceScope, ruleSource, settlementSource = "所有可选部门", "最高管理员授权", "最高管理员授权"
+	}
 	return []accountPermission{
 		{"accounts", "账号管理", "系统管理员角色", accountScope, status(row.SystemAdmin, facts.Allows(authorization.ManageAccounts))},
 		{"audit", "审计日志", "审计查看员角色", department, status(row.AuditReader, facts.Allows(authorization.ReadAudit))},
 		{"communication", "通信规则", "通信管理员角色", department, status(row.CommunicationAdmin, facts.Allows(authorization.ManageCommunication))},
-		{"performanceRules", "业绩规则", "业绩规则管理员角色", department, status(row.PerformanceRuleAdmin, facts.Allows(authorization.ManagePerformanceRules))},
-		{"settlement", "业绩导入与结算", "佣金结算管理员角色", department, status(row.PerformanceSettlementAdmin, facts.Allows(authorization.ManageSettlements))},
+		{"performanceRules", "业绩规则", ruleSource, performanceScope, status(row.PerformanceRuleAdmin || superAdmin, facts.Allows(authorization.ManagePerformanceRules))},
+		{"settlement", "业绩导入与结算", settlementSource, performanceScope, status(row.PerformanceSettlementAdmin || superAdmin, facts.Allows(authorization.ManageSettlements))},
 		{"caseAssignee", "分案候选", "案件经办人角色", department, status(row.CaseAssignee, facts.Formal && canSignIn)},
 		{"crossChat", "跨部门拉群", "单独授权", "同时需要建群权限或该群邀请权限", status(row.ChatCrossDepartment, false)},
 		{"postAnnouncements", "发布公司公告", "系统管理员角色与指定发布账号", "全体员工", status(row.SystemAdmin && (!facts.Formal || facts.AnnouncementPublisher), facts.Allows(authorization.PublishAnnouncement))},

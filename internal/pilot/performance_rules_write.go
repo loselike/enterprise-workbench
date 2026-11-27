@@ -34,12 +34,12 @@ func (s service) runRuleCommand(w http.ResponseWriter, req *http.Request, user c
 	var change ruleChange
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		q := store.New(tx)
-		manage, err := rulePermission(ctx, q, user)
+		manage, err := rulePermission(ctx, q, user, true)
 		if err != nil {
 			return err
 		}
 		if !manage {
-			return ruleCommandError{http.StatusForbidden, "只有本部门的业绩规则管理员可保存或发布"}
+			return ruleCommandError{http.StatusForbidden, "当前账号无权保存或发布该部门的业绩规则"}
 		}
 		change, err = command(ctx, q)
 		if err != nil {
