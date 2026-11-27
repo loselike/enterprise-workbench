@@ -83,6 +83,7 @@ psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0016_rtx_managed_accoun
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0017_chat_group_management.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0018_file_services.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0019_chat_file_storage.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0020_case_assignees.sql
 WB_DEMO_PORT=18147 go run ./cmd/workbench
 ```
 

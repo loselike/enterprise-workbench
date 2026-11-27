@@ -92,7 +92,7 @@ request(operations, token_a2, expected=403)
 request(logins, token_b, expected=403)
 request(admin + "/roles", token_a2, expected=403)
 roles = request(admin + "/roles", token_a)
-assert [item["id"] for item in roles if item["assignable"]] == ["communication", "performanceRules", "settlement"]
+assert [item["id"] for item in roles if item["assignable"]] == ["communication", "performanceRules", "settlement", "caseAssignee"]
 assert [item["id"] for item in roles if not item["assignable"]] == ["system", "audit"]
 assert [item["code"] for item in request(admin_users + "?role=audit", token_a)["items"]] == ["E001"]
 request(admin_users + "?role=invalid", token_a, expected=400)
@@ -346,6 +346,12 @@ if "--write" in sys.argv:
     print("通过：后端角色目录、账号权限筛选、审计详情、游标分页及 CSV 导出检查")
     restored = request(target, token_a, {"enabled": True, "roles": [], "revision": disabled["revision"]}, method="PUT")
     assert restored["enabled"] and not restored["roles"]
+    case_role = {"enabled": True, "roles": ["caseAssignee"], "revision": restored["revision"]}
+    request(target, token_a2, case_role, 403, method="PUT")
+    granted_case = request(target, token_a, case_role, method="PUT")
+    assert granted_case["roles"] == ["caseAssignee"]
+    assert [item["code"] for item in request(admin_users + "?role=caseAssignee", token_a)["items"]] == ["E002"]
+    request(target, token_a, {"enabled": True, "roles": [], "revision": granted_case["revision"]}, method="PUT")
     assert request("/api/me", token_a2)["department"] == "team-a"
     request("/api/me", expected=401, extra_headers=cookie_a2)
     print("通过：浏览器会话、案件追溯、同源控制、权限更新和会话撤销")

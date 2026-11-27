@@ -16,6 +16,7 @@ import (
 
 type assignmentPerson struct {
 	Code     string `json:"code"`
+	Name     string `json:"name"`
 	Assigned int64  `json:"assigned"`
 }
 
@@ -38,11 +39,24 @@ func (s service) assignmentWorkspace(w http.ResponseWriter, req *http.Request, u
 		total += item.Total
 	}
 	pending = counts[""]
-	people := make([]assignmentPerson, 0)
-	for _, code := range caseAssignees(user.Department) {
-		people = append(people, assignmentPerson{Code: code, Assigned: counts[code]})
+	people, err := assignmentPeople(req.Context(), s.db, user.Department, false)
+	if err != nil {
+		unavailable(w, "list assignment people")
+		return
+	}
+	for i := range people {
+		people[i].Assigned = counts[people[i].Code]
 	}
 	reply(w, http.StatusOK, map[string]any{"total": total, "pending": pending, "assignedToday": today, "people": people})
+}
+
+func (s service) listAssignmentPeople(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	people, err := assignmentPeople(req.Context(), s.db, user.Department, false)
+	if err != nil {
+		unavailable(w, "list assignment candidates")
+		return
+	}
+	reply(w, http.StatusOK, people)
 }
 
 const taskPageSize = 12

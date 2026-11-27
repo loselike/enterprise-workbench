@@ -19,8 +19,8 @@ type Trace = {
 
 const recentLimit = 6;
 
-export default function CaseDetail({ id, client, department, revision, close, onAssignment }: {
-  id: string; client: Client; department: string; revision: number; close: () => void; onAssignment: () => void;
+export default function CaseDetail({ id, client, revision, close, onAssignment }: {
+  id: string; client: Client; revision: number; close: () => void; onAssignment: () => void;
 }) {
   const [result, setResult] = useState<{ trace: Trace; revision: number; retry: number }>();
   const [loadError, setLoadError] = useState('');
@@ -30,7 +30,15 @@ export default function CaseDetail({ id, client, department, revision, close, on
   const [retry, setRetry] = useState(0);
   const [showAll, setShowAll] = useState(false);
   const closeButton = useRef<HTMLButtonElement>(null);
-  const options = department === 'team-a' ? ['DEMO-AGENT-1', 'DEMO-AGENT-2'] : ['DEMO-AGENT-3', 'DEMO-AGENT-4'];
+  const [options, setOptions] = useState<{ code: string; name: string }[]>();
+  const [optionsError, setOptionsError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    client.json<{ code: string; name: string }[]>('/cases/assignment-people', { signal: controller.signal })
+      .then(rows => { if (!controller.signal.aborted) { setOptions(rows); setOptionsError(''); } })
+      .catch(cause => { if (!controller.signal.aborted) setOptionsError(errorText(cause)); });
+    return () => controller.abort();
+  }, [client, revision, retry]);
   const route = '/cases/' + encodeURIComponent(id);
   const trace = result?.trace;
   const refreshing = result?.revision !== revision || result.retry !== retry;
@@ -58,6 +66,7 @@ export default function CaseDetail({ id, client, department, revision, close, on
     event.preventDefault();
     const form = event.currentTarget;
     const assignee = new FormData(form).get('assignee');
+    if (typeof assignee !== 'string' || !assignee) return;
     setBusy(true);
     setDone(false);
     setActionError('');
@@ -74,6 +83,8 @@ export default function CaseDetail({ id, client, department, revision, close, on
   }
 
   const currentAssignee = trace?.case.currentAssignee;
+  const assigneeLabel = currentAssignee && options?.find(person => person.code === currentAssignee)?.name;
+  const canAssign = options?.some(person => person.code !== currentAssignee) ?? false;
   const records = trace?.assignments ?? [];
   const visibleRecords = showAll ? records : records.slice(0, recentLimit);
 
@@ -104,15 +115,18 @@ export default function CaseDetail({ id, client, department, revision, close, on
         <section aria-labelledby="case-ownership-title" className="case-detail-section">
           <h3 id="case-ownership-title">当前归属</h3>
           <dl className="facts">
-            <div><dt>当前处理人</dt><dd aria-live="polite">{currentAssignee || '未分配'}</dd></div>
+            <div><dt>当前处理人</dt><dd aria-live="polite">{assigneeLabel || currentAssignee || '未分配'}</dd></div>
             <div><dt>最近分案</dt><dd>{records[0] ? <time dateTime={records[0].assignedAt}>{displayTime(records[0].assignedAt)}</time> : '—'}</dd></div>
           </dl>
+          {optionsError && <Notice>{optionsError}</Notice>}
           <form className="assignment-form" aria-label="手工分案" onSubmit={submit}>
-            <select name="assignee" aria-label="手工分案人员" required defaultValue="" disabled={busy || refreshing || !!loadError}>
-              <option value="" disabled>选择本部门员工</option>
-              {options.map(agent => <option key={agent} disabled={currentAssignee === agent}>{agent}</option>)}
+            <select name="assignee" aria-label="手工分案人员" required defaultValue="" disabled={busy || refreshing || !!loadError || !canAssign}>
+              <option value="" disabled>{!options ? '读取可接案员工…' : canAssign ? '选择本部门员工' : '暂无其他可接案员工'}</option>
+              {options?.map(person => <option key={person.code} value={person.code} disabled={currentAssignee === person.code}>
+                {person.name === person.code ? person.code : person.name + ' · ' + person.code}
+              </option>)}
             </select>
-            <button className="button primary" disabled={busy || refreshing || !!loadError}>{busy ? '分案中…' : '确认分案'}</button>
+            <button className="button primary" disabled={busy || refreshing || !!loadError || !canAssign}>{busy ? '分案中…' : '确认分案'}</button>
           </form>
           {actionError && <Notice>{actionError}</Notice>}
           {done && <Notice tone="success">分案已保存。</Notice>}

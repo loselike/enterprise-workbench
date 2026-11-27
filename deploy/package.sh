@@ -40,4 +40,5 @@ cp migrations/0016_rtx_managed_accounts.sql "$stage/init/18-rtx-managed-accounts
 cp migrations/0017_chat_group_management.sql "$stage/init/19-chat-group-management.sql"
 cp migrations/0018_file_services.sql "$stage/init/20-file-services-schema.sql"
 cp migrations/0019_chat_file_storage.sql "$stage/init/21-chat-file-storage-schema.sql"
+cp migrations/0020_case_assignees.sql "$stage/init/22-case-assignees-schema.sql"
 COPYFILE_DISABLE=1 tar -czf "$output" -C "$stage" .

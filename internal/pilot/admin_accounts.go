@@ -61,6 +61,9 @@ func accountView(row store.ListManagedAccountsRow, actor store.AccountAccessRow)
 	if row.PerformanceSettlementAdmin {
 		roles = append(roles, "settlement")
 	}
+	if row.CaseAssignee {
+		roles = append(roles, "caseAssignee")
+	}
 	facts := accountTargetPolicy(actor, row.Code, row.SystemAdmin)
 	return managedAccount{
 		Code: row.Code, Name: row.Name, Department: row.Department, Login: row.Login, NeedsCredentials: row.NeedsCredentials,
@@ -242,7 +245,7 @@ func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, us
 		}
 		if err := q.UpdateManagedAccount(ctx, store.UpdateManagedAccountParams{
 			Department: target.Department, Code: code, Enabled: after.Enabled,
-			Communication: roles["communication"], PerformanceRules: roles["performanceRules"], Settlement: roles["settlement"],
+			Communication: roles["communication"], PerformanceRules: roles["performanceRules"], Settlement: roles["settlement"], CaseAssignee: roles["caseAssignee"],
 		}); err != nil {
 			return err
 		}

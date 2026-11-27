@@ -21,6 +21,7 @@ import (
 const assignmentLimit = 50
 
 var (
+	errInvalidAssignee     = errors.New("assignee unavailable")
 	errUnchanged           = errors.New("ownership unchanged")
 	errCaseAlreadyAssigned = errors.New("case no longer pending")
 	errAssignmentReplay    = errors.New("assignment request differs from original")
@@ -37,7 +38,7 @@ type assignmentInput struct {
 	RequestID string           `json:"requestId,omitempty"`
 }
 
-func caseAssignees(department string) []string {
+func demoCaseAssignees(department string) []string {
 	switch department {
 	case "team-a":
 		return []string{"DEMO-AGENT-1", "DEMO-AGENT-2"}
@@ -48,14 +49,38 @@ func caseAssignees(department string) []string {
 	}
 }
 
-func validAssignment(input assignmentInput, department string) bool {
+func assignmentPeople(ctx context.Context, db policyReader, department string, lock bool) ([]assignmentPerson, error) {
+	if !formalIdentity(ctx) {
+		people := []assignmentPerson{}
+		for _, code := range demoCaseAssignees(department) {
+			people = append(people, assignmentPerson{Code: code, Name: code})
+		}
+		return people, nil
+	}
+	query := `SELECT p.code,p.name,0::bigint FROM pilot_directory_person p
+		JOIN workbench_password w ON w.account_code=p.code
+		WHERE p.department=$1 AND p.account_enabled AND p.case_assignee ORDER BY p.code`
+	if lock {
+		query += " FOR SHARE OF p"
+	}
+	rows, err := db.Query(ctx, query, department)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[assignmentPerson])
+}
+
+func knownAssignee(people []assignmentPerson, code string) bool {
+	return slices.ContainsFunc(people, func(person assignmentPerson) bool { return person.Code == code })
+}
+
+func validAssignment(input assignmentInput) bool {
 	if len(input.Items) == 0 || len(input.Items) > assignmentLimit || (input.Mode != "batch" && input.Mode != "roster") {
 		return false
 	}
-	allowed := caseAssignees(department)
 	seen := make(map[string]bool, len(input.Items))
 	for _, item := range input.Items {
-		if item.CaseID == "" || len(item.CaseID) > 96 || seen[item.CaseID] || !slices.Contains(allowed, item.Assignee) ||
+		if item.CaseID == "" || len(item.CaseID) > 96 || seen[item.CaseID] || (item.Assignee == "" || len(item.Assignee) > 160) ||
 			(input.Mode == "batch" && item.Assignee != input.Items[0].Assignee) {
 			return false
 		}
@@ -71,8 +96,8 @@ func (s service) assign(w http.ResponseWriter, req *http.Request, user cases.Ide
 	if !readJSON(w, req, &input) {
 		return
 	}
-	if !slices.Contains(caseAssignees(user.Department), input.Assignee) {
-		failure(w, http.StatusBadRequest, "请选择本部门的演示人员")
+	if input.Assignee == "" || len(input.Assignee) > 160 {
+		failure(w, http.StatusBadRequest, "请选择本部门可接案员工")
 		return
 	}
 	taskID := "PILOT-TASK-" + newUUID().String()
@@ -87,7 +112,7 @@ func (s service) submitAssignmentBatch(w http.ResponseWriter, req *http.Request,
 		return
 	}
 	var requestID pgtype.UUID
-	if !validAssignment(input, user.Department) || requestID.Scan(input.RequestID) != nil || !requestID.Valid {
+	if !validAssignment(input) || requestID.Scan(input.RequestID) != nil || !requestID.Valid {
 		failure(w, http.StatusBadRequest, "请选择 1 至 50 条不重复的案件及本部门员工")
 		return
 	}
@@ -128,6 +153,15 @@ func (s service) saveAssignments(ctx context.Context, user cases.Identity, taskI
 			}
 			return nil
 		}
+		people, err := assignmentPeople(ctx, tx, user.Department, true)
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			if !knownAssignee(people, item.Assignee) {
+				return errInvalidAssignee
+			}
+		}
 		locked, err := q.LockAssignmentCases(ctx, store.LockAssignmentCasesParams{ScopeKey: user.Department, Ids: ids})
 		if err != nil {
 			return err
@@ -165,6 +199,8 @@ func respondAssignment(w http.ResponseWriter, taskID string, total int, err erro
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		failure(w, http.StatusNotFound, "案件不存在或不在当前部门范围")
+	case errors.Is(err, errInvalidAssignee):
+		failure(w, http.StatusBadRequest, "请选择本部门已启用且获准接案的员工")
 	case errors.Is(err, errUnchanged):
 		failure(w, http.StatusConflict, "案件已分配给此人")
 	case errors.Is(err, errCaseAlreadyAssigned):

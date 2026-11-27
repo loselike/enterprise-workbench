@@ -260,7 +260,7 @@ function App() {
         </Suspense>
         {caseDestination && <div hidden={module !== 'cases'}>
           <Suspense fallback={<Empty loading>正在加载案件管理…</Empty>}>
-            <Casework client={client} department={identity.department} location={caseDestination} active={module === 'cases'}
+            <Casework client={client} location={caseDestination} active={module === 'cases'}
               navigate={navigate} />
           </Suspense>
         </div>}

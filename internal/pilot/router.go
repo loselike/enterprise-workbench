@@ -157,6 +157,7 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Get("/api/cases/workspace/options", authDepartment(s.caseWorkspaceOptions))
 	r.Post("/api/cases/{caseID}/assignments", authDepartment(s.assign))
 	r.Get("/api/cases/assignment-workspace", authDepartment(s.assignmentWorkspace))
+	r.Get("/api/cases/assignment-people", authDepartment(s.listAssignmentPeople))
 	r.Get("/api/cases/assignment-tasks", authDepartment(s.listAssignmentTasks))
 	r.Get("/api/cases/assignment-tasks/{taskID}", authDepartment(s.assignmentTaskDetail))
 	r.Post("/api/cases/assignment-tasks", authDepartment(s.submitAssignmentBatch))
