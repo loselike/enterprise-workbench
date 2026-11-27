@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/csv"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"path"
@@ -27,11 +28,13 @@ type importSheet struct {
 	headers     []string
 	rows        []sourceImportRow
 	headersOnly bool
+	maxRows     int
+	date1904    bool
 }
 
 func (sheet *importSheet) add(line int32, columns []string) error {
 	if len(columns) > 200 {
-		return errors.New("导入文件最多支持 100 条数据和 200 列")
+		return errors.New("导入文件最多支持 200 列")
 	}
 	if line == 1 {
 		for _, header := range columns {
@@ -42,10 +45,14 @@ func (sheet *importSheet) add(line int32, columns []string) error {
 		sheet.headers = columns
 		return nil
 	}
+	maxRows := sheet.maxRows
+	if maxRows == 0 {
+		maxRows = importMaxRows
+	}
 	for _, cell := range columns {
 		if strings.TrimSpace(cell) != "" {
-			if len(sheet.rows) >= importMaxRows {
-				return errors.New("导入文件最多支持 100 条数据")
+			if len(sheet.rows) >= maxRows {
+				return fmt.Errorf("导入文件最多支持 %d 条数据", maxRows)
 			}
 			sheet.rows = append(sheet.rows, sourceImportRow{line, columns})
 			break
@@ -77,12 +84,21 @@ func readImportCSV(data []byte, sheet *importSheet) error {
 }
 
 func readImportXLSX(data []byte, sheet *importSheet) error {
+	return readImportWorkbook(data, sheet, excelize.Options{
+		UnzipSizeLimit: 8 << 20, UnzipXMLSizeLimit: 1 << 20, RawCellValue: true,
+	})
+}
+
+func readImportWorkbook(data []byte, sheet *importSheet, options excelize.Options) error {
 	book, err := excelize.OpenReader(bytes.NewReader(data),
-		excelize.Options{UnzipSizeLimit: 8 << 20, UnzipXMLSizeLimit: 1 << 20, RawCellValue: true})
+		options)
 	if err != nil {
 		return errors.New("无法读取 XLSX，请检查文件格式")
 	}
 	defer book.Close()
+	if props, err := book.GetWorkbookProps(); err == nil && props.Date1904 != nil {
+		sheet.date1904 = *props.Date1904
+	}
 	sheets := book.GetSheetList()
 	if len(sheets) != 1 {
 		return errors.New("请上传只有一个工作表的 XLSX")

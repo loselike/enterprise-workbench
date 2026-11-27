@@ -1,6 +1,6 @@
 export type Module = 'messages' | 'files' | 'cases' | 'performance';
 export type WorkbenchView = 'files-upload' | 'cases-import' | 'cases-unassigned' | 'cases-batches' | 'cases-assignment'
-  | 'performance-commission' | 'performance-history';
+  | 'performance-commission' | 'performance-history' | 'performance-assignments' | 'performance-repayments';
 export type Destination = { module: Module | 'home'; item?: string; view?: WorkbenchView; month?: string; caseBatch?: string; chatThread?: string };
 export type AppDestination = Omit<Destination, 'module'> & { module: Destination['module'] | 'admin' };
 
@@ -16,6 +16,8 @@ const routes: Readonly<Record<string, AppDestination>> = {
   performance: { module: 'performance' },
   'performance/commission': { module: 'performance', view: 'performance-commission' },
   'performance/history': { module: 'performance', view: 'performance-history' },
+  'performance/assignments': { module: 'performance', view: 'performance-assignments' },
+  'performance/repayments': { module: 'performance', view: 'performance-repayments' },
   admin: { module: 'admin' },
 };
 

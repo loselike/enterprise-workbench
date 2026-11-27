@@ -8,6 +8,7 @@ import { collator, Empty, Notice, PageControls, SearchInput, SortHeading, Tabs, 
 const PerformanceRules = lazy(() => import('./modules/performance/rules'));
 const PerformanceImport = lazy(() => import('./modules/performance/import-snapshot'));
 const CommissionSettlement = lazy(() => import('./modules/performance/settlement'));
+const LegacyImports = lazy(() => import('./modules/performance/cpms-import'));
 
 type Totals = { principalCents: number; recoveredCents: number; commissionCents: number };
 type Row = Totals & { agent: string; recoveryBps: number; weightScore: number };
@@ -17,8 +18,15 @@ const percentage = (bps: number) => (bps / 100).toFixed(2) + '%';
 const tabs = [
   { id: 'overview', text: '业绩总览' }, { id: 'ratio', text: '业务员比例' },
   { id: 'commission', text: '佣金表' }, { id: 'rules', text: '规则配置' }, { id: 'settlement', text: '佣金结算' }, { id: 'history', text: '导入历史' },
+  { id: 'assignment', text: '委案导入' }, { id: 'repayment', text: '还款导入' },
 ] as const;
 type Tab = typeof tabs[number]['id'];
+const initialTabs: Partial<Record<WorkbenchView, Tab>> = {
+  'performance-commission': 'commission',
+  'performance-history': 'history',
+  'performance-assignments': 'assignment',
+  'performance-repayments': 'repayment',
+};
 
 function csvCell(value: string | number) {
   if (typeof value === 'number') return String(value);
@@ -42,7 +50,7 @@ type DepartmentOptions = { items: Department[]; current: string };
 export default function Performance({ client, department, canSelectDepartment, initialView, initialMonth }: {
   client: Client; department: string; canSelectDepartment: boolean; initialView?: WorkbenchView; initialMonth?: string;
 }) {
-  const [tab, setTab] = useState<Tab>(initialView === 'performance-commission' ? 'commission' : initialView === 'performance-history' ? 'history' : 'overview');
+  const [tab, setTab] = useState<Tab>((initialView && initialTabs[initialView]) || 'overview');
   const [month, setMonth] = useState(() => initialMonth ?? defaultPerformanceMonth());
   const [scope, setScope] = useState('');
   const [options, setOptions] = useState<DepartmentOptions>();
@@ -100,7 +108,8 @@ function PerformanceWorkspace({ client, department, month, setMonth, tab, setTab
   const overview = tab === 'overview';
   const rules = tab === 'rules';
   const settlement = tab === 'settlement';
-  const report = !overview && !rules && !settlement;
+  const cpmsImport = tab === 'assignment' || tab === 'repayment';
+  const report = !overview && !rules && !settlement && !cpmsImport;
   const commission = tab === 'commission';
   const rows = (result?.rows ?? []).filter(row => row.agent.toLowerCase().includes(agent.trim().toLowerCase()));
 
@@ -157,7 +166,9 @@ function PerformanceWorkspace({ client, department, month, setMonth, tab, setTab
         resetResults(); setDetailAgent(''); setPage(1);
       }
     }} /></div>
-    {overview ? <PerformanceOverview client={client} department={department} month={month} sort={sort} agent={overviewAgent}
+    {cpmsImport ? <Suspense fallback={<Empty loading>正在打开明细导入…</Empty>}>
+      <LegacyImports key={tab} kind={tab} client={client} department={department} />
+    </Suspense> : overview ? <PerformanceOverview client={client} department={department} month={month} sort={sort} agent={overviewAgent}
       onMonth={updateMonth} onSort={updateSort} onAgent={setOverviewAgent} openDetails={openDetails} /> : rules ? <Suspense fallback={<Empty loading>正在打开规则配置…</Empty>}>
       <PerformanceRules client={client} department={department} />
     </Suspense> : settlement ? <Suspense fallback={<Empty loading>正在打开佣金结算…</Empty>}>

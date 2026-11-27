@@ -1,0 +1,16 @@
+.cpms-drop {
+  padding: var(--pane-inset, 12px);
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+}
+
+.cpms-detail-table th,
+.cpms-detail-table td {
+  white-space: nowrap;
+}
+
+.cpms-detail-table td:nth-last-child(2) {
+  max-width: 30rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
