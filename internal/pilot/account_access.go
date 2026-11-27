@@ -36,11 +36,12 @@ func rejectSignIn(w http.ResponseWriter) {
 func (s service) replyIdentity(w http.ResponseWriter, user cases.Identity, account store.AccountAccessRow, mustChangePassword bool) {
 	reply(w, http.StatusOK, struct {
 		cases.Identity
-		SystemAdmin        bool `json:"systemAdmin"`
-		AuditReader        bool `json:"auditReader"`
-		Formal             bool `json:"formal"`
-		MustChangePassword bool `json:"mustChangePassword"`
-	}{user, account.SystemAdmin, account.AuditReader, s.formal != nil, mustChangePassword})
+		SystemAdmin                    bool `json:"systemAdmin"`
+		AuditReader                    bool `json:"auditReader"`
+		Formal                         bool `json:"formal"`
+		MustChangePassword             bool `json:"mustChangePassword"`
+		CanSelectPerformanceDepartment bool `json:"canSelectPerformanceDepartment"`
+	}{user, account.SystemAdmin, account.AuditReader, s.formal != nil, mustChangePassword, s.performanceAdministrator(account)})
 }
 
 func accountPolicy(account store.AccountAccessRow) authorization.Account {

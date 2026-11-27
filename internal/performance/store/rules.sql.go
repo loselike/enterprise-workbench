@@ -11,25 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const canManagePerformanceRules = `-- name: CanManagePerformanceRules :one
-SELECT EXISTS (
-    SELECT 1 FROM pilot_directory_person
-    WHERE department = $1 AND name = $2 AND account_enabled AND performance_rule_admin
-)::boolean
-`
-
-type CanManagePerformanceRulesParams struct {
-	Department string
-	Actor      string
-}
-
-func (q *Queries) CanManagePerformanceRules(ctx context.Context, arg CanManagePerformanceRulesParams) (bool, error) {
-	row := q.db.QueryRow(ctx, canManagePerformanceRules, arg.Department, arg.Actor)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const createRuleDraft = `-- name: CreateRuleDraft :exec
 INSERT INTO performance_rule_version (rule_id, version, effective_on, enabled, settings, saved_by)
 VALUES ($1,$2,$3,$4,$5,$6)

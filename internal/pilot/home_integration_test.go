@@ -17,7 +17,7 @@ import (
 	"workbench.local/workbench/internal/cases"
 )
 
-func TestFormalHomepageAssignmentsAndAnnouncementRights(t *testing.T) {
+func TestFormalHomepageAndAdministratorPerformance(t *testing.T) {
 	dsn := os.Getenv("WB_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("requires migrated synthetic PostgreSQL database")
@@ -37,6 +37,11 @@ func TestFormalHomepageAssignmentsAndAnnouncementRights(t *testing.T) {
 		}
 	}
 	defer func() {
+		exec("DELETE FROM performance_settlement_adjustment WHERE settlement_id IN (SELECT id FROM performance_settlement WHERE department=$1)", other)
+		exec("DELETE FROM performance_settlement_line WHERE settlement_id IN (SELECT id FROM performance_settlement WHERE department=$1)", other)
+		exec("DELETE FROM performance_settlement WHERE department=$1", other)
+		exec("DELETE FROM pilot_performance_row WHERE department=$1", other)
+		exec("DELETE FROM workbench_performance_snapshot WHERE department=$1", other)
 		exec("DELETE FROM collection_case WHERE batch_id='formal-home-fixture'")
 		exec("DELETE FROM import_batch WHERE id='formal-home-fixture'")
 		exec("DELETE FROM workbench_announcement WHERE publisher_code='home-test-owner'")
@@ -65,7 +70,7 @@ func TestFormalHomepageAssignmentsAndAnnouncementRights(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The announcement publisher and Tencent import reviewer are intentionally different identities.
-	app := newRouter(service{db: db, formal: config, announcementPublisherCode: "home-test-owner", rtxReviewerCode: "home-test-peer"},
+	app := newRouter(service{db: db, formal: config, announcementPublisherCode: "home-test-owner", rtxReviewerCode: "home-test-peer", superAdminCode: "home-test-owner"},
 		cases.DemoAccess{}, fstest.MapFS{})
 	session := func(name, department string) string {
 		t.Helper()
@@ -79,10 +84,13 @@ func TestFormalHomepageAssignmentsAndAnnouncementRights(t *testing.T) {
 	owner := session("公告测试管理员", dept)
 	peer := session("同部门管理员", dept)
 	outsider := session("外部门员工", other)
-	request := func(method, path, user, body string, status int) *httptest.ResponseRecorder {
+	request := func(method, path, user, body string, status int, digest ...string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, origin+path, strings.NewReader(body))
 		req.Header.Set("Origin", origin)
+		if len(digest) > 0 {
+			req.Header.Set("X-Import-Preview", digest[0])
+		}
 		req.AddCookie(&http.Cookie{Name: formalSessionCookie, Value: user})
 		response := httptest.NewRecorder()
 		app.ServeHTTP(response, req)
@@ -125,4 +133,67 @@ func TestFormalHomepageAssignmentsAndAnnouncementRights(t *testing.T) {
 	if !strings.Contains(peerPage.Body.String(), `"read":false`) || !strings.Contains(outsiderPage.Body.String(), `"read":true`) {
 		t.Fatal("announcement receipt should be per employee")
 	}
+	const perf = "/api/performance"
+	ownIdentity := request(http.MethodGet, "/api/me", owner, "", 200)
+	peerIdentity := request(http.MethodGet, "/api/me", peer, "", 200)
+	if !strings.Contains(ownIdentity.Body.String(), `"canSelectPerformanceDepartment":true`) ||
+		!strings.Contains(peerIdentity.Body.String(), `"canSelectPerformanceDepartment":false`) {
+		t.Fatal("performance scope capability should only be available to the configured system administrator")
+	}
+	if result := request(http.MethodGet, perf+"/departments", owner, "", 200); !strings.Contains(result.Body.String(), other) {
+		t.Fatal("requested performance department not available")
+	}
+	request(http.MethodGet, perf+"/departments", peer, "", 403)
+	request(http.MethodGet, perf+"/settlements?month=2094-10", peer, "", 403)
+	request(http.MethodGet, perf+"/settlements?month=2094-10", owner, "", 200)
+	request(http.MethodGet, perf+"/settlements?month=2094-10&department=missing", owner, "", 404)
+	request(http.MethodGet, perf+"/settlements?month=2094-10&department="+other+"&department="+dept, owner, "", 400)
+	request(http.MethodGet, perf+"/overview?month=2094-10&sort=recovery&department="+other, peer, "", 403)
+	scope := "department=" + other
+	rules := request(http.MethodGet, perf+"/rules?kind=weight&"+scope, owner, "", 200)
+	if !strings.Contains(rules.Body.String(), `"canManage":true`) {
+		t.Fatal("configured administrator should manage the selected department's rules")
+	}
+	access := request(http.MethodGet, perf+"/import-access?"+scope, owner, "", 200)
+	if !strings.Contains(access.Body.String(), `"canImport":true`) {
+		t.Fatal("configured administrator should manage the selected department's imports")
+	}
+	template := request(http.MethodGet, perf+"/import-template?"+scope, owner, "", 200)
+	csv := template.Body.String() + "home-test-other,900.00,80.00,8.89,88,42.00\n"
+	importQuery := "?month=2094-10&name=test.csv&" + scope
+	checked := request(http.MethodPost, perf+"/import-preview"+importQuery, owner, csv, 200)
+	var preview snapshotPreview
+	if err := json.Unmarshal(checked.Body.Bytes(), &preview); err != nil || preview.RecoveredCents != 8000 {
+		t.Fatal("unexpected scoped import preview", err)
+	}
+	request(http.MethodPost, perf+"/import-commit"+importQuery, peer, csv, 403, preview.Digest)
+	request(http.MethodPost, perf+"/import-commit"+importQuery, owner, csv, 201, preview.Digest)
+	batch := request(http.MethodPost, perf+"/settlements?"+scope, owner, `{"month":"2094-10"}`, 201)
+	var change settlementChange
+	if err := json.Unmarshal(batch.Body.Bytes(), &change); err != nil || change.ID == "" {
+		t.Fatal("missing settlement creation result", err)
+	}
+	lock := perf + "/settlements/" + change.ID + "/lock"
+	request(http.MethodPost, lock, owner, `{"revision":1}`, 404)
+	request(http.MethodPost, lock+"?"+scope, peer, `{"revision":1}`, 403)
+	request(http.MethodPost, lock+"?"+scope, owner, `{"revision":1}`, 200)
+	payroll := request(http.MethodGet, perf+"/settlements/payroll?month=2094-10&"+scope, owner, "", 200)
+	if !bytes.HasPrefix(payroll.Body.Bytes(), []byte("PK")) {
+		t.Fatal("expected an XLSX export")
+	}
+
+	var audited bool
+	err = db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pilot_audit WHERE department=$1
+		AND action='performance_payroll_exported' AND actor='公告测试管理员')`, other).Scan(&audited)
+	if err != nil || !audited {
+		t.Fatal("expected selected department and signed-in operator in payroll audit", err)
+	}
+
+	exec("UPDATE pilot_directory_person SET performance_settlement_admin=true WHERE code='home-test-other'")
+	request(http.MethodGet, perf+"/settlements?month=2094-10", outsider, "", 200)
+	request(http.MethodGet, perf+"/settlements?month=2094-10&department="+dept, outsider, "", 403)
+	exec("UPDATE pilot_directory_person SET system_admin=false WHERE code='home-test-owner'")
+	request(http.MethodGet, perf+"/departments", owner, "", 403)
+	request(http.MethodGet, perf+"/settlements?month=2094-10&"+scope, owner, "", 403)
+
 }

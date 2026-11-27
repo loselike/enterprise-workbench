@@ -1,9 +1,3 @@
--- name: CanManageSettlements :one
-SELECT EXISTS (
-    SELECT 1 FROM pilot_directory_person
-    WHERE department = sqlc.arg(department) AND name = sqlc.arg(actor) AND account_enabled AND performance_settlement_admin
-)::boolean;
-
 -- name: SettlementForMonth :one
 SELECT * FROM performance_settlement WHERE department = sqlc.arg(department) AND data_month = sqlc.arg(data_month)::date;
 

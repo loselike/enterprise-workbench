@@ -44,25 +44,26 @@ func allowed(action string, facts any) bool {
 type AccountAction string
 
 const (
-	ManageAccounts         AccountAction = "account:manage"
-	PublishAnnouncement    AccountAction = "company:publish_announcement"
-	ReadRoleCatalog        AccountAction = "account:roles"
-	ReadAudit              AccountAction = "account:audit"
-	ReviewRTX              AccountAction = "account:rtx_review"
-	EditAccount            AccountAction = "account:edit_target"
-	GrantCrossDepartment   AccountAction = "account:grant_cross_department"
-	AccessDepartment       AccountAction = "department:access"
-	ManageCommunication    AccountAction = "communication:manage"
-	InspectChatAccess      AccountAction = "communication:inspect_access"
-	ManagePerformanceRules AccountAction = "performance:manage_rules"
-	ManageSettlements      AccountAction = "performance:manage_settlements"
+	ManageAccounts              AccountAction = "account:manage"
+	PublishAnnouncement         AccountAction = "company:publish_announcement"
+	ReadRoleCatalog             AccountAction = "account:roles"
+	ReadAudit                   AccountAction = "account:audit"
+	ReviewRTX                   AccountAction = "account:rtx_review"
+	EditAccount                 AccountAction = "account:edit_target"
+	GrantCrossDepartment        AccountAction = "account:grant_cross_department"
+	AccessDepartment            AccountAction = "department:access"
+	ManageCommunication         AccountAction = "communication:manage"
+	InspectChatAccess           AccountAction = "communication:inspect_access"
+	ManagePerformanceRules      AccountAction = "performance:manage_rules"
+	SelectPerformanceDepartment AccountAction = "performance:select_department"
+	ManageSettlements           AccountAction = "performance:manage_settlements"
 )
 
 type Account struct {
 	Department, TargetDepartment                      string
 	Enabled, SystemAdmin, AuditReader                 bool
 	Formal, ConfiguredReviewer, AnnouncementPublisher bool
-	TargetSystemAdmin, SameAccount                    bool
+	SuperAdmin, TargetSystemAdmin, SameAccount        bool
 	CommunicationAdmin, RuleAdmin, SettlementAdmin    bool
 }
 

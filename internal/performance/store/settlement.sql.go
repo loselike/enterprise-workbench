@@ -37,25 +37,6 @@ func (q *Queries) AddSettlementAdjustment(ctx context.Context, arg AddSettlement
 	return id, err
 }
 
-const canManageSettlements = `-- name: CanManageSettlements :one
-SELECT EXISTS (
-    SELECT 1 FROM pilot_directory_person
-    WHERE department = $1 AND name = $2 AND account_enabled AND performance_settlement_admin
-)::boolean
-`
-
-type CanManageSettlementsParams struct {
-	Department string
-	Actor      string
-}
-
-func (q *Queries) CanManageSettlements(ctx context.Context, arg CanManageSettlementsParams) (bool, error) {
-	row := q.db.QueryRow(ctx, canManageSettlements, arg.Department, arg.Actor)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const finalizeSettlement = `-- name: FinalizeSettlement :exec
 UPDATE performance_settlement SET locked_at = clock_timestamp(), locked_by = $1::text, revision = revision + 1
 WHERE id = $2

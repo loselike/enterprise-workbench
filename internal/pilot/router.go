@@ -20,6 +20,7 @@ type service struct {
 	formal                    *formalAuth
 	rtxReviewerCode           string
 	announcementPublisherCode string
+	superAdminCode            string
 	chatDelivery              *openim.Bridge
 	filesConfig               FileServices
 }
@@ -30,12 +31,18 @@ func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS, delivery *o
 	return newRouter(service{db: db, chatDelivery: delivery, filesConfig: firstFileServices(files)}, access, web)
 }
 
-func NewFormalRouter(db *pgxpool.Pool, web fs.FS, origin string, key []byte, rtxReviewerCode, announcementPublisherCode string, delivery *openim.Bridge, files ...FileServices) (http.Handler, error) {
+type FormalAdminSettings struct {
+	RTXReviewerCode           string
+	AnnouncementPublisherCode string
+	SuperAdminCode            string
+}
+
+func NewFormalRouter(db *pgxpool.Pool, web fs.FS, origin string, key []byte, admins FormalAdminSettings, delivery *openim.Bridge, files ...FileServices) (http.Handler, error) {
 	formal, err := newFormalAuth(origin, key)
 	if err != nil {
 		return nil, err
 	}
-	return newRouter(service{db: db, formal: formal, rtxReviewerCode: rtxReviewerCode, announcementPublisherCode: announcementPublisherCode, chatDelivery: delivery, filesConfig: firstFileServices(files)}, cases.DemoAccess{}, web), nil
+	return newRouter(service{db: db, formal: formal, rtxReviewerCode: admins.RTXReviewerCode, announcementPublisherCode: admins.AnnouncementPublisherCode, superAdminCode: admins.SuperAdminCode, chatDelivery: delivery, filesConfig: firstFileServices(files)}, cases.DemoAccess{}, web), nil
 }
 
 func firstFileServices(files []FileServices) FileServices {
@@ -181,23 +188,25 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Get("/api/cases/import-center/jobs/{jobID}", authDepartment(s.importJobDetail))
 	r.Post("/api/cases/import-center/jobs/{jobID}/commit", authDepartment(s.commitImportJob))
 	r.Post("/api/cases/import-center/jobs/{jobID}/retry", authDepartment(s.retryImportRows))
-	r.Get("/api/performance", authDepartment(s.performance))
-	r.Get("/api/performance/import-access", authDepartment(s.performanceImportAccess))
-	r.Get("/api/performance/import-template", authDepartment(s.performanceImportTemplate))
-	r.Post("/api/performance/import-preview", authDepartment(s.previewPerformanceSnapshot))
-	r.Post("/api/performance/import-commit", authDepartment(s.commitPerformanceSnapshot))
-	r.Get("/api/performance/overview", authDepartment(s.performanceOverview))
-	r.Get("/api/performance/rules", authDepartment(s.listPerformanceRules))
-	r.Get("/api/performance/rules/{ruleID}", authDepartment(s.performanceRuleDetail))
-	r.Post("/api/performance/rules", authDepartment(s.createPerformanceRule))
-	r.Put("/api/performance/rules/{ruleID}/draft", authDepartment(s.savePerformanceRuleDraft))
-	r.Post("/api/performance/rules/{ruleID}/publish", authDepartment(s.publishPerformanceRule))
-	r.Get("/api/performance/settlements", authDepartment(s.settlementWorkspace))
-	r.Post("/api/performance/settlements", authDepartment(s.createSettlement))
-	r.Get("/api/performance/settlements/payroll", authDepartment(s.exportSettlementPayroll))
-	r.Get("/api/performance/settlements/{settlementID}/adjustments", authDepartment(s.settlementAdjustmentHistory))
-	r.Post("/api/performance/settlements/{settlementID}/adjustments", authDepartment(s.addSettlementAdjustment))
-	r.Post("/api/performance/settlements/{settlementID}/lock", authDepartment(s.lockSettlement))
+	authPerformance := func(handler action) http.HandlerFunc { return authDepartment(s.performanceScope(handler)) }
+	r.Get("/api/performance/departments", authDepartment(s.listPerformanceDepartments))
+	r.Get("/api/performance", authPerformance(s.performance))
+	r.Get("/api/performance/import-access", authPerformance(s.performanceImportAccess))
+	r.Get("/api/performance/import-template", authPerformance(s.performanceImportTemplate))
+	r.Post("/api/performance/import-preview", authPerformance(s.previewPerformanceSnapshot))
+	r.Post("/api/performance/import-commit", authPerformance(s.commitPerformanceSnapshot))
+	r.Get("/api/performance/overview", authPerformance(s.performanceOverview))
+	r.Get("/api/performance/rules", authPerformance(s.listPerformanceRules))
+	r.Get("/api/performance/rules/{ruleID}", authPerformance(s.performanceRuleDetail))
+	r.Post("/api/performance/rules", authPerformance(s.createPerformanceRule))
+	r.Put("/api/performance/rules/{ruleID}/draft", authPerformance(s.savePerformanceRuleDraft))
+	r.Post("/api/performance/rules/{ruleID}/publish", authPerformance(s.publishPerformanceRule))
+	r.Get("/api/performance/settlements", authPerformance(s.settlementWorkspace))
+	r.Post("/api/performance/settlements", authPerformance(s.createSettlement))
+	r.Get("/api/performance/settlements/payroll", authPerformance(s.exportSettlementPayroll))
+	r.Get("/api/performance/settlements/{settlementID}/adjustments", authPerformance(s.settlementAdjustmentHistory))
+	r.Post("/api/performance/settlements/{settlementID}/adjustments", authPerformance(s.addSettlementAdjustment))
+	r.Post("/api/performance/settlements/{settlementID}/lock", authPerformance(s.lockSettlement))
 
 	static := http.FileServer(http.FS(web))
 	r.Get("/", static.ServeHTTP)

@@ -47,7 +47,7 @@ type snapshotPreview struct {
 }
 
 func (s service) performanceImportAccess(w http.ResponseWriter, req *http.Request, user cases.Identity) {
-	err := requireSettlementAccess(req.Context(), store.New(s.db), user)
+	err := requireSettlementAccess(req.Context(), store.New(s.db), user, false)
 	var business settlementError
 	if err != nil && !errors.As(err, &business) {
 		settlementFailure(w, err, "check performance import access")
@@ -57,7 +57,7 @@ func (s service) performanceImportAccess(w http.ResponseWriter, req *http.Reques
 }
 
 func (s service) performanceImportTemplate(w http.ResponseWriter, req *http.Request, user cases.Identity) {
-	if err := requireSettlementAccess(req.Context(), store.New(s.db), user); err != nil {
+	if err := requireSettlementAccess(req.Context(), store.New(s.db), user, false); err != nil {
 		settlementFailure(w, err, "download performance import template")
 		return
 	}
@@ -171,7 +171,7 @@ func parseSnapshot(raw []byte) (snapshotPreview, error) {
 }
 
 func (s service) readSnapshot(w http.ResponseWriter, req *http.Request, user cases.Identity) (pgtype.Date, string, snapshotPreview, error) {
-	if err := requireSettlementAccess(req.Context(), store.New(s.db), user); err != nil {
+	if err := requireSettlementAccess(req.Context(), store.New(s.db), user, false); err != nil {
 		return pgtype.Date{}, "", snapshotPreview{}, err
 	}
 	query := req.URL.Query()
@@ -279,17 +279,10 @@ func (s service) commitPerformanceSnapshot(w http.ResponseWriter, req *http.Requ
 	var duplicate bool
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		q := store.New(tx)
-		if err := q.LockPerformanceMonth(ctx, store.LockPerformanceMonthParams{Department: user.Department, DataMonth: month}); err != nil {
+		if err := requireSettlementAccess(ctx, q, user, true); err != nil {
 			return err
 		}
-		var active bool
-		err := tx.QueryRow(ctx, `
-			SELECT account_enabled AND performance_settlement_admin FROM pilot_directory_person
-			WHERE department=$1 AND code=$2 FOR SHARE`, user.Department, accountAccess(ctx).Code).Scan(&active)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !active) {
-			return settlementError{http.StatusForbidden, "当前账号无权导入本部门的业绩"}
-		}
-		if err != nil {
+		if err := q.LockPerformanceMonth(ctx, store.LockPerformanceMonthParams{Department: user.Department, DataMonth: month}); err != nil {
 			return err
 		}
 		if err := existingSnapshot(ctx, tx, user.Department, month, &preview); err != nil {

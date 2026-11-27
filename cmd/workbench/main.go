@@ -112,7 +112,11 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		handler, err = pilot.NewFormalRouter(pool, os.DirFS(webDir), os.Getenv("WB_AUTH_ORIGIN"), key, os.Getenv("WB_RTX_ROSTER_REVIEWER_CODE"), os.Getenv("WB_ANNOUNCEMENT_PUBLISHER_CODE"), delivery, files)
+		handler, err = pilot.NewFormalRouter(pool, os.DirFS(webDir), os.Getenv("WB_AUTH_ORIGIN"), key, pilot.FormalAdminSettings{
+			RTXReviewerCode:           os.Getenv("WB_RTX_ROSTER_REVIEWER_CODE"),
+			AnnouncementPublisherCode: os.Getenv("WB_ANNOUNCEMENT_PUBLISHER_CODE"),
+			SuperAdminCode:            os.Getenv("WB_SUPER_ADMIN_CODE"),
+		}, delivery, files)
 		if err != nil {
 			log.Fatal(err)
 		}

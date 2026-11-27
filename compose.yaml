@@ -57,6 +57,7 @@ services:
     security_opt: [no-new-privileges:true]
     environment:
       WB_DATABASE_URL: postgres://workbench:${WB_DB_PASSWORD:?Generate .env with deploy/init-demo-env.sh}@db:5432/workbench?sslmode=disable
+      WB_SUPER_ADMIN_CODE: ${WB_SUPER_ADMIN_CODE:-}
       WB_METRICS_ENABLED: ${WB_METRICS_ENABLED:-0}
       WB_TRUSTED_PROXY_IP: ${WB_TRUSTED_PROXY_IP:-}
       WB_DEMO_TEAM_A_TOKEN: ${WB_DEMO_TEAM_A_TOKEN:?Generate .env with deploy/init-demo-env.sh}

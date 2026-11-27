@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Download, Upload } from 'lucide-react';
 import { type Client, defaultPerformanceMonth, downloadBlob, errorText, money } from './api';
 import type { WorkbenchView } from './main';
@@ -36,11 +36,56 @@ function exportRows(rows: Row[], month: string, commission: boolean) {
     (commission ? '佣金样例' : '业务员比例') + '-' + month + '-当前页.csv');
 }
 
-export default function Performance({ client, department, initialView, initialMonth }: {
-  client: Client; department: string; initialView?: WorkbenchView; initialMonth?: string;
+type Department = { id: string; name: string };
+type DepartmentOptions = { items: Department[]; current: string };
+
+export default function Performance({ client, department, canSelectDepartment, initialView, initialMonth }: {
+  client: Client; department: string; canSelectDepartment: boolean; initialView?: WorkbenchView; initialMonth?: string;
 }) {
   const [tab, setTab] = useState<Tab>(initialView === 'performance-commission' ? 'commission' : initialView === 'performance-history' ? 'history' : 'overview');
   const [month, setMonth] = useState(() => initialMonth ?? defaultPerformanceMonth());
+  const [scope, setScope] = useState('');
+  const [options, setOptions] = useState<DepartmentOptions>();
+  const [scopeError, setScopeError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const selected = canSelectDepartment ? scope || options?.current || '' : '';
+  const departmentName = options?.items.find(item => item.id === selected)?.name ?? department;
+  const scopedClient = useMemo<Client>(() => {
+    if (!canSelectDepartment || !scope) return client;
+    const scoped = (path: string) => path + (path.includes('?') ? '&' : '?') + new URLSearchParams({ department: scope });
+    return {
+      json: (path, init) => client.json(scoped(path), init),
+      blob: (path, init) => client.blob(scoped(path), init),
+      revalidate: (path, etag, signal) => client.revalidate(scoped(path), etag, signal),
+      download: (path, filename) => client.download(scoped(path), filename),
+    };
+  }, [client, canSelectDepartment, scope]);
+
+  useEffect(() => {
+    if (!canSelectDepartment) return;
+    const controller = new AbortController();
+    client.json<DepartmentOptions>('/performance/departments', { signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted) { setOptions(data); setScopeError(''); } })
+      .catch(cause => { if (!controller.signal.aborted) setScopeError(errorText(cause)); });
+    return () => controller.abort();
+  }, [client, canSelectDepartment, attempt]);
+
+  return <section className="surface" aria-label="业绩工作区">
+    {canSelectDepartment && <div className="toolbar pane-inset performance-filter">
+      {scopeError ? <Notice>{scopeError} <button className="text-button" onClick={() => setAttempt(value => value + 1)}>重试</button></Notice>
+        : <label className="inline-field">业务部门<select value={selected} disabled={!options}
+          onChange={event => setScope(event.target.value)}>
+          {!options && <option value="">正在读取部门…</option>}
+          {options?.items.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select></label>}
+    </div>}
+    <PerformanceWorkspace key={scope} client={scopedClient} department={departmentName} month={month} setMonth={setMonth} tab={tab} setTab={setTab} />
+  </section>;
+}
+
+function PerformanceWorkspace({ client, department, month, setMonth, tab, setTab }: {
+  client: Client; department: string; month: string; setMonth: (month: string) => void; tab: Tab; setTab: (tab: Tab) => void;
+}) {
   const [sort, setSort] = useState<PerformanceSort>('recovery');
   const [page, setPage] = useState(1);
   const [agent, setAgent] = useState('');
@@ -103,7 +148,7 @@ export default function Performance({ client, department, initialView, initialMo
     setTab('ratio');
   }
 
-  return <section className="surface" aria-label="业绩工作区">
+  return <>
     <div className="module-tabs"><Tabs label="业绩管理视图" items={tabs} value={tab} onChange={next => {
       if (next === tab) return;
       setTab(next);
@@ -178,7 +223,7 @@ export default function Performance({ client, department, initialView, initialMo
         </PageControls>
       </>}
     </>}
-  </section>;
+  </>;
 }
 
 function ImportHistory({ rows }: { rows: ImportRow[] }) {
