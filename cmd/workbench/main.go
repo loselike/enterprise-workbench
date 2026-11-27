@@ -56,10 +56,10 @@ func main() {
 	err = pool.QueryRow(check, `SELECT to_regclass('workbench_announcement_read') IS NOT NULL
 		AND to_regclass('workbench_performance_snapshot') IS NOT NULL
 		AND to_regclass('cpms_import_file') IS NOT NULL
-		AND to_regclass('cpms_import_line') IS NOT NULL`).Scan(&schemaReady)
+		AND to_regclass('case_workspace_record') IS NOT NULL`).Scan(&schemaReady)
 	cancel()
 	if err != nil || !schemaReady {
-		log.Fatal("workbench database unavailable or missing migration 0023")
+		log.Fatal("workbench database unavailable or missing migration 0024")
 	}
 	if len(os.Args) > 1 && os.Args[1] == "identity" {
 		if mode != "formal" {

@@ -12,7 +12,8 @@ import (
 
 type workspaceCaseRow struct {
 	caseRow
-	System string `json:"system"`
+	System   string `json:"system"`
+	Imported bool   `json:"imported,omitempty"`
 }
 
 type caseWorkspacePage struct {
@@ -35,7 +36,7 @@ func (s service) caseWorkspace(w http.ResponseWriter, req *http.Request, user ca
 		}
 	}
 	direction := query.Get("direction")
-	if !slices.Contains([]string{"", "assigned", "unassigned"}, filters.Ownership) ||
+	if !slices.Contains([]string{"", "assigned", "unassigned", "imported"}, filters.Ownership) ||
 		!slices.Contains([]string{"", "sourceId", "serial", "batch", "system", "assignee"}, filters.SortBy) ||
 		!slices.Contains([]string{"", "asc", "desc"}, direction) {
 		failure(w, http.StatusBadRequest, "请选择有效的筛选或排序条件")
@@ -71,7 +72,7 @@ func (s service) caseWorkspace(w http.ResponseWriter, req *http.Request, user ca
 		}
 		row := workspaceCaseRow{caseRow: caseRow{
 			ID: item.ID, SourceID: item.SourceCaseID, Serial: item.CaseSerial, Batch: item.SourceBatchCode,
-		}, System: item.SourceSystem}
+		}, System: item.SourceSystem, Imported: item.Imported}
 		if item.CurrentAssignee != "" {
 			row.Assignee = &item.CurrentAssignee
 		}

@@ -952,6 +952,54 @@ if "--write" in sys.argv:
     assert request(monthly, token_a)["totals"]["recoveredCents"] == 51_013
     print("通过：CPMS 分类型登记、原始字段及脱敏、子批次与失败明细、并发防重、部门隔离和撤回")
 
+    cases_filter = workspace + "?system=CPMS&ownership=imported"
+    assert request(cases_filter, token_a)["rows"] == []
+    assert "CPMS" not in request(workspace + "/options", token_a)["systems"]
+    restored_assignment = request(assignment_commit, token_a, assignment_sheet, expected=201, extra_headers=assignment_token)
+    restored_file = assignments + "/" + restored_assignment["id"]
+    projection = request(cases_filter, token_a)
+    assert projection["total"] == 2 and all(item["imported"] for item in projection["rows"])
+    assert [item["sourceId"] for item in projection["rows"]] == ["MOCK-1", "MOCK-2"]
+    assert request(cases_filter + "&batch=" + quote("批次甲"), token_a)["total"] == 1
+    assert request(cases_filter.replace("ownership=imported", "ownership=unassigned"), token_a)["total"] == 0
+    assert request(cases_filter, token_b)["total"] == 0
+    assert "CPMS" in request(workspace + "/options", token_a)["systems"]
+    assert "CPMS" not in request(workspace + "/options", token_b)["systems"]
+    trace_path = "/api/cases/" + projection["rows"][0]["id"] + "/trace"
+    request(trace_path, token_b, expected=404)
+    read_only = request(trace_path, token_a2)["cpms"]
+    assert read_only["paymentStatus"] == "restricted" and read_only["repayments"] == []
+    assert {"持卡人", "折人民币金额"}.isdisjoint(field["label"] for field in read_only["fields"])
+    case = request(trace_path, token_a)
+    assert case["batch"]["sourceBatchCode"] == "批次甲"
+    assert {"持卡人", "折人民币金额"}.issubset(field["label"] for field in case["cpms"]["fields"])
+    assert case["cpms"]["paymentStatus"] == "checked" and case["cpms"]["repayments"] == []
+
+    matched_sheet = repayment_sheet.replace(b"MOCK-OTHER", b"MOCK-1")
+    preview_matched = request(repayments + "/preview" + suffix, token_a, matched_sheet)
+    matched_result = request(repayments + "/commit" + suffix, token_a, matched_sheet, expected=201,
+                             extra_headers={"X-Import-Preview": preview_matched["digest"]})
+    records = request(trace_path, token_a)["cpms"]["repayments"]
+    assert len(records) == 2 and all(item["date"] == "2026-11-23" for item in records)
+    amounts = [next(field["value"] for field in row["fields"] if field["label"] == "纯回收") for row in records]
+    assert amounts == ["60", "80"]
+    assert request(trace_path + "?repaymentPage=2", token_a)["cpms"]["repayments"] == []
+
+    collision_sheet = assignment_sheet.replace("客户甲".encode(), "客户复核".encode(), 1)
+    preview_collision = request(assignments + "/preview" + suffix, token_a, collision_sheet)
+    collision_result = request(assignment_commit, token_a, collision_sheet, expected=201,
+                              extra_headers={"X-Import-Preview": preview_collision["digest"]})
+    ambiguous = request(trace_path, token_a)["cpms"]
+    assert ambiguous["paymentStatus"] == "ambiguous" and ambiguous["repayments"] == []
+    request(assignments + "/" + collision_result["id"] + "/withdraw", token_a, {})
+    assert len(request(trace_path, token_a)["cpms"]["repayments"]) == 2
+    request(repayments + "/" + matched_result["id"] + "/withdraw", token_a, {})
+    assert request(trace_path, token_a)["cpms"]["repayments"] == []
+    request(restored_file + "/withdraw", token_a, {"batch": "批次甲"})
+    request(trace_path, token_a, expected=404)
+    assert request(cases_filter, token_a)["total"] == 1
+    print("通过：CPMS 委案列表与详情、还款精确匹配、同日多笔、歧义保护、权限和撤回")
+
     paged_folder = request(center + "/folders", token_a, {"view": "department", "parent": "", "name": "分页验收目录"}, 201)["id"]
     staged = {}
     for index in range(22):

@@ -7,7 +7,7 @@ import './case-list.css';
 
 type Filters = { q: string; batch: string; system: string; assignee: string; ownership: string };
 type SortKey = 'sourceId' | 'serial' | 'batch' | 'system' | 'assignee';
-type CasePage = { rows: (CaseRow & { system: string })[]; total: number; page: number };
+type CasePage = { rows: (CaseRow & { system: string; imported?: boolean })[]; total: number; page: number };
 type FilterOptions = { systems: string[]; assignees: string[] };
 type Sort = { key: SortKey; direction: 'asc' | 'desc' };
 export type CaseListState = { draft: Filters; filters: Filters; sort: Sort; page: number; size: number; advanced: boolean };
@@ -15,6 +15,7 @@ export type CaseListState = { draft: Filters; filters: Filters; sort: Sort; page
 const blankFilters: Filters = { q: '', batch: '', system: '', assignee: '', ownership: '' };
 const filterLabels = { q: '关键词', batch: '委案批次', system: '来源系统', assignee: '当前归属', ownership: '分配状态' };
 const filterFields = Object.keys(filterLabels) as (keyof Filters)[];
+const ownershipLabels: Record<string, string> = { assigned: '已分配', unassigned: '未分配', imported: '已导入' };
 const columns: { key: SortKey; label: string }[] = [
   { key: 'sourceId', label: '原案件 ID' }, { key: 'serial', label: '个案序列号' },
   { key: 'batch', label: '委案批次' }, { key: 'system', label: '来源系统' },
@@ -105,6 +106,7 @@ export default function CaseList({ client, selected, select, initialBatch, unass
         <label className="case-field">分配状态
           <select aria-label="案件归属筛选" value={draft.ownership} onChange={event => change('ownership', event.target.value)}>
             <option value="">全部状态</option><option value="assigned">已分配</option><option value="unassigned">未分配</option>
+            <option value="imported">已导入</option>
           </select>
         </label>
         <div className="case-filter-actions">
@@ -133,7 +135,7 @@ export default function CaseList({ client, selected, select, initialBatch, unass
       </div>
       {filterFields.some(field => filters[field]) && <div className="case-active-filters" role="group" aria-label="当前筛选">
         {filterFields.filter(field => filters[field]).map(field => {
-          const value = field === 'ownership' ? filters.ownership === 'assigned' ? '已分配' : '未分配' : filters[field];
+          const value = field === 'ownership' ? ownershipLabels[filters.ownership] : filters[field];
           return <button className="pill blue case-filter-chip" type="button" key={field} title={value}
             aria-label={'移除筛选 ' + filterLabels[field] + ' ' + value} onClick={() => {
               change(field, '');
@@ -163,7 +165,9 @@ export default function CaseList({ client, selected, select, initialBatch, unass
         <td><CaseIdentifier value={row.batch} /></td>
         <td><span className="cell-long" title={row.system}>{row.system}</span></td>
         <td><span className="cell-long" title={row.assignee ?? undefined}>{row.assignee || '—'}</span></td>
-        <td><span className={'pill ' + (row.assignee ? 'blue' : 'amber')}>{row.assignee ? '已分配' : '未分配'}</span></td>
+        <td><span className={'pill ' + (row.imported || row.assignee ? 'blue' : 'amber')}>
+          {row.imported ? '已导入' : row.assignee ? '已分配' : '未分配'}
+        </span></td>
         <td><button className="text-button" aria-pressed={selected === row.id} aria-controls={selected === row.id ? 'case-detail' : undefined} onClick={event => select(row.id, event.currentTarget)}>查看详情</button></td>
       </tr>)}</tbody>
     </table></div>

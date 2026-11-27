@@ -44,4 +44,5 @@ cp migrations/0020_case_assignees.sql "$stage/init/22-case-assignees-schema.sql"
 cp migrations/0021_operational_workflows.sql "$stage/init/23-operational-workflows-schema.sql"
 cp migrations/0022_performance_snapshot.sql "$stage/init/24-performance-snapshot-schema.sql"
 cp migrations/0023_cpms_import.sql "$stage/init/25-cpms-import-schema.sql"
+cp migrations/0024_cpms_case_workspace.sql "$stage/init/26-cpms-case-workspace-schema.sql"
 COPYFILE_DISABLE=1 tar -czf "$output" -C "$stage" .
