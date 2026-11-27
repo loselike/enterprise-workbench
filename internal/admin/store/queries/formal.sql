@@ -8,10 +8,10 @@ WHERE w.username = $1;
 SELECT digest FROM workbench_password WHERE account_code = $1 FOR SHARE;
 
 -- name: SavePassword :exec
-INSERT INTO workbench_password (account_code, username, salt, digest)
-VALUES ($1, $2, $3, $4)
+INSERT INTO workbench_password (account_code, username, salt, digest, must_change_password)
+VALUES ($1, $2, $3, $4, false)
 ON CONFLICT (account_code) DO UPDATE
-SET username = EXCLUDED.username, salt = EXCLUDED.salt, digest = EXCLUDED.digest, must_change_password = true, changed_at = clock_timestamp();
+SET username = EXCLUDED.username, salt = EXCLUDED.salt, digest = EXCLUDED.digest, must_change_password = EXCLUDED.must_change_password, changed_at = clock_timestamp();
 
 -- name: CountAuthAttempt :one
 INSERT INTO workbench_auth_rate(bucket, attempts, expires_at)

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -121,7 +123,6 @@ func TestRTXGroups(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		exec("UPDATE workbench_password SET must_change_password=false WHERE account_code=$1", codes[i])
 		secret := make([]byte, 32)
 		if _, err := rand.Read(secret); err != nil {
 			t.Fatal(err)
@@ -133,7 +134,8 @@ func TestRTXGroups(t *testing.T) {
 	exec("UPDATE pilot_directory_person SET chat_download=true WHERE code=$1", codes[1])
 
 	const origin = "https://workbench.test"
-	app, err := pilot.NewFormalRouter(db, fstest.MapFS{}, origin, bytes.Repeat([]byte{9}, 32), pilot.FormalAdminSettings{RTXReviewerCode: codes[0]}, nil)
+	authKey := bytes.Repeat([]byte{9}, 32)
+	app, err := pilot.NewFormalRouter(db, fstest.MapFS{}, origin, authKey, pilot.FormalAdminSettings{RTXReviewerCode: codes[0]}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,12 +483,33 @@ func TestRTXGroups(t *testing.T) {
 	call("GET", "/api/admin/rtx-roster", "", nil, cookies[0], 404)
 	activation := []byte(fmt.Sprintf(`{"enabled":true,"roles":[],"revision":%d,"activation":{"name":"待开通测试姓名","department":%q,"username":"pending.synthetic","password":"Aa1*xxxx"}}`, pending.Revision, deptB))
 	call("PUT", users+"/"+pendingCode, "application/json", activation, cookies[0], 200)
-	if err := db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM workbench_password w JOIN pilot_directory_person p ON p.code=w.account_code WHERE p.code=$1 AND p.account_enabled AND w.must_change_password AND length(w.digest)>0)", pendingCode).Scan(&exists); err != nil || !exists {
-		t.Fatal("activation must enable the account with a temporary password hash")
+	if err := db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM workbench_password w JOIN pilot_directory_person p ON p.code=w.account_code WHERE p.code=$1 AND p.account_enabled AND NOT w.must_change_password AND length(w.digest)>0)", pendingCode).Scan(&exists); err != nil || !exists {
+		t.Fatal("activation must enable the account with its initial password")
 	}
 	if err := db.QueryRow(ctx, "SELECT count(*) FROM workbench_chat_group_member WHERE group_id=$1::uuid", pendingGroup).Scan(&memberCount); err != nil || memberCount != 1 {
 		t.Fatal("activated account did not become an eligible member of its original group")
 	}
+
+	// Supply a known CAPTCHA fixture and verify that the first sign-in opens the workspace.
+	fingerprint := func(domain, value string) []byte {
+		mac := hmac.New(sha256.New, authKey)
+		mac.Write([]byte(domain + "\x00" + value))
+		return mac.Sum(nil)
+	}
+	challenge := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{4}, 32))
+	clientKey := "client:" + base64.RawURLEncoding.EncodeToString(fingerprint("client", "192.0.2.1"))
+	exec("INSERT INTO workbench_captcha(id,answer,client_key,expires_at) VALUES ($1,$2,$3,$4)",
+		challenge, fingerprint("captcha", challenge+":0372"), clientKey, time.Now().Add(time.Minute))
+	exec("UPDATE workbench_password SET changed_at=now()-interval '25 hours' WHERE account_code=$1", pendingCode)
+	login := []byte(fmt.Sprintf(`{"username":"pending.synthetic","password":"Aa1*xxxx","challenge":%q,"captcha":"0372"}`, challenge))
+	signedIn := call("POST", "/api/login", "application/json", login, nil, 200)
+	issuedCookies := signedIn.Result().Cookies()
+	if len(issuedCookies) != 1 || !strings.Contains(signedIn.Body.String(), `"mustChangePassword":false`) {
+		t.Fatal("the first sign-in must issue a normal workspace session")
+	}
+	call("GET", chat+"/group-"+pendingGroup, "", nil, issuedCookies[0], 200)
+	call("POST", "/api/logout", "", nil, issuedCookies[0], 200)
+
 	const demoToken = "synthetic-demo-access-token"
 	demo := pilot.NewRouter(db, cases.DemoAccess{TeamAToken: demoToken}, fstest.MapFS{}, nil)
 	req := httptest.NewRequest("GET", origin+groupPath, nil)
