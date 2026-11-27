@@ -894,6 +894,64 @@ if "--write" in sys.argv:
     request("/api/performance/settlements", token_a, {"month": data_month}, expected=201)
     print("通过：月度业绩预览与入库、本部门已启用工号、跨部门拒绝、并发判重及结算快照")
 
+    imports = "/api/performance/cpms-imports"
+    assignments = imports + "/assignment"
+    repayments = imports + "/repayment"
+    request(assignments, expected=401)
+    request(assignments, token_b, expected=403)
+    request(assignments + "?department=B", token_a, expected=403)
+    assignment_sheet = (
+        "案件ID,委托方,业务类型,手别,持卡人,批次号,案件编号,币种,账号,卡号,身份证号,人民币,美元,欧元,折人民币金额,委托日期,退单日期,业务员,业务员编号,分案时间\n"
+        "MOCK-1,委托测试,信用卡,一手,客户甲,批次甲,编号甲,CNY,000000018765,0000000012345678,000000000000001999,100,,,100,2026-11-01,,甲,E001,2026-11-02 15:20:40\n"
+        "MOCK-2,委托测试,信用卡,一手,客户乙,批次乙,编号乙,CNY,****1234,,,200,,,200,2026-11-02,,乙,E002,\n"
+        "MOCK-3,委托测试,信用卡,一手,客户丙,批次乙,编号丙,CNY,,,,不合法,,,300,2026-11-02,,丙,E002,\n"
+    ).encode()
+    repayment_sheet = (
+        "案件ID,日期,客户姓名,手别,案件编号,币种,账号,余额,回款,扣款,纯回收,委托日期,业务员,卡号,是否结清,描述\n"
+        "MOCK-OTHER,2026-11-23,客户丁,一手,其他案件,CNY,****1234,200,80,20,60,2026-11-02,甲,****5678,否,当日记录\n"
+        "MOCK-OTHER,2026-11-23,客户丁,一手,其他案件,CNY,****1234,120,80,0,80,2026-11-02,甲,****5678,否,当日第二笔\n"
+    ).encode()
+    suffix = "?name=cpms-check.csv"
+    request(assignments + "/preview" + suffix, token_a, repayment_sheet, expected=400)
+    checked_assignment = request(assignments + "/preview" + suffix, token_a, assignment_sheet)
+    assert (checked_assignment["total"], checked_assignment["success"], checked_assignment["batchCount"]) == (3, 2, 2)
+    assert checked_assignment["failures"][0]["line"] == 4
+    assert checked_assignment["failures"][0]["sourceId"] == "MOCK-3"
+    assert "人民币金额格式" in checked_assignment["failures"][0]["problem"]
+    assert request(assignments, token_a)["items"] == []
+    assignment_token = {"X-Import-Preview": checked_assignment["digest"]}
+    assignment_commit = assignments + "/commit" + suffix
+    request(assignment_commit, token_a, assignment_sheet + b"\n", expected=409, extra_headers=assignment_token)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = list(workers.map(lambda _: request(assignment_commit, token_a, assignment_sheet,
+                       expected=(200, 201), extra_headers=assignment_token), range(2)))
+    assert {result["duplicate"] for result in results} == {True, False} and results[0]["id"] == results[1]["id"]
+    assignment_id = results[0]["id"]
+    detail_url = assignments + "/" + assignment_id
+    assert request(assignments, token_a)["items"][0]["id"] == assignment_id
+    request(detail_url, token_b, expected=403)
+    request(repayments + "/" + assignment_id, token_a, expected=404)
+    detail = request(detail_url, token_a)
+    assert len(detail["headers"]) == 20 and len(detail["batches"]) == 2
+    assert detail["lines"][0]["cells"][8:11] == ["****8765", "****5678", "****1999"]
+    assert detail["lines"][0]["cells"][-1] == "2026-11-02 15:20:40"
+    assert len(request(detail_url + "?failed=1&batch=" + quote("批次乙"), token_a)["lines"]) == 1
+    request(detail_url + "/withdraw", token_a, {"batch": "批次甲"})
+    after_batch = request(detail_url, token_a)
+    assert after_batch["lines"][0]["withdrawn"] and not after_batch["lines"][1]["withdrawn"]
+    request(detail_url + "/withdraw", token_a, {})
+    assert request(detail_url, token_a)["file"]["withdrawn"]
+    assert not request(assignments + "/preview" + suffix, token_a, assignment_sheet).get("existingId")
+    checked_payment = request(repayments + "/preview" + suffix, token_a, repayment_sheet)
+    assert (checked_payment["total"], checked_payment["success"], checked_payment["batchCount"]) == (2, 2, 0)
+    payment = request(repayments + "/commit" + suffix, token_a, repayment_sheet, expected=201,
+                      extra_headers={"X-Import-Preview": checked_payment["digest"]})
+    payment_detail = request(repayments + "/" + payment["id"], token_a)
+    assert len(payment_detail["headers"]) == 16 and payment_detail["batches"] == []
+    assert [line["cells"][10] for line in payment_detail["lines"]] == ["60", "80"]
+    assert request(monthly, token_a)["totals"]["recoveredCents"] == 51_013
+    print("通过：CPMS 分类型登记、原始字段及脱敏、子批次与失败明细、并发防重、部门隔离和撤回")
+
     paged_folder = request(center + "/folders", token_a, {"view": "department", "parent": "", "name": "分页验收目录"}, 201)["id"]
     staged = {}
     for index in range(22):

@@ -71,7 +71,10 @@ type assignmentTaskListItem struct {
 }
 
 func assignmentPage(w http.ResponseWriter, req *http.Request, size int32) (int32, bool) {
-	value := req.URL.Query().Get("page")
+	return pageOffset(w, req.URL.Query().Get("page"), size)
+}
+
+func pageOffset(w http.ResponseWriter, value string, size int32) (int32, bool) {
 	if value == "" {
 		return 0, true
 	}
