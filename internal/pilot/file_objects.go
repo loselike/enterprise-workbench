@@ -192,7 +192,7 @@ func (s service) cleanOneOrphan(ctx context.Context) error {
 		var key string
 		err := tx.QueryRow(ctx, `DELETE FROM pilot_pending_file_object WHERE object_key=(
 			SELECT object_key FROM pilot_pending_file_object WHERE expires_at<now()
-			AND CASE WHEN starts_with(object_key,$1) THEN $2 ELSE $3 END
+			AND CASE WHEN starts_with(object_key,$1) THEN $2::boolean ELSE $3::boolean END
 			ORDER BY expires_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING object_key`,
 			objectstore.MountedPrefix, s.filesConfig.mounted != nil, s.filesConfig.bucket != nil).Scan(&key)
 		if errors.Is(err, pgx.ErrNoRows) {
