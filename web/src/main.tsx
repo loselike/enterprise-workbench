@@ -190,9 +190,8 @@ function App() {
     setDialog(null);
   };
 
-  const layoutClass = module === 'home' || module === 'files' ? 'workspace workspace-' + module : 'workspace';
   return (
-    <div className={layoutClass}>
+    <div className="workspace">
       <a className="skip-link" href="#main-content" onClick={event => {
         event.preventDefault();
         document.getElementById('main-content')?.focus();

@@ -32,7 +32,7 @@
   background-blend-mode: normal, luminosity;
 }
 .dashboard-welcome h2 {
-  font-size: clamp(1.55rem, 2.18vw, 2rem);
+  font-size: var(--text-page);
   line-height: 1.22;
   letter-spacing: -.015em;
   overflow-wrap: anywhere;
@@ -45,8 +45,8 @@
   color: #405779;
   font-weight: var(--weight-semibold);
 }
-.dashboard-date { gap: 6px; font-size: .875rem; }
-.dashboard-department { gap: 9px 22px; margin-top: 4px; font-size: .9375rem; }
+.dashboard-date { gap: 6px; font-size: var(--text-caption); }
+.dashboard-department { gap: 9px 22px; margin-top: 4px; font-size: var(--text-body); }
 .dashboard-department span + span { position: relative; padding-inline-start: 22px; }
 .dashboard-department span + span::before {
   content: ""; position: absolute; inset: .24em auto .24em 0; border-inline-start: 1px solid #b3c5e3;
@@ -54,7 +54,7 @@
 
 .dashboard-panel { min-width: 0; border-color: var(--dashboard-edge); border-radius: 11px; }
 .dashboard-panel .section-header { min-height: 48px; padding: 7px 19px; }
-.dashboard-panel h2 { font-size: 1.125rem; }
+.dashboard-panel h2 { font-size: var(--text-section); }
 .dashboard-panel .text-button { white-space: nowrap; font-size: var(--text-body); }
 .dashboard-month { color: #455a78; font-weight: var(--weight-semibold); }
 .dashboard-month input { min-height: 34px; padding: 4px 8px; color: var(--dashboard-ink); border-color: #dce5f2; }
@@ -92,15 +92,15 @@
   pointer-events: none;
 }
 .dashboard-stat-copy { min-width: 0; display: grid; align-content: start; gap: 5px; padding-block-start: 2px; }
-.dashboard-stat-copy > span { font-weight: var(--weight-bold); font-size: .9375rem; }
+.dashboard-stat-copy > span { font-weight: var(--weight-semibold); }
 .dashboard-stat strong {
-  font-size: 1.6875rem;
+  font-size: var(--text-metric);
   font-weight: var(--weight-bold);
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-.dashboard-stat .dashboard-metric-state { font-size: 1.125rem; min-height: 33px; padding-top: 4px; }
+.dashboard-stat .dashboard-metric-state { font-size: var(--text-section); min-height: 33px; padding-top: 4px; }
 .dashboard-stat small { color: #506583; }
 .dashboard-overview-feedback { display: grid; gap: 8px; padding: 8px var(--space); }
 
@@ -119,7 +119,7 @@
 .dashboard-modules button, .dashboard-actions button {
   display: flex; min-width: 0; align-items: center; gap: 9px;
   padding: 6px 8px; border: 1px solid transparent; border-radius: 9px; background: transparent;
-  color: inherit; text-align: left; font-weight: var(--weight-bold); font-size: .9375rem;
+  color: inherit; text-align: left; font-weight: var(--weight-semibold);
 }
 .dashboard-modules button { justify-content: center; }
 .dashboard-actions button { min-height: 54px; border-color: #edf1f8; background-color: #fbfcff; }
@@ -166,9 +166,6 @@
 @media (max-height: 820px) and (min-width: 980px) {
   .dashboard { --dashboard-gap: 12px; }
   .dashboard-welcome { min-height: 103px; padding-block: 8px; }
-  .dashboard-welcome h2 { font-size: 1.7rem; }
-  .dashboard-date { font-size: var(--text-compact); }
-  .dashboard-department { font-size: var(--text-body); }
   .dashboard-panel .section-header { min-height: 43px; padding-block: 5px; }
   .dashboard-month input { min-height: 31px; padding-block: 3px; }
   .dashboard-stat { min-height: 96px; padding-block: 7px; }
