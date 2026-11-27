@@ -293,10 +293,10 @@ func (q *Queries) SaveOrganizationUnit(ctx context.Context, arg SaveOrganization
 }
 
 const savePassword = `-- name: SavePassword :exec
-INSERT INTO workbench_password (account_code, username, salt, digest)
-VALUES ($1, $2, $3, $4)
+INSERT INTO workbench_password (account_code, username, salt, digest, must_change_password)
+VALUES ($1, $2, $3, $4, false)
 ON CONFLICT (account_code) DO UPDATE
-SET username = EXCLUDED.username, salt = EXCLUDED.salt, digest = EXCLUDED.digest, must_change_password = true, changed_at = clock_timestamp()
+SET username = EXCLUDED.username, salt = EXCLUDED.salt, digest = EXCLUDED.digest, must_change_password = EXCLUDED.must_change_password, changed_at = clock_timestamp()
 `
 
 type SavePasswordParams struct {

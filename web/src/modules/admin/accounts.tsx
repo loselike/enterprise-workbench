@@ -180,7 +180,7 @@ function AccountDetails({ client, account, department, roles, edit, close, start
             onChange={event => setUsername(event.target.value)} /></label>
           <label className="field">初始密码<input required type="password" minLength={8} maxLength={128}
             autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} /></label>
-          <p className="muted">至少 8 个字符，包含大写字母、小写字母、数字、符号中的至少三类。员工首次登录时须改密。</p>
+          <p className="muted">至少 8 个字符，包含大写字母、小写字母、数字、符号中的至少三类。员工可直接使用此密码登录。</p>
         </fieldset>}
         <fieldset disabled={busy}>
           <legend>可分配的业务角色</legend>
@@ -197,7 +197,7 @@ function AccountDetails({ client, account, department, roles, edit, close, start
           <h3>本次变更</h3>
           <p className="muted">{account.code} · {departmentName(account.department || department)}</p>
           {enabled !== account.enabled && <p>{account.enabled ? '启用 → 停用 · 立即撤销已有登录会话'
-            : accountStatus(account) + ' → 启用 · ' + (activating ? '首次登录须改密' : '允许重新登录')}</p>}
+            : accountStatus(account) + ' → 启用 · ' + (activating ? '可用初始密码登录' : '允许重新登录')}</p>}
           {activating && <dl className="facts">
             <div><dt>姓名</dt><dd>{account.name} → {name.trim() || '待填写'}</dd></div>
             <div><dt>部门</dt><dd>{departmentName(account.department)} → {departmentName(activationDepartment.trim()) || '待填写'}</dd></div>
