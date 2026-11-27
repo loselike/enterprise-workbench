@@ -398,29 +398,5 @@ tbody td.reference { font-weight: var(--weight-semibold); }
 .notification-count {
   position: absolute; top: 0; right: 1px; min-width: 17px; height: 17px; padding-inline: 3px;
   display: grid; place-items: center; border-radius: 9px; border: 1px solid #fff;
-  background: #ee243d; color: #fff; font-size: 10px; font-weight: var(--weight-bold); line-height: 1;
-}
-@media (min-width: 761px) {
-  :is(.workspace-home, .workspace-files) { grid-template-rows: 59px minmax(0, 1fr); }
-  :is(.workspace-home, .workspace-files) .main { padding: 16px 21px 30px; background: #f3f5f9; }
-  :is(.workspace-home, .workspace-files) .sidebar { padding: 25px 13px 15px; background: linear-gradient(135deg, #172e50, #142641 68%); }
-  :is(.workspace-home, .workspace-files) .brand { padding-bottom: 28px; }
-  :is(.workspace-home, .workspace-files) .home-navigation, :is(.workspace-home, .workspace-files) .main-navigation button {
-    min-height: 46px; border-radius: 9px; font-size: .9375rem; font-weight: var(--weight-semibold);
-  }
-  :is(.workspace-home, .workspace-files) .home-navigation + .main-navigation { margin-top: 6px; }
-  :is(.workspace-home, .workspace-files) .topbar { grid-template-columns: minmax(115px, 1fr) minmax(200px, 446px) minmax(150px, 1fr); }
-  :is(.workspace-home, .workspace-files) .breadcrumbs, :is(.workspace-home, .workspace-files) .profile-name strong { font-size: .9375rem; }
-  :is(.workspace-home, .workspace-files) .global-search { min-height: 38px; border-color: #e0e7f2; background: #f5f7fb; }
-  :is(.workspace-home, .workspace-files) .global-search kbd { margin-inline-start: 0; }
-  :is(.workspace-home, .workspace-files) .top-actions { gap: 14px; }
-  :is(.workspace-home, .workspace-files) .profile-avatar { width: 36px; height: 36px; background: #e5edff; color: #174bd0; }
-}
-@media (min-width: 1151px) {
-  :is(.workspace-home, .workspace-files) { grid-template-columns: 216px minmax(0, 1fr); }
-  :is(.workspace-home, .workspace-files) .brand-icon { width: 37px; height: 37px; }
-}
-
-@media (max-height: 820px) and (min-width: 980px) {
-  .workspace-home .main { padding-bottom: 18px; }
+  background: #ee243d; color: #fff; font-size: var(--text-caption); font-weight: var(--weight-bold); line-height: 1;
 }
