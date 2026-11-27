@@ -6,6 +6,7 @@ import type { Destination } from './main';
 import { fileMatchPath, type FileMatch } from './modules/files/file-search';
 
 export type Message = { id: number; sender: string; body: string; createdAt: string };
+type ConversationMatch = { id: number; thread: string; title: string; sender: string; snippet: string; createdAt: string };
 export type SharedFile = { id: string; name: string; uploader: string; size: number; createdAt: string };
 export type CaseRow = { id: string; sourceId: string; serial: string; batch: string; assignee: string | null };
 
@@ -13,7 +14,7 @@ const groups = ['cases', 'files', 'messages'] as const;
 type SearchGroup = typeof groups[number];
 type Result = { title: string; description: string; target: Destination & { module: SearchGroup } };
 const icons = { messages: MessageSquare, files: FileText, cases: BriefcaseBusiness };
-const groupNames = { cases: '案件', files: '文件', messages: '近期消息' };
+const groupNames = { cases: '案件', files: '文件', messages: '会话消息' };
 
 function Results({ results, navigate, grouped = false }: {
   results: Result[]; navigate: (target: Destination) => void; grouped?: boolean;
@@ -48,7 +49,7 @@ export function WorkspaceSearch({ client, close, navigate }: {
     void Promise.allSettled([
       client.json<CaseRow[]>('/cases?' + params, { signal }),
       client.json<FileMatch[]>('/file-center/search?' + params, { signal }),
-      client.json<Message[]>('/messages?' + params, { signal }),
+      client.json<ConversationMatch[]>('/chat/search?' + params, { signal }),
     ] as const).then(([cases, files, messages]) => {
       if (signal.aborted) return;
       const issueNames = [cases.status === 'rejected' ? '案件' : '', files.status === 'rejected' ? '文件' : '',
@@ -61,8 +62,9 @@ export function WorkspaceSearch({ client, close, navigate }: {
         ...(files.status === 'fulfilled' ? files.value.map(row => ({
           title: row.name, description: fileMatchPath(row) + (row.matchedName ? '' : ' · 正文匹配'), target: { module: 'files' as const, item: row.id },
         })) : []),
-        ...(messages.status === 'fulfilled' ? [...messages.value].reverse().map(row => ({
-          title: row.body, description: row.sender + ' · ' + displayTime(row.createdAt), target: { module: 'messages' as const, item: String(row.id) },
+        ...(messages.status === 'fulfilled' ? messages.value.map(row => ({
+          title: row.snippet, description: row.title + ' · ' + row.sender + ' · ' + displayTime(row.createdAt),
+          target: { module: 'messages' as const, item: String(row.id), chatThread: row.thread },
         })) : []),
       ]);
     });
@@ -95,7 +97,7 @@ export function WorkspaceSearch({ client, close, navigate }: {
         <SearchInput label="全局搜索关键词" value={query} onChange={setQuery} placeholder="案件 ID、批次、文件名、文件正文或消息" />
         <button className="button primary" disabled={!query.trim()}>搜索</button>
       </form>
-      {!request && <p className="search-instructions">搜索当前可访问的案件、文件和近期部门消息。</p>}
+      {!request && <p className="search-instructions">搜索当前可访问的案件、文件和会话历史。</p>}
       {errors.length > 0 && <Notice>{errors.join('、')}搜索暂不可用。</Notice>}
       {request && results === null && <Empty loading>正在搜索…</Empty>}
       {results?.length === 0 && errors.length < 3 && <Empty>未找到匹配结果，试试更短的关键词。</Empty>}

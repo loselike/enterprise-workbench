@@ -467,6 +467,9 @@ if "--write" in sys.argv:
     search_params = "?limit=1&q=" + quote(search_marker.upper())
     assert request("/api/messages" + search_params, token_a2) == [message]
     assert request("/api/messages" + search_params, token_b) == []
+    department_hits = request("/api/chat/search" + search_params, token_a2)
+    assert [(hit["id"], hit["thread"]) for hit in department_hits] == [(message["id"], "department")]
+    assert request("/api/chat/search" + search_params, token_b) == []
     created = request("/api/files?name=" + quote(search_marker + ".txt"), token_a, sample.encode(), 201)
     assert request("/api/files/" + created["id"], token_a2) == sample.encode()
     request("/api/files/" + created["id"], token_b, expected=404)
@@ -746,6 +749,14 @@ if "--write" in sys.argv:
     search = request(history + "?q=" + quote("完整历史命中"), token_a2)
     assert len(search["rows"]) == 1 and search["rows"][0]["id"] == old_message["id"]
     assert "完整历史命中" in search["rows"][0]["snippet"] and search["nextBefore"] is None
+    across = "/api/chat/search?q=" + quote("完整历史命中")
+    matches = request(across, token_a2)
+    assert [(hit["id"], hit["thread"]) for hit in matches] == [(old_message["id"], created_group)]
+    assert request(across, token_b) == []
+    request(across, expected=401)
+    direct_files = request("/api/chat/search?q=test.txt", token_a2)
+    assert any(hit["id"] == chat["id"] and hit["thread"] == "direct" for hit in direct_files)
+    assert request("/api/chat/search?q=test.txt", token_b) == []
     assert [row["id"] for row in request(history + "?q=%25_", token_a2)["rows"]] == [old_message["id"]]
     first = request(history, token_a2)
     second = request(history + "?before=" + str(first["nextBefore"]), token_a2)

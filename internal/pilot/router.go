@@ -102,6 +102,7 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Put("/api/directory/rules/{kind}", auth(s.saveCommunicationRule))
 	r.Delete("/api/directory/rules/{kind}", auth(s.deleteCommunicationRule))
 	r.Get("/api/chat", auth(s.chatThreads))
+	r.Get("/api/chat/search", auth(s.searchConversations))
 	r.Get("/api/chat/access", auth(s.ownChatAccess))
 	r.Get("/api/chat/group-candidates", auth(s.chatGroupCandidates))
 	r.Post("/api/chat/groups", auth(s.createChatGroup))

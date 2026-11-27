@@ -1,6 +1,7 @@
 package pilot
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -223,7 +224,7 @@ func (s service) chatMessages(w http.ResponseWriter, req *http.Request, user cas
 	    SELECT m.id, m.sender, m.body, m.created_at, m.mentions,
 	        (SELECT count(*) FROM pilot_chat_read r WHERE r.department = $1 AND r.thread_key = $2
 	            AND r.member <> m.sender AND r.through_id >= m.id),
-	        COALESCE(a.name,''), COALESCE(a.media_type,''), COALESCE(octet_length(a.contents),0),
+	        COALESCE(a.name,''), COALESCE(a.media_type,''), COALESCE(a.object_size,octet_length(a.contents),0),
 	        previous.id, COALESCE(CASE WHEN previous.body='' THEN '[附件]' ELSE left(previous.body,120) END,'')
 	    FROM pilot_message m LEFT JOIN pilot_chat_attachment a ON a.message_id = m.id
         LEFT JOIN pilot_message previous ON previous.id=m.reply_to AND previous.id > $3::bigint
@@ -336,6 +337,14 @@ func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.I
 	}
 	result := chatMessage{Sender: user.Name, Body: body, Mentions: mentions, FileName: name, MediaType: media, FileSize: len(contents), ReplyTo: replyTo}
 	ctx := req.Context()
+	var attachmentKey string
+	if len(contents) > 0 && (s.filesConfig.mounted != nil || s.filesConfig.bucket != nil) {
+		attachmentKey, err = s.reserveFileObject(ctx)
+		if err != nil {
+			unavailable(w, "reserve chat attachment")
+			return
+		}
+	}
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared($1)", policyLock); err != nil {
 			return err
@@ -409,8 +418,19 @@ func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.I
 			return err
 		}
 		if len(contents) != 0 {
-			if _, err := tx.Exec(ctx, "INSERT INTO pilot_chat_attachment VALUES ($1,$2,$3,$4)",
-				result.ID, name, media, contents); err != nil {
+			stored := fileContent{Bytes: contents}
+			if attachmentKey != "" {
+				var err error
+				stored, err = s.putFileObject(ctx, attachmentKey, bytes.NewReader(contents), int64(len(contents)))
+				if err != nil {
+					return err
+				}
+				if err := consumeFileObject(ctx, tx, stored.Object); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO pilot_chat_attachment (message_id,name,media_type,contents,object_key,object_size)
+				VALUES ($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,0))`, result.ID, name, media, stored.Bytes, stored.Object, stored.Size); err != nil {
 				return err
 			}
 			return audit(ctx, tx, user, "chat_attachment_send", strconv.FormatInt(result.ID, 10))

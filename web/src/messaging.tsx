@@ -199,7 +199,7 @@ export default function Messaging({ client, identity, department, target, initia
       </ul>
     </aside>
     {active ? <Conversation key={active.key} client={client} thread={active} identity={identity} department={department}
-      target={active.key === 'department' ? target : undefined} showDetails={showDetails} setDetails={setShowDetails}
+      target={active.key === (initialThread ?? 'department') ? target : undefined} showDetails={showDetails} setDetails={setShowDetails}
       refresh={reloadThreads} favorite={favorites.includes(active.key)} toggleFavorite={() => toggleFavorite(active.key)}
       groups={groups} openThread={openThread} access={access} /> : <div className="chat-content">
       <Empty loading={!threads && !error}>{!threads && !error ? '正在读取会话…' : '请从左侧选择会话'}</Empty>
@@ -356,7 +356,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
     }
   }
 
-  async function jump(id: number) {
+  const jump = useCallback(async (id: number) => {
     navigation.current?.abort();
     setHistoryBusy(false);
     setJumpError('');
@@ -378,7 +378,11 @@ function Conversation({ client, thread, identity, department, target, showDetail
     }
     setSelected(key);
     if (window.matchMedia(detailsOverlay).matches) setDetails(false);
-  }
+  }, [client, focusMessage, path, setDetails]);
+
+  useEffect(() => {
+    if (target && /^[1-9][0-9]*$/.test(target)) void jump(Number(target));
+  }, [jump, target]);
 
   function openRoster() {
     setDetails(true);

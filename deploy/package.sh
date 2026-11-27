@@ -15,7 +15,7 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/init"
 env CGO_ENABLED=0 GOOS=linux GOARCH="${WB_BUILD_ARCH:-amd64}" go build -trimpath -o "$stage/workbench" ./cmd/workbench
 cp -R web/dist "$stage/public"
-cp deploy/Dockerfile deploy/compose.yaml deploy/compose.openim.yaml deploy/compose.file-services.yaml deploy/.dockerignore .env.example "$stage/"
+cp deploy/Dockerfile deploy/compose.yaml deploy/compose.openim.yaml deploy/compose.file-services.yaml deploy/compose.linux-storage.yaml deploy/.dockerignore .env.example "$stage/"
 mkdir -p "$stage/deploy"
 cp -R deploy/openim "$stage/openim"
 cp deploy/init-demo-env.sh deploy/verify.py deploy/onlyoffice.caddy "$stage/deploy/"
@@ -39,4 +39,5 @@ cp migrations/0015_rtx_chat_groups.sql "$stage/init/17-rtx-chat-groups-schema.sq
 cp migrations/0016_rtx_managed_accounts.sql "$stage/init/18-rtx-managed-accounts.sql"
 cp migrations/0017_chat_group_management.sql "$stage/init/19-chat-group-management.sql"
 cp migrations/0018_file_services.sql "$stage/init/20-file-services-schema.sql"
+cp migrations/0019_chat_file_storage.sql "$stage/init/21-chat-file-storage-schema.sql"
 COPYFILE_DISABLE=1 tar -czf "$output" -C "$stage" .

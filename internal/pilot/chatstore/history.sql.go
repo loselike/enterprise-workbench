@@ -31,7 +31,7 @@ SELECT m.id, m.sender, m.body, m.created_at, m.mentions,
           AND r.member <> m.sender AND r.through_id >= m.id) AS read_by,
        coalesce(a.name, '')::text AS file_name,
        coalesce(a.media_type, '')::text AS media_type,
-       coalesce(octet_length(a.contents), 0)::integer AS file_size,
+       coalesce(a.object_size, octet_length(a.contents), 0)::integer AS file_size,
        previous.id AS reply_to, coalesce(CASE WHEN previous.body = '' THEN '[附件]' ELSE left(previous.body, 120) END, '')::text AS reply_text
 FROM neighbors n
 JOIN pilot_message m ON m.id = n.id
@@ -108,7 +108,7 @@ SELECT m.id, m.sender, m.created_at,
             ELSE substring(m.body FROM greatest(1, strpos(lower(m.body), lower($1::text)) - 10) FOR 180)
        END::text AS snippet,
        coalesce(a.name, '')::text AS file_name,
-       coalesce(octet_length(a.contents), 0)::integer AS file_size,
+       coalesce(a.object_size, octet_length(a.contents), 0)::integer AS file_size,
        coalesce(category.kind, '')::text AS file_kind
 FROM pilot_message m
 LEFT JOIN pilot_chat_attachment a ON a.message_id = m.id
