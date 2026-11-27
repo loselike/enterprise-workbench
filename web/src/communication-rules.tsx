@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowLeft, ArrowLeftRight, ArrowRight, History, MoreHorizontal, Plus } from 'lucide-react';
 import { type Client, displayTime, errorText } from './api';
 import Directory from './directory';
-import { departmentName, put, useDirectory, type Rule, type RuleKind } from './directory-data';
+import { departmentName, put, useDirectory, type CommunicationDepartment, type Rule, type RuleKind } from './directory-data';
 import { Matrix, PolicyDialog } from './communication-permissions';
 import { Empty, Modal, Notice, PageControls, Tabs } from './ui';
 
@@ -33,8 +33,11 @@ function direction(mask: number) {
   return { label: mask ? '仅回复' : '禁止通信', detail: '', tone: mask ? 'amber' : 'red', icon: undefined };
 }
 
-function ruleScope(rule: Rule) {
-  if (rule.kind === 'specified') return departmentName(rule.from) + ' → ' + departmentName(rule.to);
+function ruleScope(rule: Rule, departments: CommunicationDepartment[]) {
+  if (rule.kind === 'specified') {
+    const label = (id: string) => departments.find(item => item.id === id)?.name ?? departmentName(id);
+    return rule.from && rule.to ? label(rule.from) + ' → ' + label(rule.to) : '请选择来源和目标部门';
+  }
   return rule.kind === 'lead' ? '同部门上级与成员' : '同部门成员';
 }
 
@@ -46,7 +49,7 @@ function ruleDescription(rule: Rule) {
 
 const defaultRule = (kind: RuleKind): Rule => ({
   kind, enabled: true, mask: kind === 'same' ? 15 : kind === 'lead' ? 11 : 3,
-  from: kind === 'specified' ? 'team-a' : '', to: kind === 'specified' ? 'team-b' : '',
+  from: '', to: '',
 });
 
 const views = [{ id: 'configuration', text: '规则配置' }, { id: 'people', text: '人员权限' }] as const;
@@ -60,13 +63,13 @@ export default function CommunicationRules({ client, auditReader }: { client: Cl
     <div className="surface communication-nav communication-secondary-nav">
       <Tabs items={views} value={view} onChange={setView} label="通信规则视图" />
     </div>
-    {view === 'configuration' ? <RuleConfiguration client={client} rules={data.rules} canManage={data.canManage}
+    {view === 'configuration' ? <RuleConfiguration client={client} rules={data.rules} canManage={data.canManage} departments={data.departments ?? []}
       loadError={error} reload={reload} auditReader={auditReader} /> : <Directory client={client} data={data} error={error} reload={reload} permissions />}
   </section>;
 }
 
-function RuleConfiguration({ client, rules, canManage, auditReader, loadError, reload: refresh }: {
-  client: Client; rules: Rule[]; canManage: boolean; auditReader: boolean; loadError: string; reload: () => void;
+function RuleConfiguration({ client, rules, canManage, departments, auditReader, loadError, reload: refresh }: {
+  client: Client; rules: Rule[]; canManage: boolean; departments: CommunicationDepartment[]; auditReader: boolean; loadError: string; reload: () => void;
 }) {
   const [saved, setSaved] = useState('');
   const [error, setError] = useState('');
@@ -130,7 +133,7 @@ function RuleConfiguration({ client, rules, canManage, auditReader, loadError, r
           return <tr key={rule.kind}>
             <td className="rule-priority">{priority[rule.kind]}</td>
             <th scope="row">{ruleNames[rule.kind]}</th>
-            <td>{ruleScope(rule)}</td>
+            <td>{ruleScope(rule, departments)}</td>
             <td><span className={'pill rule-direction ' + mode.tone}>{DirectionIcon && <DirectionIcon size={13} />}{mode.label}</span>
               {mode.detail && <small className="rule-secondary">{mode.detail}</small>}</td>
             <td><div className="rule-enabled">{canManage && <button className="policy-switch" role="switch" aria-checked={rule.enabled}
@@ -158,7 +161,7 @@ function RuleConfiguration({ client, rules, canManage, auditReader, loadError, r
         onClick={() => setAuditRevision(value => value + 1)}>重试</button></Notice></div>}
     </section>
     {history && <RuleHistory client={client} kind={history} close={() => setHistory(undefined)} />}
-    {modal === 'rule' && editing && <RuleEditor initial={editing} missing={missing} close={() => setModal(undefined)} save={async rule => {
+    {modal === 'rule' && editing && <RuleEditor initial={editing} missing={missing} departments={departments} close={() => setModal(undefined)} save={async rule => {
       await updateRule(rule); setModal(undefined);
     }} />}
     {modal === 'delete' && editing && <PolicyDialog title={'删除' + ruleNames[editing.kind]} close={() => setModal(undefined)}
@@ -169,12 +172,19 @@ function RuleConfiguration({ client, rules, canManage, auditReader, loadError, r
   </>;
 }
 
-function RuleEditor({ initial, missing, close, save }: { initial: Rule; missing: RuleKind[]; close: () => void; save: (rule: Rule) => Promise<void> }) {
+function RuleEditor({ initial, missing, departments, close, save }: {
+  initial: Rule; missing: RuleKind[]; departments: CommunicationDepartment[]; close: () => void; save: (rule: Rule) => Promise<void>;
+}) {
   const [rule, setRule] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const from = departments.some(item => item.id === rule.from) ? rule.from : '';
+  const to = departments.some(item => item.id === rule.to) ? rule.to : '';
+  const valid = rule.kind !== 'specified' || Boolean(from && to && from !== to);
   async function submit(event: FormEvent) {
-    event.preventDefault(); setBusy(true); setError('');
+    event.preventDefault();
+    if (busy || !valid) return;
+    setBusy(true); setError('');
     try { await save(rule); } catch (cause) { setError(errorText(cause)); } finally { setBusy(false); }
   }
   return <Modal variant="side" title={missing.includes(initial.kind) ? '添加通信规则' : '编辑通信规则'} close={() => { if (!busy) close(); }}>
@@ -183,9 +193,17 @@ function RuleEditor({ initial, missing, close, save }: { initial: Rule; missing:
         onChange={event => setRule(defaultRule(event.target.value as RuleKind))}>
         {missing.map(kind => <option key={kind} value={kind}>{ruleNames[kind]}</option>)}
       </select></label> : <h3>{ruleNames[rule.kind]}</h3>}
-      {rule.kind === 'specified' && <label className="field">部门方向<select value={rule.from} onChange={event => setRule({
-        ...rule, from: event.target.value, to: event.target.value === 'team-a' ? 'team-b' : 'team-a',
-      })}><option value="team-a">A 部门 → B 部门</option><option value="team-b">B 部门 → A 部门</option></select></label>}
+      {rule.kind === 'specified' && <>
+        <label className="field">来源部门<select value={from} required onChange={event => setRule({ ...rule, from: event.target.value })}>
+          <option value="">请选择来源部门</option>
+          {departments.map(item => <option key={item.id} value={item.id} disabled={item.id === to}>{item.name}</option>)}
+        </select></label>
+        <label className="field">目标部门<select value={to} required onChange={event => setRule({ ...rule, to: event.target.value })}>
+          <option value="">请选择目标部门</option>
+          {departments.map(item => <option key={item.id} value={item.id} disabled={item.id === from}>{item.name}</option>)}
+        </select></label>
+        {departments.length < 2 && <Notice>需要至少两个可用部门才能设置规则。</Notice>}
+      </>}
       <h3>发起与回复权限</h3>
       <Matrix mask={rule.mask} change={mask => setRule({ ...rule, mask })} symmetric={rule.kind === 'same'}
         left={rule.kind === 'lead' ? '上级 → 成员' : rule.kind === 'specified' ? '起点 → 对端' : '成员甲 → 成员乙'}
@@ -195,15 +213,15 @@ function RuleEditor({ initial, missing, close, save }: { initial: Rule; missing:
       <section className="rule-impact" aria-label="规则影响摘要">
         <h3>影响摘要</h3>
         <dl className="facts">
-          <div><dt>适用范围</dt><dd>{ruleScope(rule)}</dd></div>
+          <div><dt>适用范围</dt><dd>{ruleScope(rule, departments)}</dd></div>
           <div><dt>执行优先级</dt><dd>第 {priority[rule.kind]} 顺位 · 单聊</dd></div>
-          {!missing.includes(initial.kind) && <div><dt>当前设置</dt><dd>{ruleScope(initial)} · {ruleDescription(initial)}</dd></div>}
+          {!missing.includes(initial.kind) && <div><dt>当前设置</dt><dd>{ruleScope(initial, departments)} · {ruleDescription(initial)}</dd></div>}
           <div><dt>保存后</dt><dd>{ruleDescription(rule)}</dd></div>
         </dl>
       </section>
       {error && <Notice>{error}</Notice>}
       <div className="detail-actions"><button type="button" className="button" onClick={close} disabled={busy}>取消</button>
-        <button className="button primary" disabled={busy}>保存规则</button></div>
+        <button className="button primary" disabled={busy || !valid}>保存规则</button></div>
     </form>
   </Modal>;
 }
