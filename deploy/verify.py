@@ -666,11 +666,12 @@ if "--write" in sys.argv:
     after_read = request("/api/chat/direct", token_a, extra_headers=conditional)
     assert next(row for row in after_read["rows"] if row["id"] == chat["id"])["readBy"] == 1
     request("/api/chat/system", token_a, payload, 403, form_headers)
-    def post_chat(path, token, content, expected=201, reply_to=None):
+    def post_chat(path, token, content, expected=201, reply_to=None, request_key=None):
         form = f"--{boundary}\r\nContent-Disposition: form-data; name=\"body\"\r\n\r\n{content}\r\n"
         if reply_to is not None:
             form += f"--{boundary}\r\nContent-Disposition: form-data; name=\"replyTo\"\r\n\r\n{reply_to}\r\n"
-        return request(path, token, (form + f"--{boundary}--\r\n").encode(), expected, form_headers)
+        headers = form_headers if request_key is None else {**form_headers, "Idempotency-Key": request_key}
+        return request(path, token, (form + f"--{boundary}--\r\n").encode(), expected, headers)
 
     post_chat("/api/chat/direct", token_a2, "未经授权主动发起", 403)
     post_chat("/api/chat/direct", token_a2, "引用不存在", 400, 99999999)
@@ -700,6 +701,19 @@ if "--write" in sys.argv:
     assert [row["id"] for row in request(rule_audit + "?kind=specified&before=" + str(rule_events[0]["id"]), token_a)["items"]] == [
         row["id"] for row in rule_events[1:]]
     print("通过：发起和回复独立校验、管理权限、跨部门双向语义、权限继承及规则删除")
+
+    request_key = str(uuid.uuid4())
+    content = "发送幂等验收 " + request_key
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a, b = pool.map(lambda _: post_chat("/api/chat/department", token_a, content, (200, 201), request_key=request_key), range(2))
+    assert a == b
+    assert post_chat("/api/chat/department", token_a, content, 200, request_key=request_key) == a
+    post_chat("/api/chat/department", token_a, content + " 不同正文", 409, request_key=request_key)
+    other_sender = post_chat("/api/chat/department", token_a2, content, request_key=request_key)
+    other_thread = post_chat("/api/chat/direct", token_a, content, request_key=request_key)
+    assert len({a["id"], other_sender["id"], other_thread["id"]}) == 3
+    assert [row["id"] for row in request("/api/chat/department/history?q=" + quote(content), token_a)["rows"]].count(a["id"]) == 1
+    print("通过：聊天发送并发重试去重、内容冲突和账号会话范围隔离")
 
     policy_path = "/api/directory/people/chat-access"
     group_path = "/api/chat/groups"

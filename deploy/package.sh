@@ -45,4 +45,5 @@ cp migrations/0021_operational_workflows.sql "$stage/init/23-operational-workflo
 cp migrations/0022_performance_snapshot.sql "$stage/init/24-performance-snapshot-schema.sql"
 cp migrations/0023_cpms_import.sql "$stage/init/25-cpms-import-schema.sql"
 cp migrations/0024_cpms_case_workspace.sql "$stage/init/26-cpms-case-workspace-schema.sql"
+cp migrations/0025_chat_rules_and_send_requests.sql "$stage/init/27-chat-rules-and-send-requests.sql"
 COPYFILE_DISABLE=1 tar -czf "$output" -C "$stage" .

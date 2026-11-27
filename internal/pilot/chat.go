@@ -281,6 +281,12 @@ func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.I
 		failure(w, http.StatusForbidden, "系统通知为只读会话")
 		return
 	}
+	requestKey := req.Header.Get("Idempotency-Key")
+	if keys := req.Header.Values("Idempotency-Key"); len(keys) > 1 || (len(keys) == 1 && requestKey == "") ||
+		len(requestKey) > 128 || strings.ContainsFunc(requestKey, func(r rune) bool { return r <= ' ' || r > '~' || r == ',' }) {
+		failure(w, http.StatusBadRequest, "消息发送标识无效")
+		return
+	}
 	req.Body = http.MaxBytesReader(w, req.Body, fileLimit+(64<<10))
 	if err := req.ParseMultipartForm(fileLimit + (64 << 10)); err != nil {
 		failure(w, http.StatusBadRequest, "请检查消息，附件上限为 5 MB")
@@ -337,6 +343,19 @@ func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.I
 	}
 	result := chatMessage{Sender: user.Name, Body: body, Mentions: mentions, FileName: name, MediaType: media, FileSize: len(contents), ReplyTo: replyTo}
 	ctx := req.Context()
+	var requestDigest []byte
+	var requestSender string
+	if requestKey != "" {
+		payload, _ := json.Marshal(struct {
+			Body     string
+			Mentions []string
+			ReplyTo  *int64
+			FileName string
+			FileHash [32]byte
+		}{body, mentions, replyTo, name, sha256.Sum256(contents)})
+		digest := sha256.Sum256(payload)
+		requestDigest, requestSender = digest[:], accountAccess(ctx).Code
+	}
 	var attachmentKey string
 	if len(contents) > 0 && (s.filesConfig.mounted != nil || s.filesConfig.bucket != nil) {
 		attachmentKey, err = s.reserveFileObject(ctx)
@@ -345,6 +364,8 @@ func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.I
 			return
 		}
 	}
+	replayed := false
+	errRequestConflict := errors.New("chat send request conflict")
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared($1)", policyLock); err != nil {
 			return err
@@ -399,6 +420,29 @@ func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.I
 				return errCommunicationForbidden
 			}
 		}
+		if requestKey != "" {
+			// Serialize retries before allocating attachment data or publishing another event.
+			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(18149002, hashtext($1))", requestKey); err != nil {
+				return err
+			}
+			var previousDigest []byte
+			err := tx.QueryRow(ctx, `SELECT id, created_at, client_request_digest FROM pilot_message
+			    WHERE department=$1 AND thread_key=$2 AND client_request_sender=$3 AND client_request_key=$4`,
+				thread.storage, thread.sqlKey, requestSender, requestKey).Scan(&result.ID, &result.CreatedAt, &previousDigest)
+			if err == nil {
+				if result.ID <= thread.visibleAfter || !bytes.Equal(requestDigest, previousDigest) {
+					return errRequestConflict
+				}
+				replayed = true
+				if attachmentKey != "" {
+					_, err = tx.Exec(ctx, "DELETE FROM pilot_pending_file_object WHERE object_key=$1", attachmentKey)
+				}
+				return err
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
 		if len(contents) != 0 {
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(18148001)"); err != nil {
 				return err
@@ -412,8 +456,10 @@ func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.I
 			}
 		}
 		if err := tx.QueryRow(ctx, `
-		    INSERT INTO pilot_message (department, thread_key, sender, body, mentions, reply_to) VALUES ($1,$2,$3,$4,$5,$6)
-		    RETURNING id, created_at`, thread.storage, thread.sqlKey, user.Name, body, mentions, replyTo).
+		    INSERT INTO pilot_message (department, thread_key, sender, body, mentions, reply_to,
+		        client_request_key, client_request_digest, client_request_sender)
+		    VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8,NULLIF($9,''))
+		    RETURNING id, created_at`, thread.storage, thread.sqlKey, user.Name, body, mentions, replyTo, requestKey, requestDigest, requestSender).
 			Scan(&result.ID, &result.CreatedAt); err != nil {
 			return err
 		}
@@ -452,8 +498,12 @@ func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.I
 		failure(w, http.StatusBadRequest, "只能回复本会话中其他成员的已有消息")
 	case errors.Is(err, errQuota):
 		failure(w, http.StatusConflict, "试运行会话附件已达到容量上限")
+	case errors.Is(err, errRequestConflict):
+		failure(w, http.StatusConflict, "此发送标识已用于其他消息，请重新发起发送")
 	case err != nil:
 		unavailable(w, "send chat message")
+	case replayed:
+		reply(w, http.StatusOK, result)
 	default:
 		s.publishChatUpdate(thread.storage, thread.sqlKey, result.ID)
 		reply(w, http.StatusCreated, result)

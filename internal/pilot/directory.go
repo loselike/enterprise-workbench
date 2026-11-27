@@ -12,6 +12,7 @@ import (
 
 	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
+	"workbench.local/workbench/internal/identity"
 )
 
 const (
@@ -38,6 +39,22 @@ type communicationRule struct {
 	Mask    int    `json:"mask"`
 	From    string `json:"from"`
 	To      string `json:"to"`
+}
+
+type communicationDepartment struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func communicationDepartments(ctx context.Context, db policyReader) ([]communicationDepartment, error) {
+	rows, err := db.Query(ctx, `SELECT id, name FROM workbench_department
+	    WHERE ($1::boolean AND id NOT IN ('team-a','team-b',$2))
+	       OR (NOT $1::boolean AND id IN ('team-a','team-b'))
+	    ORDER BY name, id`, formalIdentity(ctx), identity.UnassignedDepartment)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[communicationDepartment])
 }
 
 type personPolicy struct {
@@ -183,6 +200,15 @@ func (s service) directory(w http.ResponseWriter, req *http.Request, user cases.
 	}
 	facts := accountPolicy(accountAccess(req.Context()))
 	facts.Department, facts.CommunicationAdmin = me.Department, me.Admin
+	canManage := facts.Allows(authorization.ManageCommunication)
+	var departments []communicationDepartment
+	if canManage {
+		departments, err = communicationDepartments(req.Context(), s.db)
+		if err != nil {
+			unavailable(w, "list communication departments")
+			return
+		}
+	}
 	list := make([]member, 0, len(policies.people))
 	for _, person := range policies.people {
 		mask, source := policies.effective(me, person)
@@ -196,7 +222,7 @@ func (s service) directory(w http.ResponseWriter, req *http.Request, user cases.
 		}
 		list = append(list, entry)
 	}
-	reply(w, http.StatusOK, map[string]any{"self": me.Code, "canManage": facts.Allows(authorization.ManageCommunication), "people": list, "rules": policies.rules})
+	reply(w, http.StatusOK, map[string]any{"self": me.Code, "canManage": canManage, "people": list, "rules": policies.rules, "departments": departments})
 }
 
 func (s service) presence(w http.ResponseWriter, req *http.Request, user cases.Identity) {
@@ -210,6 +236,7 @@ func (s service) presence(w http.ResponseWriter, req *http.Request, user cases.I
 
 var errCommunicationForbidden = errors.New("communication forbidden")
 var errInvalidDirectoryTarget = errors.New("invalid directory target")
+var errInvalidRuleDepartments = errors.New("invalid communication rule departments")
 
 func (s service) changeCommunication(w http.ResponseWriter, req *http.Request, user cases.Identity, operation func(context.Context, pgx.Tx, directoryPerson) error) {
 	ctx := req.Context()
@@ -231,6 +258,8 @@ func (s service) changeCommunication(w http.ResponseWriter, req *http.Request, u
 		failure(w, http.StatusForbidden, "需要通信管理权限")
 	case errors.Is(err, errInvalidDirectoryTarget):
 		failure(w, http.StatusBadRequest, "请选择存在的其他员工")
+	case errors.Is(err, errInvalidRuleDepartments):
+		failure(w, http.StatusBadRequest, "请选择两个不同的有效部门")
 	case err != nil:
 		unavailable(w, "save communication policy")
 	default:
@@ -296,8 +325,7 @@ func validRule(rule communicationRule) bool {
 	case "lead":
 		return rule.From == "" && rule.To == ""
 	case "specified":
-		return slices.Contains([]string{"team-a", "team-b"}, rule.From) &&
-			slices.Contains([]string{"team-a", "team-b"}, rule.To) && rule.From != rule.To
+		return rule.From != "" && rule.To != "" && rule.From != rule.To
 	default:
 		return false
 	}
@@ -314,6 +342,21 @@ func (s service) saveCommunicationRule(w http.ResponseWriter, req *http.Request,
 		return
 	}
 	s.changeCommunication(w, req, user, func(ctx context.Context, tx pgx.Tx, _ directoryPerson) error {
+		if rule.Kind == "specified" {
+			departments, err := communicationDepartments(ctx, tx)
+			if err != nil {
+				return err
+			}
+			both := 0
+			for _, department := range departments {
+				if department.ID == rule.From || department.ID == rule.To {
+					both++
+				}
+			}
+			if both != 2 {
+				return errInvalidRuleDepartments
+			}
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO pilot_communication_rule VALUES ($1,$2,$3,$4,$5)
 		    ON CONFLICT (kind) DO UPDATE SET enabled=EXCLUDED.enabled, mask=EXCLUDED.mask,
 		    from_department=EXCLUDED.from_department,to_department=EXCLUDED.to_department`, rule.Kind, rule.Enabled, rule.Mask, rule.From, rule.To); err != nil {

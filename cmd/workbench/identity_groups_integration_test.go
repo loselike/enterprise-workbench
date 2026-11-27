@@ -156,6 +156,53 @@ func TestRTXGroups(t *testing.T) {
 	}
 	const chat = "/api/chat"
 	func() {
+		exec("UPDATE pilot_directory_person SET communication_admin=true WHERE code=$1", codes[0])
+		defer exec("UPDATE pilot_directory_person SET communication_admin=false WHERE code=$1", codes[0])
+		var enabled bool
+		var mask int
+		var from, to string
+		if err := db.QueryRow(ctx, "SELECT enabled,mask,from_department,to_department FROM pilot_communication_rule WHERE kind='specified'").
+			Scan(&enabled, &mask, &from, &to); err != nil {
+			t.Fatal(err)
+		}
+		defer exec("UPDATE pilot_communication_rule SET enabled=$1,mask=$2,from_department=$3,to_department=$4 WHERE kind='specified'", enabled, mask, from, to)
+		options := call("GET", "/api/directory", "", nil, cookies[0], 200)
+		var directory struct{ Departments []struct{ ID string } }
+		if err := json.Unmarshal(options.Body.Bytes(), &directory); err != nil {
+			t.Fatal(err)
+		}
+		departments := map[string]bool{}
+		for _, department := range directory.Departments {
+			departments[department.ID] = true
+		}
+		if !departments[deptA] || !departments[deptB] || departments["team-a"] {
+			t.Fatal("formal communication options must come from the organization directory")
+		}
+		save := func(from, to string, cookie *http.Cookie, status int) {
+			body := []byte(fmt.Sprintf(`{"kind":"specified","enabled":true,"mask":3,"from":%q,"to":%q}`, from, to))
+			call("PUT", "/api/directory/rules/specified", "application/json", body, cookie, status)
+		}
+		save(deptA, deptB, cookies[1], 403)
+		save(deptA, deptA, cookies[0], 400)
+		save(deptA, "不存在的部门", cookies[0], 400)
+		save("team-a", "team-b", cookies[0], 400)
+		save(deptA, deptB, cookies[0], 200)
+		send := func(target string, cookie *http.Cookie, status int) {
+			var body bytes.Buffer
+			form := multipart.NewWriter(&body)
+			if err := form.WriteField("body", "正式部门规则单向测试"); err != nil {
+				t.Fatal(err)
+			}
+			if err := form.Close(); err != nil {
+				t.Fatal(err)
+			}
+			call("POST", chat+"/peer-"+target, form.FormDataContentType(), body.Bytes(), cookie, status)
+		}
+		defer exec("DELETE FROM pilot_message WHERE department=$1", "direct:"+codes[0]+":"+codes[1])
+		send(codes[1], cookies[0], 201)
+		send(codes[0], cookies[1], 403)
+	}()
+	func() {
 		const localGroupTitle = "测试部内部成员"
 		const demoCode = "RTX-DEMO-CANDIDATE"
 		const demoName = "同部门演示成员"

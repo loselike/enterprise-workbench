@@ -583,6 +583,8 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
   const attachment = useRef<HTMLInputElement>(null);
   const image = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const sending = useRef(false);
+  const attempt = useRef<{ key: string; body: string; file: File | null; mentions: string[]; replyId?: number } | undefined>(undefined);
   const allowed = reply ? canReply : canStart;
 
   useEffect(() => { if (reply) textarea.current?.focus(); }, [reply]);
@@ -613,16 +615,25 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!allowed || busy || (!draft.trim() && !file && !mentions.length)) return;
+    const body = draft.trim();
+    if (!allowed || sending.current || (!body && !file && !mentions.length)) return;
+    const replyId = reply?.id;
+    const previous = attempt.current;
+    const isRetry = previous && previous.body === body && previous.file === file && previous.replyId === replyId &&
+      previous.mentions.length === mentions.length && previous.mentions.every((name, index) => name === mentions[index]);
+    const key = isRetry ? previous.key : crypto.randomUUID();
+    attempt.current = { key, body, file, mentions, replyId };
+    sending.current = true;
     setBusy(true);
     setError('');
     const form = new FormData();
-    form.set('body', draft.trim());
+    form.set('body', body);
     if (reply) form.set('replyTo', String(reply.id));
     for (const member of mentions) form.append('mention', member);
     if (file) form.set('file', file, file.name);
     try {
-      const row = await client.json<ChatMessage>(path, { method: 'POST', body: form });
+      const row = await client.json<ChatMessage>(path, { method: 'POST', body: form, headers: { 'Idempotency-Key': key } });
+      attempt.current = undefined;
       sent(row);
       setDraft('');
       setFile(null);
@@ -631,6 +642,7 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
     } catch (cause) {
       setError(errorText(cause));
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   }
