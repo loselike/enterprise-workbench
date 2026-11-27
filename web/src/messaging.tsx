@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowDown, AtSign, Bell, Check, CheckCheck, ChevronDown, ChevronRight, Download, FileText, ImagePlus,
-  Eye, PanelRight, Paperclip, Reply, Search, Send, Smile, SquarePen, Star, UsersRound, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, AtSign, Bell, BellOff, Check, CheckCheck, ChevronDown, ChevronRight, Clipboard,
+  Download, Eye, FileText, Folder, FolderPlus, Image, ImagePlus, Maximize2, Minimize2, MoreHorizontal,
+  Reply, Search, Send, Smile, SquareCheck, SquarePen, Star, UsersRound, X } from 'lucide-react';
 import { type Client, errorText, postJSON } from './api';
 import { departmentName, type ChatAccess } from './directory-data';
 import { ChatAttachmentPreview, CreateChatGroup, StartPrivateChat } from './chat-dialogs';
@@ -26,6 +27,7 @@ const details = [{ id: 'info', text: '会话信息' }, { id: 'records', text: '�
 type DetailTab = typeof details[number]['id'];
 const days = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric' });
 const clocks = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit' });
+const shortDates = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric' });
 const calendar = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', dateStyle: 'short' });
 const isImage = (row: ChatMessage) => ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(row.mediaType);
 const chatPath = (key: string) => '/chat/' + encodeURIComponent(key);
@@ -36,15 +38,23 @@ function dateLabel(value: string, showTime = false) {
   const date = new Date(value);
   if (calendar.format(date) === calendar.format(Date.now())) return showTime ? clocks.format(date) : '今天';
   if (calendar.format(date) === calendar.format(Date.now() - 86400000)) return '昨天';
-  return days.format(date);
+  return (showTime ? shortDates : days).format(date);
 }
 
-function loadFavorites(key: string): string[] {
+function loadChatPreference(key: string): string[] {
   try {
     const items: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
     return Array.isArray(items) ? items.filter(item => typeof item === 'string') : [];
   } catch {
     return [];
+  }
+}
+
+function saveChatPreference(key: string, values: string[]) {
+  try {
+    localStorage.setItem(key, JSON.stringify(values));
+  } catch {
+    // The current view remains usable with browser storage disabled.
   }
 }
 
@@ -57,17 +67,21 @@ export default function Messaging({ client, identity, department, target, initia
   const [newConversation, setNewConversation] = useState<'private' | 'group'>();
   const newConversationMenu = useRef<HTMLDetailsElement>(null);
   const [threadKey, setThreadKey] = useState(initialThread ?? 'department');
+  const [mobileConversation, setMobileConversation] = useState(Boolean(initialThread || target));
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
   const [showDetails, setShowDetails] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const favoriteKey = 'workbench.chat.favorites.v1.' + JSON.stringify([department, identity]);
-  const [favorites, setFavorites] = useState(() => loadFavorites(favoriteKey));
+  const identityKey = JSON.stringify([department, identity]);
+  const favoriteKey = 'workbench.chat.favorites.v1.' + identityKey;
+  const mutedKey = 'workbench.chat.muted.v1.' + identityKey;
+  const [favorites, setFavorites] = useState(() => loadChatPreference(favoriteKey));
+  const [muted, setMuted] = useState(() => loadChatPreference(mutedKey));
   const reloadThreads = useCallback(() => setRefresh(value => value + 1), []);
   const needle = useDeferredValue(search.trim().toLowerCase());
   const active = threads?.find(row => row.key === threadKey);
-  const unread = threads?.reduce((sum, thread) => sum + thread.unread, 0) ?? 0;
+  const unread = threads?.reduce((sum, thread) => sum + (muted.includes(thread.key) ? 0 : thread.unread), 0) ?? 0;
   const list = (threads ?? []).filter(thread =>
     (filter === 'all' || (filter === 'unread' && thread.unread > 0) ||
       (filter === 'mentions' && thread.mentions > 0) || (filter === 'groups' && thread.kind === 'group') ||
@@ -85,6 +99,7 @@ export default function Messaging({ client, identity, department, target, initia
 
   function openThread(key: string) {
     setThreadKey(key);
+    setMobileConversation(true);
     onThreadChange(key);
   }
 
@@ -108,11 +123,13 @@ export default function Messaging({ client, identity, department, target, initia
   function toggleFavorite(key: string) {
     const next = favorites.includes(key) ? favorites.filter(item => item !== key) : [...favorites, key];
     setFavorites(next);
-    try {
-      localStorage.setItem(favoriteKey, JSON.stringify(next));
-    } catch {
-      // Browser storage can be disabled; keep the current view usable.
-    }
+    saveChatPreference(favoriteKey, next);
+  }
+
+  function toggleMuted(key: string) {
+    const next = muted.includes(key) ? muted.filter(item => item !== key) : [...muted, key];
+    setMuted(next);
+    saveChatPreference(mutedKey, next);
   }
 
   useEffect(() => {
@@ -140,7 +157,8 @@ export default function Messaging({ client, identity, department, target, initia
   }, [client]);
   useVisiblePolling(loadThreads, 3000, { refresh });
 
-  return <section className={'surface chat-workspace' + (showDetails ? '' : ' chat-wide')} aria-label="即时通讯工作区">
+  return <section className={'surface chat-workspace' + (showDetails ? '' : ' chat-wide') +
+    (mobileConversation && active ? ' mobile-conversation' : '')} aria-label="即时通讯工作区">
     <aside className="chat-list" aria-label="会话导航">
       <header className="chat-list-header">
         <h2 className="sr-only">会话列表</h2>
@@ -190,7 +208,9 @@ export default function Messaging({ client, identity, department, target, initia
                   <span className="conversation-markers">
                     {favorites.includes(thread.key) && <Star size={12} className="favorite-mark" aria-hidden="true" />}
                     {thread.mentions > 0 && <AtSign size={13} aria-label="有人提醒你" />}
-                    {thread.unread > 0 && <span className="unread-badge" aria-label={thread.unread + ' 条未读'}>{Math.min(thread.unread, 99)}{thread.unread > 99 ? '+' : ''}</span>}
+                    {thread.unread > 0 && (muted.includes(thread.key)
+                      ? <span className="muted-unread" aria-label={thread.unread + ' 条未读，提示已隐藏'} />
+                      : <span className="unread-badge" aria-label={thread.unread + ' 条未读'}>{Math.min(thread.unread, 99)}{thread.unread > 99 ? '+' : ''}</span>)}
                   </span>
                 </span>
               </span>
@@ -201,6 +221,8 @@ export default function Messaging({ client, identity, department, target, initia
     {active ? <Conversation key={active.key} client={client} thread={active} identity={identity} department={department}
       target={active.key === (initialThread ?? 'department') ? target : undefined} showDetails={showDetails} setDetails={setShowDetails}
       refresh={reloadThreads} favorite={favorites.includes(active.key)} toggleFavorite={() => toggleFavorite(active.key)}
+      muted={muted.includes(active.key)} toggleMuted={() => toggleMuted(active.key)}
+      mobileConversation={mobileConversation} backToThreads={() => { setShowDetails(false); setMobileConversation(false); }}
       groups={groups} openThread={openThread} access={access} /> : <div className="chat-content">
       <Empty loading={!threads && !error}>{!threads && !error ? '正在读取会话…' : '请从左侧选择会话'}</Empty>
     </div>}
@@ -217,10 +239,12 @@ function ThreadIcon({ thread, size = 18 }: { thread: Thread; size?: number }) {
   </span>;
 }
 
-function Conversation({ client, thread, identity, department, target, showDetails, setDetails, refresh, favorite, toggleFavorite, groups, openThread, access }: {
+function Conversation({ client, thread, identity, department, target, showDetails, setDetails, refresh,
+  favorite, toggleFavorite, muted, toggleMuted, mobileConversation, backToThreads, groups, openThread, access }: {
   client: Client; thread: Thread; identity: string; department: string; target?: string;
   showDetails: boolean; setDetails: (visible: boolean) => void; refresh: () => void;
   favorite: boolean; toggleFavorite: () => void; groups: Thread[]; openThread: (key: string) => void;
+  muted: boolean; toggleMuted: () => void; mobileConversation: boolean; backToThreads: () => void;
   access?: ChatAccess;
 }) {
   const [page, setPage] = useState<ChatPage | null>(null);
@@ -238,6 +262,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
   const scroller = useRef<HTMLOListElement>(null);
   const pageTag = useRef('');
   const detailsButton = useRef<HTMLButtonElement>(null);
+  const more = useRef<HTMLDetailsElement>(null);
   const atBottom = useRef(true);
   const through = useRef(0);
   const priorLast = useRef(0);
@@ -254,7 +279,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
   const contact = thread.contact;
   const peerDepartment = contact ? departmentName(contact.department) : department;
   const subtitle = thread.kind === 'system' ? '来自工作台 · 只读'
-    : thread.kind === 'group' ? (thread.crossDepartment || thread.imported ? '跨部门群' : department) + ' · ' + thread.members.length + ' 位成员'
+    : thread.kind === 'group' ? (thread.key === 'department' ? department : '群聊') + ' · ' + thread.members.length + ' 位成员'
       : contact ? (contact.online ? '在线' : '离线') + ' · ' + peerDepartment : peerDepartment;
   const loadMessages = useCallback(async (signal: AbortSignal) => {
     try {
@@ -317,14 +342,19 @@ function Conversation({ client, thread, identity, department, target, showDetail
   useEffect(() => () => navigation.current?.abort(), []);
 
   const markRead = useCallback(() => {
-    if (historyWindow || document.hidden || !atBottom.current || currentID <= through.current) return;
+    if (historyWindow || document.hidden || !scroller.current?.getClientRects().length || !atBottom.current || currentID <= through.current) return;
     through.current = currentID;
     void client.json(path + '/read', postJSON({ through: currentID })).then(refresh).catch(() => {
       if (through.current === currentID) through.current = 0;
     });
   }, [client, currentID, historyWindow, path, refresh]);
 
-  useEffect(() => markRead(), [markRead, page]);
+  useEffect(() => markRead(), [markRead, page, mobileConversation]);
+
+  useLayoutEffect(() => {
+    const area = scroller.current;
+    if (mobileConversation && atBottom.current && area) area.scrollTop = area.scrollHeight;
+  }, [mobileConversation]);
 
   useEffect(() => {
     document.addEventListener('visibilitychange', markRead);
@@ -385,6 +415,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
   }, [jump, target]);
 
   function openRoster() {
+    setDetailTab('info');
     setDetails(true);
     detailsButton.current?.focus();
   }
@@ -416,17 +447,41 @@ function Conversation({ client, thread, identity, department, target, showDetail
   return <>
     <div className="chat-content">
       <header className="section-header chat-header">
-        <ThreadIcon thread={thread} /><div className="chat-heading"><h2 title={thread.title}>{thread.title}</h2>
+        <button type="button" className="icon-button chat-back" aria-label="返回会话列表" onClick={backToThreads}><ArrowLeft size={19} /></button>
+        <ThreadIcon thread={thread} size={22} /><div className="chat-heading"><h2 title={thread.title}>{thread.title}</h2>
           <small>{subtitle}</small>
         </div>
-        <div className="detail-actions push-end">
-          <button className="icon-button" aria-label={favorite ? '取消收藏会话' : '收藏会话'} title={favorite ? '取消收藏会话' : '收藏会话'}
-            aria-pressed={favorite} onClick={toggleFavorite}><Star size={18} className={favorite ? 'favorite-mark' : undefined} /></button>
+        <div className="detail-actions push-end chat-header-actions">
           {!thread.rosterOnly && <button className="icon-button" aria-label="搜索聊天记录" title="搜索聊天记录"
             onClick={() => { setDetailTab('records'); setDetails(true); setSearchFocus(value => value + 1); }}><Search size={18} /></button>}
-          <button ref={detailsButton} className="icon-button" aria-expanded={showDetails} aria-label="会话信息栏"
-            aria-controls={showDetails ? 'conversation-details' : undefined} title={showDetails ? '收起会话信息' : '展开会话信息'}
-            onClick={() => setDetails(!showDetails)}><PanelRight size={18} /></button>
+          {!thread.rosterOnly && <button className="icon-button chat-files-shortcut" aria-label="会话共享文件" title="会话共享文件"
+            onClick={() => { setDetailTab('files'); setDetails(true); }}><Folder size={19} /></button>}
+          <button ref={detailsButton} className="icon-button" aria-expanded={showDetails && detailTab === 'info'} aria-label="会话信息栏"
+            aria-controls={showDetails ? 'conversation-details' : undefined} title="会话信息"
+            onClick={() => { if (showDetails && detailTab === 'info') closeDetails(); else openRoster(); }}><UsersRound size={20} /></button>
+          <button className="icon-button chat-mute-shortcut" aria-label="隐藏此会话的未读提示" title={muted ? '恢复未读提示' : '隐藏未读提示'}
+            aria-pressed={muted} onClick={toggleMuted}><BellOff size={19} /></button>
+          <details ref={more} className="chat-more" onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+          }} onKeyDown={event => {
+            if (event.key === 'Escape') {
+              event.currentTarget.open = false;
+              event.currentTarget.querySelector('summary')?.focus();
+            }
+          }}>
+            <summary className="icon-button" aria-label="会话更多操作" title="会话更多操作"><MoreHorizontal size={20} /></summary>
+            <div className="chat-more-menu">
+              <button type="button" onClick={() => { toggleFavorite(); if (more.current) more.current.open = false; }}>
+                <Star size={16} className={favorite ? 'favorite-mark' : undefined} />{favorite ? '取消收藏会话' : '收藏会话'}
+              </button>
+              {!thread.rosterOnly && <button type="button" onClick={() => { setDetailTab('files'); setDetails(true); if (more.current) more.current.open = false; }}>
+                <Folder size={16} />查看共享文件
+              </button>}
+              <button type="button" onClick={() => { toggleMuted(); if (more.current) more.current.open = false; }}>
+                <BellOff size={16} />{muted ? '恢复未读提示' : '隐藏未读提示'}
+              </button>
+            </div>
+          </details>
         </div>
       </header>
       {error && <div className="pane-inset"><Notice>{error}</Notice></div>}
@@ -517,12 +572,6 @@ function inlineMentions(body: string, names: string[]) {
   return { content, badges: unique.filter(name => !found.has(name)) };
 }
 
-function attachmentType(name: string, mediaType: string) {
-  if (mediaType === 'application/pdf') return 'PDF';
-  const extension = name.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toUpperCase();
-  return [extension, mediaType.startsWith('image/') ? '图片' : '文件'].filter(Boolean).join(' ');
-}
-
 function MessageRow({ row, own, date, client, path, selected, peers, onReply, access, grouped }: {
   row: ChatMessage; own: boolean; date?: string; client: Client; path: string; selected: boolean; peers: number;
   onReply?: () => void; access?: ChatAccess; grouped: boolean;
@@ -540,16 +589,24 @@ function MessageRow({ row, own, date, client, path, selected, peers, onReply, ac
   return <li id={'message-' + row.id} className={classes} tabIndex={-1}>
     {date && <div className="chat-date"><span>{date}</span></div>}
     <div className={'chat-message' + (own ? ' own' : '')}>
-      {!grouped && <span className="avatar message-avatar" aria-hidden="true">{row.sender.slice(-2)}</span>}
+      {!grouped && !own && <span className="avatar message-avatar" aria-hidden="true">{Array.from(row.sender)[0]}</span>}
       <div className="message-body">
-        <div className={grouped ? 'sr-only' : 'message-meta'}><strong>{own ? '我' : row.sender}</strong><time dateTime={row.createdAt}>{clocks.format(new Date(row.createdAt))}</time></div>
+        <div className={grouped && !own ? 'sr-only' : 'message-meta'}>
+          <strong className={own ? 'sr-only' : undefined}>{own ? '我' : row.sender}</strong>
+          <time dateTime={row.createdAt}>{clocks.format(new Date(row.createdAt))}</time>
+          {own && <span className="read-receipt" title={row.readBy > 0 ? (peers <= 1 ? '已读' : row.readBy + ' 人已读') : '已发送'}>
+            {row.readBy > 0 ? <CheckCheck size={16} /> : <Check size={16} />}
+            <span className="sr-only">{row.readBy > 0 ? (peers <= 1 ? '已读' : row.readBy + ' 人已读') : '已发送'}</span>
+          </span>}
+        </div>
         {row.replyTo && <div className="chat-quoted">{row.replyText}</div>}
         {row.body && <p title={grouped ? clocks.format(new Date(row.createdAt)) : undefined}>{mentions.content}</p>}
         {mentions.badges.length > 0 && <div className="message-mentions">{mentions.badges.map(name => <span key={name} className="pill blue">@{name}</span>)}</div>}
         {row.fileName && <div className="message-attachment">
-          <span className={'result-icon' + fileClass} aria-hidden="true">{isImage(row) ? <ImagePlus size={17} /> : <FileText size={17} />}</span>
+          <span className={'result-icon' + fileClass} aria-hidden="true">{isImage(row) ? <ImagePlus size={18} /> :
+            fileClass === ' attachment-spreadsheet' ? <span className="spreadsheet-mark">X</span> : <FileText size={18} />}</span>
           <div><strong title={row.fileName}>{row.fileName}</strong><small>
-            {attachmentType(row.fileName, row.mediaType)} · {chatFileSize(row.fileSize)}{previewOnly ? ' · 仅可预览' : !canPreview && !access?.download ? ' · 无可用操作' : ''}
+            {chatFileSize(row.fileSize)}{previewOnly ? ' · 仅可预览' : !canPreview && !access?.download ? ' · 无可用操作' : ''}
           </small></div>
           {canPreview && <button className="icon-button" aria-label={previewLabel} title={previewLabel}
             onClick={() => setPreview(true)}><Eye size={17} /></button>}
@@ -563,8 +620,6 @@ function MessageRow({ row, own, date, client, path, selected, peers, onReply, ac
           route={route} name={row.fileName} close={() => setPreview(false)} />}
         {error && <Notice>{error}</Notice>}
         {onReply && <button className="text-button chat-reply" onClick={onReply}><Reply size={13} />回复</button>}
-        {own && <small className="read-receipt">{row.readBy > 0 ? <CheckCheck size={15} /> : <Check size={15} />}
-          {row.readBy > 0 ? (peers <= 1 ? '已读' : row.readBy + ' 人已读') : '已发送'}</small>}
       </div>
     </div>
   </li>;
@@ -578,6 +633,8 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
   const [file, setFile] = useState<File | null>(null);
   const [mentions, setMentions] = useState<string[]>([]);
   const [picker, setPicker] = useState<'emoji' | 'mentions'>();
+  const [expanded, setExpanded] = useState(false);
+  const [modifiedEnter, setModifiedEnter] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const attachment = useRef<HTMLInputElement>(null);
@@ -597,6 +654,23 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
     }
     setError('');
     setFile(value);
+  }
+
+  async function pasteImage() {
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const type = item.types.find(value => ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(value));
+        if (!type) continue;
+        const image = await item.getType(type);
+        if (!sending.current) choose(new File([image], '剪贴板图片.' + type.split('/')[1], { type }));
+        return;
+      }
+      setError('剪贴板中没有图片。');
+    } catch {
+      setError('请在消息输入框中粘贴图片。');
+      textarea.current?.focus();
+    }
   }
 
   function insertText(text: string) {
@@ -649,57 +723,69 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
 
   return <div className="compose-area">
     {error && <Notice>{error}</Notice>}
-    <form className="composer" onSubmit={submit}>
+    <form className={'composer' + (expanded ? ' composer-expanded' : '')} onSubmit={submit}>
+      <div className="compose-toolbar" role="group" aria-label="消息工具">
+        <div className="compose-tools">
+          <input type="file" ref={attachment} hidden onChange={event => { choose(event.target.files?.[0]); event.target.value = ''; }} />
+          <input type="file" ref={image} accept="image/png,image/jpeg,image/webp,image/gif" hidden
+            onChange={event => { choose(event.target.files?.[0]); event.target.value = ''; }} />
+          <button className="icon-button" type="button" aria-label="表情" title="表情" aria-expanded={picker === 'emoji'}
+            disabled={busy || !allowed} onClick={() => setPicker(value => value === 'emoji' ? undefined : 'emoji')}><Smile size={19} /></button>
+          <button className="icon-button" type="button" aria-label="添加图片" title="添加图片" disabled={busy || !allowed}
+            onClick={() => { setPicker(undefined); image.current?.click(); }}><Image size={19} /></button>
+          <button className="icon-button" type="button" aria-label="添加附件" title="添加附件" disabled={busy || !allowed}
+            onClick={() => { setPicker(undefined); attachment.current?.click(); }}><FolderPlus size={19} /></button>
+          {typeof navigator.clipboard?.read === 'function' && <button className="icon-button" type="button" aria-label="粘贴图片" title="粘贴图片"
+            disabled={busy || !allowed} onClick={() => void pasteImage()}><Clipboard size={18} /></button>}
+          {members.length > 0 && <button className="icon-button" type="button" aria-label="@提醒" title="@提醒" aria-expanded={picker === 'mentions'}
+            disabled={busy || !allowed} onClick={() => setPicker(value => value === 'mentions' ? undefined : 'mentions')}><AtSign size={19} /></button>}
+          <button className="icon-button" type="button" aria-label="使用 Ctrl 或 ⌘ 加 Enter 发送"
+            title={modifiedEnter ? 'Ctrl / ⌘ + Enter 发送 · 点击使用 Enter' : 'Enter 发送 · 点击更改快捷键'}
+            aria-pressed={modifiedEnter} onClick={() => { setModifiedEnter(value => !value); textarea.current?.focus(); }}><SquareCheck size={18} /></button>
+          {allowed && picker === 'emoji' && <div className="mention-picker emoji-picker" role="group" aria-label="选择表情" onKeyDown={event => {
+            if (event.key === 'Escape') { setPicker(undefined); textarea.current?.focus(); }
+          }}>
+            {emojiOptions.map(emoji => <button type="button" key={emoji} onClick={() => insertText(emoji)}>{emoji}</button>)}
+          </div>}
+          {allowed && picker === 'mentions' && <div className="mention-picker" role="group" aria-label="选择提醒成员" onKeyDown={event => {
+            if (event.key === 'Escape') { setPicker(undefined); textarea.current?.focus(); }
+          }}>
+            {members.map(member => <button key={member.name} type="button" aria-label={'@' + member.name}
+              aria-pressed={mentions.includes(member.name)} disabled={busy} onClick={() => {
+                setMentions(current => current.includes(member.name) ? current.filter(name => name !== member.name) : [...current, member.name]);
+                setPicker(undefined);
+                textarea.current?.focus();
+              }}>
+              <span>{member.name}</span>{mentions.includes(member.name) && <Check size={15} aria-hidden="true" />}
+            </button>)}
+          </div>}
+        </div>
+        <button className="icon-button push-end" type="button" aria-label={expanded ? '收起输入区' : '展开输入区'}
+          title={expanded ? '收起输入区' : '展开输入区'} aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+          {expanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+        </button>
+      </div>
       {reply && <div className="chat-quoted compose-quote">
         <span>回复 {reply.sender} · {reply.body || reply.fileName}</span>
         <button className="icon-button" type="button" aria-label="取消回复" onClick={cancelReply}><X size={15} /></button>
       </div>}
       {!allowed && <p className="chat-permission-note">{reply ? '当前规则禁止回复' : '当前规则仅允许回复，请从对方的消息选择「回复」。'}</p>}
       <textarea ref={textarea} aria-label="消息内容" value={draft} onChange={event => setDraft(event.target.value)} maxLength={1000} disabled={busy || !allowed}
-        placeholder="输入消息…" onKeyDown={event => {
+        placeholder="请输入消息…" onPaste={event => {
+          const image = Array.from(event.clipboardData.files).find(item => item.type.startsWith('image/'));
+          if (image) { event.preventDefault(); choose(image); }
+        }} onKeyDown={event => {
           if (event.key === 'Escape') setPicker(undefined);
-          if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-          if (event.metaKey || event.ctrlKey) {
-            event.preventDefault();
-            insertText('\n');
-          } else if (!event.shiftKey && !event.altKey) {
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.shiftKey || event.altKey) return;
+          const modifier = event.metaKey || event.ctrlKey;
+          if (modifier === modifiedEnter) {
             event.preventDefault();
             event.currentTarget.form?.requestSubmit();
+          } else if (modifier) {
+            event.preventDefault();
+            insertText('\n');
           }
         }} />
-      <div className="compose-actions"><div className="compose-tools">
-        <input type="file" ref={attachment} hidden onChange={event => { choose(event.target.files?.[0]); event.target.value = ''; }} />
-        <input type="file" ref={image} accept="image/png,image/jpeg,image/webp,image/gif" hidden
-          onChange={event => { choose(event.target.files?.[0]); event.target.value = ''; }} />
-        <button className="icon-button" type="button" aria-label="表情" title="表情" aria-expanded={picker === 'emoji'}
-          disabled={busy || !allowed} onClick={() => setPicker(value => value === 'emoji' ? undefined : 'emoji')}><Smile size={18} /></button>
-        {members.length > 0 && <button className="icon-button" type="button" aria-label="@提醒" title="@提醒" aria-expanded={picker === 'mentions'}
-          disabled={busy || !allowed} onClick={() => setPicker(value => value === 'mentions' ? undefined : 'mentions')}><AtSign size={18} /></button>}
-        <button className="icon-button" type="button" aria-label="添加附件" title="添加附件" disabled={busy || !allowed}
-          onClick={() => { setPicker(undefined); attachment.current?.click(); }}><Paperclip size={18} /></button>
-        <button className="icon-button" type="button" aria-label="添加图片" title="添加图片" disabled={busy || !allowed}
-          onClick={() => { setPicker(undefined); image.current?.click(); }}><ImagePlus size={18} /></button>
-        {allowed && picker === 'emoji' && <div className="mention-picker emoji-picker" role="group" aria-label="选择表情" onKeyDown={event => {
-          if (event.key === 'Escape') { setPicker(undefined); textarea.current?.focus(); }
-        }}>
-          {emojiOptions.map(emoji => <button type="button" key={emoji} onClick={() => insertText(emoji)}>{emoji}</button>)}
-        </div>}
-        {allowed && picker === 'mentions' && <div className="mention-picker" role="group" aria-label="选择提醒成员" onKeyDown={event => {
-          if (event.key === 'Escape') { setPicker(undefined); textarea.current?.focus(); }
-        }}>
-          {members.map(member => <button key={member.name} type="button" aria-label={'@' + member.name}
-            aria-pressed={mentions.includes(member.name)} disabled={busy} onClick={() => {
-              setMentions(current => current.includes(member.name) ? current.filter(name => name !== member.name) : [...current, member.name]);
-              setPicker(undefined);
-              textarea.current?.focus();
-            }}>
-            <span>{member.name}</span>{mentions.includes(member.name) && <Check size={15} aria-hidden="true" />}
-          </button>)}
-        </div>}
-      </div><small>Enter 发送 · Ctrl / ⌘ + Enter 换行</small>
-        <button className="button primary" disabled={!allowed || busy || (!draft.trim() && !file && !mentions.length)}>
-          <Send size={16} />{busy ? '发送中…' : '发送'}
-        </button></div>
       {(file || mentions.length > 0) && <div className="compose-chips">
         {mentions.map(name => <button className="pill blue compose-mention" key={name} type="button" disabled={busy}
           aria-label={'移除提醒 ' + name} onClick={() => setMentions(current => current.filter(member => member !== name))}>
@@ -707,6 +793,12 @@ function Composer({ client, path, members, sent, reply, cancelReply, canStart, c
         </button>)}
         {file && <button className="button" type="button" aria-label={'移除附件 ' + file.name} disabled={busy} onClick={() => setFile(null)}>{file.name}<X size={13} /></button>}
       </div>}
+      <div className="compose-actions">
+        <button className="button primary" title={modifiedEnter ? 'Ctrl / ⌘ + Enter 发送' : 'Enter 发送'}
+          disabled={!allowed || busy || (!draft.trim() && !file && !mentions.length)}>
+          <Send size={17} />{busy ? '发送中…' : '发送'}
+        </button>
+      </div>
     </form>
   </div>;
 }
