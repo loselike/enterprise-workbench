@@ -5,7 +5,9 @@ import { departmentName } from '../../directory-data';
 import { Empty, Modal, Notice, PageControls, SearchInput } from '../../ui';
 import { roleDelta, roleName, type AccountState, type Page, type Role } from './roles';
 
+type AccountPermission = { id: string; label: string; source: string; scope: string; state: string };
 type Account = AccountState & {
+  permissions?: AccountPermission[];
   code: string; name: string; department: string; job: string; login?: string; needsCredentials?: boolean; revision: number; systemAdmin: boolean; auditReader: boolean; editable: boolean; crossDepartmentChat: boolean; canSetCrossDepartmentChat: boolean;
 };
 
@@ -219,7 +221,15 @@ function AccountDetails({ client, account, department, roles, edit, close, start
           {fault && <Notice>{fault.text}</Notice>}
         </section>
         <section className="admin-grants">
-          <h3>已分配的角色和权限</h3>
+          <h3>授权来源与生效范围</h3>
+          {account.permissions && <div className="table-scroll"><table aria-label="授权来源与生效范围">
+            <thead><tr><th scope="col">权限</th><th scope="col">来源</th><th scope="col">适用范围</th><th scope="col">状态</th></tr></thead>
+            <tbody>{account.permissions.map(item => <tr key={item.id}>
+              <td>{item.label}</td><td>{item.source}</td><td>{item.scope}</td><td>{item.state}</td>
+            </tr>)}</tbody>
+          </table></div>}
+          <p className="muted">案件、文件和会话的具体访问范围还会根据对象所属部门、文件授权或群成员身份判断。</p>
+          <h3>已分配角色</h3>
           {!account.enabled && <Notice tone="info">账号停用期间，以下授权暂停生效。</Notice>}
           {roles.filter(role => accountRoleIDs(account).includes(role.id)).map(role => <details key={role.id} className="admin-grant">
             <summary><strong>{role.name}</strong><span className="pill blue">{role.assignable ? '部门分配' : '单独授权'}</span></summary>

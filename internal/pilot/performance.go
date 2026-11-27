@@ -93,6 +93,9 @@ func (s service) performance(w http.ResponseWriter, req *http.Request, user case
 	}
 	imports, err := s.db.Query(ctx, `
 	    SELECT id, kind, filename, status, total_count, success_count FROM pilot_performance_import
+	    WHERE department = $1 AND data_month = $2::date
+	    UNION ALL
+	    SELECT id::text, '月度汇总', filename, '已完成', row_count, row_count FROM workbench_performance_snapshot
 	    WHERE department = $1 AND data_month = $2::date ORDER BY id LIMIT 100`, user.Department, month.Format("2006-01-02"))
 	if err != nil {
 		unavailable(w, "list performance imports")

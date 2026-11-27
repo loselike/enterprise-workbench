@@ -41,4 +41,6 @@ cp migrations/0017_chat_group_management.sql "$stage/init/19-chat-group-manageme
 cp migrations/0018_file_services.sql "$stage/init/20-file-services-schema.sql"
 cp migrations/0019_chat_file_storage.sql "$stage/init/21-chat-file-storage-schema.sql"
 cp migrations/0020_case_assignees.sql "$stage/init/22-case-assignees-schema.sql"
+cp migrations/0021_operational_workflows.sql "$stage/init/23-operational-workflows-schema.sql"
+cp migrations/0022_performance_snapshot.sql "$stage/init/24-performance-snapshot-schema.sql"
 COPYFILE_DISABLE=1 tar -czf "$output" -C "$stage" .

@@ -67,3 +67,8 @@ WHERE id = sqlc.arg(id);
 
 -- name: SettlementByID :one
 SELECT * FROM performance_settlement WHERE id = sqlc.arg(id) AND department = sqlc.arg(department);
+
+-- name: LockPerformanceMonth :exec
+SELECT pg_advisory_xact_lock(hashtextextended(
+    sqlc.arg(department)::text || ':' || to_char(sqlc.arg(data_month)::date, 'YYYY-MM'), 822437
+));

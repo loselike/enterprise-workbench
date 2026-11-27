@@ -127,6 +127,10 @@ func (s service) fileCenterList(w http.ResponseWriter, req *http.Request, user c
 		failure(w, http.StatusBadRequest, "请选择文件视图")
 		return
 	}
+	if req.URL.Query().Has("page") {
+		s.fileCenterPage(w, req, user, view, parent, conditions)
+		return
+	}
 	query := `SELECT ` + fileCenterFields + ` FROM pilot_file f ` + fileCenterJoin + `
 	    LEFT JOIN pilot_file_visit v ON v.file_id=f.id AND v.member=$2
 	    WHERE ` + fileCenterVisible + ` AND ` + conditions +

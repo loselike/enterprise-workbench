@@ -23,6 +23,8 @@ type Member = { name: string; code: string };
 type Details = { file: Entry; members: Member[]; activity: { actor: string; action: string; createdAt: string; ip?: string; result?: string }[]; location?: string[]; permissions?: Permissions };
 type SMB = { configured: boolean; writable: boolean; limited?: boolean; items: { name: string; path: string; kind: Entry['kind']; size: number; modifiedAt: string }[] };
 type SortKey = 'name'|'modifiedAt'|'size'|'kind';
+type SortOrder = 'ascending' | 'descending';
+type FilePage = { items: Entry[]; page: number; total: number };
 type Crumb = { id: string; name: string };
 type CreateAction = 'upload'|'folder';
 
@@ -92,7 +94,10 @@ export default function Files({ client, department, target, startUpload }: {
   const wideDetails = useWideDetail();
   const [view, setView] = useState<View>('department');
   const [crumbs, setCrumbs] = useState<Crumb[]>([]);
-  const [entries, setEntries] = useState<Entry[] | null>(null);
+  const [smbEntries, setSMBEntries] = useState<Entry[] | null>(null);
+  const [serverPage, setServerPage] = useState(1);
+  const [serverSort, setServerSort] = useState<{ key: SortKey; order: SortOrder }>({ key: 'modifiedAt', order: 'descending' });
+  const [serverResult, setServerResult] = useState<{ key: string; data: FilePage }>();
   const [smb, setSMB] = useState<SMB>();
   const [filter, setFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState<FileType | ''>('');
@@ -112,7 +117,7 @@ export default function Files({ client, department, target, startUpload }: {
   const [auditRevision, setAuditRevision] = useState(0);
   const pdfPermissions = detail?.file.id === pdf?.id ? detail?.permissions : undefined;
   const [smbSelected, setSMBSelected] = useState<Entry>();
-  const [checked, setChecked] = useState<string[]>([]);
+  const [checked, setChecked] = useState<Entry[]>([]);
   const fileList = useRef<HTMLDivElement>(null);
   const [operation, setOperation] = useState<{ action: Action; items: Entry[] }>();
   const [modal, setModal] = useState<CreateAction | null>(startUpload ? 'upload' : null);
@@ -122,14 +127,28 @@ export default function Files({ client, department, target, startUpload }: {
   const [busyDownload, setBusyDownload] = useState(false);
   const parent = crumbs.at(-1)?.id ?? '';
   const needle = useDeferredValue(filter.trim().toLowerCase());
-  const visible = (entries ?? []).filter(row => row.name.toLowerCase().includes(needle) &&
+  const path = '/file-center' + query({
+    view, parent, q: needle, type: typeFilter, page: String(serverPage), size: String(pageSize),
+    sort: serverSort.key, direction: serverSort.order === 'ascending' ? 'asc' : 'desc',
+  });
+  const requestKey = path + '#' + revision;
+  const pageData = serverResult?.key === requestKey ? serverResult.data : undefined;
+  const local = view === 'smb';
+  const entries = local ? smbEntries : pageData?.items;
+  const smbVisible = (smbEntries ?? []).filter(row => row.name.toLowerCase().includes(needle) &&
     (!typeFilter || fileType(row) === typeFilter));
-  const table = useRows<Entry, SortKey>(visible, 'modifiedAt', compare, 'descending', pageSize);
-  const chosen = visible.filter(row => checked.includes(row.id));
-  const selectedEntry = (entries ?? []).find(row => row.id === selected);
+  const localTable = useRows<Entry, SortKey>(smbVisible, 'modifiedAt', compare, 'descending', pageSize);
+  const table = local ? localTable : {
+    rows: pageData?.items ?? [], page: pageData?.page ?? serverPage,
+    canNext: Boolean(pageData && pageData.page * pageSize < pageData.total),
+    order: (key: SortKey) => key === serverSort.key ? serverSort.order : undefined,
+  };
+  const total = local ? smbVisible.length : pageData?.total ?? 0;
+  const chosen = checked;
+  const selectedEntry = entries?.find(row => row.id === selected) ?? (detail?.file.id === selected ? detail?.file : undefined);
   const single = chosen.length === 0 ? selectedEntry : undefined;
   const canCreate = view === 'personal' || view === 'department' || (view === 'smb' && smb?.writable);
-  const allOnPage = table.rows.length > 0 && table.rows.every(row => checked.includes(row.id));
+  const allOnPage = table.rows.length > 0 && table.rows.every(row => checked.some(item => item.id === row.id));
   const base = rootName(view) + (view === 'department' ? ' / ' + department : '');
 
   useEffect(() => {
@@ -141,25 +160,35 @@ export default function Files({ client, department, target, startUpload }: {
   }, [client]);
 
   useEffect(() => {
+    if (view !== 'smb') return;
     const controller = new AbortController();
-    if (view === 'smb') {
-      client.json<SMB>('/file-center/smb' + query({ path:parent }), { signal:controller.signal }).then(response => {
-        if (controller.signal.aborted) return;
-        setSMB(response);
-        setEntries(response.items.map(row => ({ id:row.path, name:row.name, kind:row.kind, size:row.size, modifiedAt:row.modifiedAt,
-          space:'smb', parent, creator:'', modifiedBy:'', createdAt:'', favorite:false, deleted:false, canManage:false, canDownload:true })));
-        setError('');
-      }).catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
-    } else {
-      client.json<Entry[]>('/file-center' + query({ view,parent }), { signal:controller.signal }).then(rows => {
-        if (controller.signal.aborted) return;
-        setEntries(rows);
-        setError('');
-        if (view === 'department' && !parent) {
-          setRootFolders(rows.filter(row => row.kind === 'folder').map(({ id, name }) => ({ id, name })));
-        }
-      }).catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
-    }
+    client.json<SMB>('/file-center/smb' + query({ path:parent }), { signal:controller.signal }).then(response => {
+      if (controller.signal.aborted) return;
+      setSMB(response);
+      setSMBEntries(response.items.map(row => ({ id:row.path, name:row.name, kind:row.kind, size:row.size, modifiedAt:row.modifiedAt,
+        space:'smb', parent, creator:'', modifiedBy:'', createdAt:'', favorite:false, deleted:false, canManage:false, canDownload:true })));
+      setError('');
+    }).catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
+    return () => controller.abort();
+  }, [client,view,parent,revision]);
+
+  useEffect(() => {
+    if (view === 'smb') return;
+    const controller = new AbortController();
+    client.json<FilePage>(path, { signal:controller.signal }).then(data => {
+      if (controller.signal.aborted) return;
+      setServerResult({ key: requestKey, data });
+      setError('');
+    }).catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
+    return () => controller.abort();
+  }, [client,view,path,requestKey]);
+
+  useEffect(() => {
+    if (view !== 'department' || parent) return;
+    const controller = new AbortController();
+    client.json<Entry[]>('/file-center?view=department', { signal:controller.signal }).then(rows => {
+      if (!controller.signal.aborted) setRootFolders(rows.filter(row => row.kind === 'folder').map(({ id, name }) => ({ id, name })));
+    }).catch(() => {});
     return () => controller.abort();
   }, [client,view,parent,revision]);
 
@@ -167,7 +196,7 @@ export default function Files({ client, department, target, startUpload }: {
     setRevision(value => value + 1); setNotice(message); setError('');
   }
   function navigate(next:View,nextCrumbs:Crumb[] = []) {
-    if (next !== view || nextCrumbs.at(-1)?.id !== crumbs.at(-1)?.id) setEntries(null);
+    if (next !== view || nextCrumbs.at(-1)?.id !== crumbs.at(-1)?.id) setSMBEntries(null);
     if (next !== 'smb') setSMB(undefined);
     setView(next); setCrumbs(nextCrumbs); setSelected(undefined); setSMBSelected(undefined); setPDF(undefined);
     if (next === 'department') setDepartmentExpanded(true);
@@ -225,25 +254,32 @@ export default function Files({ client, department, target, startUpload }: {
   }
 
   function changePage(page: number) {
-    table.setPage(page);
+    localTable.setPage(page);
+    setServerPage(page);
     fileList.current?.scrollTo({ top: 0 });
   }
 
   function sortBy(key: SortKey) {
-    table.sort(key);
+    if (local) {
+      localTable.sort(key);
+    } else {
+      setServerSort(current => ({ key, order: current.key === key && current.order === 'ascending' ? 'descending' : 'ascending' }));
+      setServerPage(1);
+    }
     fileList.current?.scrollTo({ top: 0 });
   }
 
-  function togglePage(select: boolean) {
-    const ids = table.rows.map(row => row.id);
-    setChecked(current => select ? [...new Set([...current, ...ids])] : current.filter(id => !ids.includes(id)));
+  function updateChecked(rows: Entry[], select: boolean) {
+    setChecked(current => {
+      const updated = new Map(current.map(row => [row.id, row]));
+      rows.forEach(row => { if (select) updated.set(row.id, row); else updated.delete(row.id); });
+      return [...updated.values()];
+    });
   }
 
   function checkbox(row: Entry) {
-    return <input type="checkbox" aria-label={'选择 ' + row.name} checked={checked.includes(row.id)} onChange={event => {
-      const select = event.target.checked;
-      setChecked(current => select ? [...current, row.id] : current.filter(id => id !== row.id));
-    }} />;
+    return <input type="checkbox" aria-label={'选择 ' + row.name} checked={checked.some(item => item.id === row.id)}
+      onChange={event => updateChecked([row], event.target.checked)} />;
   }
 
   function actions(items: Entry[], close?: () => void) {
@@ -399,7 +435,7 @@ export default function Files({ client, department, target, startUpload }: {
               <col className="file-col-actor" /><col className="file-col-date" /><col className="file-col-actions" /></colgroup>
             <thead><tr>
               <th scope="col"><input type="checkbox" aria-label="全选当前页" disabled={table.rows.length === 0}
-                checked={allOnPage} onChange={event => togglePage(event.target.checked)} /></th>
+                checked={allOnPage} onChange={event => updateChecked(table.rows, event.target.checked)} /></th>
               <SortHeading order={table.order('name')} onClick={() => sortBy('name')}>名称</SortHeading>
               <SortHeading order={table.order('kind')} onClick={() => sortBy('kind')}>类型</SortHeading>
               <SortHeading order={table.order('size')} onClick={() => sortBy('size')}>大小</SortHeading>
@@ -416,7 +452,7 @@ export default function Files({ client, department, target, startUpload }: {
           </table></div>}
           {showListing && layout === 'grid' && table.rows.length > 0 && <>
             <label className="file-card-select"><input type="checkbox" checked={allOnPage}
-              onChange={event => togglePage(event.target.checked)} />全选当前页</label>
+              onChange={event => updateChecked(table.rows, event.target.checked)} />全选当前页</label>
             <ul className="file-cards" aria-label="文件列表">
               {table.rows.map(row => <li key={row.id} className={row.id === selected ? 'selected-row' : undefined}>
                 <div className="file-card-tools">{checkbox(row)}{rowActions(row)}</div>
@@ -427,7 +463,7 @@ export default function Files({ client, department, target, startUpload }: {
           </>}
           {view === 'smb' && smb?.configured === false && <Empty>当前部门尚未配置 SMB 映射</Empty>}
           {!entries && !error && <Empty loading>正在读取目录…</Empty>}
-          {entries && visible.length === 0 && showListing && <Empty>
+          {entries && total === 0 && showListing && <Empty>
             {needle || typeFilter ? '未找到匹配的文件或文件夹' : crumbs.length ? '此文件夹为空' : '此视图暂无文件'}
           </Empty>}
         </div>
@@ -436,7 +472,7 @@ export default function Files({ client, department, target, startUpload }: {
             <select aria-label="每页显示条数" value={pageSize} onChange={event => { setPageSize(Number(event.target.value)); changePage(1); }}>
               {[20, 50, 100].map(size => <option key={size} value={size}>{size} 条</option>)}
             </select>
-          </label>}>共 {visible.length} 项</PageControls>}
+          </label>}>共 {total} 项</PageControls>}
       </div></>}
       {selected && <FileDetails key={view + ':' + selected} client={client} id={selected} external={smbSelected} department={department}
         close={closeDetail} revision={revision} tab={tab} onTab={setTab} updateDetail={setDetail}
@@ -448,9 +484,9 @@ export default function Files({ client, department, target, startUpload }: {
       close={() => setSearchOpen(false)} open={match => { setSearchOpen(false); setPDF(undefined); setTab('details'); setSMBSelected(undefined); setSelected(match.id); }} />}
     {office && <Suspense fallback={null}><OfficePreview client={client} id={office.id} name={office.name} close={() => setOffice(undefined)} /></Suspense>}
     {modal === 'upload' && <CreateDialog kind="file" uploadLimit={view === 'smb' ? inlineFileLimit : fileConfig?.uploadLimit ?? inlineFileLimit} client={client} view={view} parent={parent} close={() => setModal(null)}
-      done={() => { setModal(null); setFilter(''); table.setPage(1); refresh('文件已上传。'); }} />}
+      done={() => { setModal(null); setFilter(''); changePage(1); refresh('文件已上传。'); }} />}
     {modal === 'folder' && <CreateDialog kind="folder" client={client} view={view} parent={parent} close={() => setModal(null)}
-      done={() => { setModal(null); setFilter(''); table.setPage(1); refresh('已新建文件夹。'); }} />}
+      done={() => { setModal(null); setFilter(''); changePage(1); refresh('已新建文件夹。'); }} />}
     {operation && <ActionDialog action={operation.action} client={client} entries={operation.items}
       close={() => setOperation(undefined)} submit={submitAction} />}
   </section>;

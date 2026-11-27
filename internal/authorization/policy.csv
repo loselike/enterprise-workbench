@@ -1,5 +1,6 @@
 # Facts come from the session and authoritative database queries.
 # Actions are exact matches. Unmatched actions and conditions are denied.
+p, 10, company:publish_announcement, company_publisher, r.facts.Enabled && r.facts.SystemAdmin && (!r.facts.Formal || r.facts.AnnouncementPublisher), allow
 p, 10, account:manage, system, r.facts.Enabled && r.facts.SystemAdmin, allow
 p, 10, account:roles, roles, r.facts.Enabled && (r.facts.SystemAdmin || r.facts.AuditReader), allow
 p, 10, account:audit, audit, r.facts.Enabled && r.facts.AuditReader, allow

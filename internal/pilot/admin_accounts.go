@@ -27,19 +27,28 @@ type accountState struct {
 	Roles   []string `json:"roles"`
 }
 
+type accountPermission struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Source string `json:"source"`
+	Scope  string `json:"scope"`
+	State  string `json:"state"`
+}
+
 type managedAccount struct {
-	Code                      string `json:"code"`
-	Name                      string `json:"name"`
-	Department                string `json:"department"`
-	Login                     string `json:"login,omitempty"`
-	CrossDepartmentChat       bool   `json:"crossDepartmentChat"`
-	CanSetCrossDepartmentChat bool   `json:"canSetCrossDepartmentChat"`
-	NeedsCredentials          bool   `json:"needsCredentials,omitempty"`
-	Job                       string `json:"job"`
-	Revision                  int32  `json:"revision"`
-	SystemAdmin               bool   `json:"systemAdmin"`
-	AuditReader               bool   `json:"auditReader"`
-	Editable                  bool   `json:"editable"`
+	Code                      string              `json:"code"`
+	Name                      string              `json:"name"`
+	Department                string              `json:"department"`
+	Login                     string              `json:"login,omitempty"`
+	CrossDepartmentChat       bool                `json:"crossDepartmentChat"`
+	CanSetCrossDepartmentChat bool                `json:"canSetCrossDepartmentChat"`
+	NeedsCredentials          bool                `json:"needsCredentials,omitempty"`
+	Job                       string              `json:"job"`
+	Revision                  int32               `json:"revision"`
+	SystemAdmin               bool                `json:"systemAdmin"`
+	AuditReader               bool                `json:"auditReader"`
+	Editable                  bool                `json:"editable"`
+	Permissions               []accountPermission `json:"permissions,omitempty"`
 	accountState
 }
 
@@ -117,9 +126,50 @@ func (s service) listAdminAccounts(w http.ResponseWriter, req *http.Request, use
 	}
 	items := make([]managedAccount, 0, min(adminPageSize, len(rows)))
 	for _, row := range rows[:min(adminPageSize, len(rows))] {
-		items = append(items, accountView(row, account))
+		item := accountView(row, account)
+		item.Permissions = s.managedAccountPermissions(row)
+		items = append(items, item)
 	}
 	reply(w, http.StatusOK, map[string]any{"items": items, "hasNext": len(rows) > adminPageSize})
+}
+
+func (s service) managedAccountPermissions(row store.ListManagedAccountsRow) []accountPermission {
+	department := "本部门"
+	facts := authorization.Account{
+		Enabled: row.AccountEnabled, SystemAdmin: row.SystemAdmin, AuditReader: row.AuditReader,
+		Formal: s.formal != nil, ConfiguredReviewer: s.rtxReviewerCode != "" && s.rtxReviewerCode == row.Code,
+		AnnouncementPublisher: s.announcementPublisherCode != "" && s.announcementPublisherCode == row.Code,
+		CommunicationAdmin:    row.CommunicationAdmin, RuleAdmin: row.PerformanceRuleAdmin,
+		SettlementAdmin: row.PerformanceSettlementAdmin,
+	}
+	canSignIn := row.AccountEnabled && (!facts.Formal || row.HasCredentials)
+	facts.Enabled = canSignIn
+	status := func(granted, allowed bool) string {
+		switch {
+		case !granted:
+			return "未授权"
+		case !canSignIn:
+			return "暂未生效"
+		case allowed:
+			return "生效"
+		default:
+			return "需满足业务条件"
+		}
+	}
+	accountScope := department
+	if facts.Formal && facts.ConfiguredReviewer {
+		accountScope = "本部门及腾讯通登记账号"
+	}
+	return []accountPermission{
+		{"accounts", "账号管理", "系统管理员角色", accountScope, status(row.SystemAdmin, facts.Allows(authorization.ManageAccounts))},
+		{"audit", "审计日志", "审计查看员角色", department, status(row.AuditReader, facts.Allows(authorization.ReadAudit))},
+		{"communication", "通信规则", "通信管理员角色", department, status(row.CommunicationAdmin, facts.Allows(authorization.ManageCommunication))},
+		{"performanceRules", "业绩规则", "业绩规则管理员角色", department, status(row.PerformanceRuleAdmin, facts.Allows(authorization.ManagePerformanceRules))},
+		{"settlement", "业绩导入与结算", "佣金结算管理员角色", department, status(row.PerformanceSettlementAdmin, facts.Allows(authorization.ManageSettlements))},
+		{"caseAssignee", "分案候选", "案件经办人角色", department, status(row.CaseAssignee, facts.Formal && canSignIn)},
+		{"crossChat", "跨部门拉群", "单独授权", "同时需要建群权限或该群邀请权限", status(row.ChatCrossDepartment, false)},
+		{"postAnnouncements", "发布公司公告", "系统管理员角色与指定发布账号", "全体员工", status(row.SystemAdmin && (!facts.Formal || facts.AnnouncementPublisher), facts.Allows(authorization.PublishAnnouncement))},
+	}
 }
 
 var (

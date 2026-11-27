@@ -837,3 +837,77 @@ if "--write" in sys.argv:
     assert request(private_search, token_a2) == []
     assert any(event["action"]=="file_move" for event in request(center + "/" + cent_file, token_a)["activity"])
     print("通过：文件夹、上传下载、收藏、访问记录、批量下载、跨目录搜索及授权撤销、移动复制和回收恢复")
+
+    announcements = "/api/home/announcements"
+    request(announcements, expected=401)
+    assert request(announcements, token_a)["canPublish"]
+    assert not request(announcements, token_b)["canPublish"]
+    sample = {"title": "验收公告", "body": "仅用于隔离测试。"}
+    request(announcements, token_a2, sample, expected=403)
+    request(announcements, token_a, {"title": " ", "body": "text"}, expected=400)
+    issued = request(announcements, token_a, sample, expected=201)
+    assert request(announcements, token_b)["items"][0]["id"] == issued["id"]
+    assert not request(announcements, token_a2)["items"][0]["read"]
+    mark = announcements + "/" + issued["id"] + "/read"
+    request(mark, token_a2, method="PUT", expected=204)
+    request(mark, token_a2, method="PUT", expected=204)
+    request(announcements + "/not-an-id/read", token_a2, method="PUT", expected=404)
+    assert request(announcements, token_a2)["items"][0]["read"]
+    assert not request(announcements, token_b)["items"][0]["read"]
+    assert request("/api/home/tasks", token_a2) == {"items": [], "hasNext": False}
+    accounts = request(admin_users, token_a)["items"]
+    assert any(permission["id"] == "accounts" and permission["state"] == "生效" for permission in accounts[0]["permissions"])
+    assert any(permission["id"] == "postAnnouncements" and permission["state"] == "未授权" for permission in accounts[1]["permissions"])
+    print("通过：首页公司公告发布、账号隔离的已读状态、无权限发布拒绝及账号授权范围")
+
+    import_prefix = "/api/performance/import-"
+    assert request(import_prefix + "access", token_a)["canImport"]
+    assert not request(import_prefix + "access", token_b)["canImport"]
+    request(import_prefix + "template", token_b, expected=403)
+    template = request(import_prefix + "template", token_a)
+    csv_file = template + b"E001,100000.00,450.12,0.45,80,92.40\r\nE002,20000,60.01,0.30,88,10.11\r\n"
+    data_month = "2091-11"
+    suffix = "?name=monthly-check.csv&month=" + data_month
+    preview_path = import_prefix + "preview" + suffix
+    import_path = import_prefix + "commit" + suffix
+    request(preview_path, token_b, csv_file, expected=403)
+    request(preview_path, token_a, csv_file.replace(b"E002", b"E003"), expected=400)
+    request(preview_path, token_a, csv_file.replace(b"E002", b"E001"), expected=400)
+    preview = request(preview_path, token_a, csv_file)
+    assert preview["principalCents"] == 12_000_000 and preview["recoveredCents"] == 51_013
+    assert preview["commissionCents"] == 10_251
+    checked = {"X-Import-Preview": preview["digest"]}
+    request(import_path, token_a, csv_file.replace(b"60.01", b"60.10"), expected=409, extra_headers=checked)
+    request(import_path.replace(data_month, "2091-12"), token_a, csv_file, expected=409, extra_headers=checked)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        replies = list(workers.map(lambda _: request(import_path, token_a, csv_file, expected=(200, 201), extra_headers=checked), range(2)))
+    assert replies[0]["id"] == replies[1]["id"] and {value["duplicate"] for value in replies} == {True, False}
+    assert request(preview_path, token_a, csv_file)["existingId"] == replies[0]["id"]
+    changed = csv_file.replace(b"60.01", b"70.10")
+    other_snapshot = request(preview_path, token_a, changed)
+    assert other_snapshot["blockedReason"]
+    request(import_path, token_a, changed, expected=409, extra_headers={"X-Import-Preview": other_snapshot["digest"]})
+    monthly = "/api/performance?sort=recovery&month=" + data_month
+    assert len(request(monthly, token_a)["rows"]) == 2
+    assert request(monthly, token_a)["imports"][0]["kind"] == "月度汇总"
+    assert request(monthly, token_b)["rows"] == []
+    request("/api/performance/settlements", token_a, {"month": data_month}, expected=201)
+    print("通过：月度业绩预览与入库、本部门已启用工号、跨部门拒绝、并发判重及结算快照")
+
+    paged_folder = request(center + "/folders", token_a, {"view": "department", "parent": "", "name": "分页验收目录"}, 201)["id"]
+    staged = {}
+    for index in range(22):
+        name = f"page-{index:02}.txt"
+        path = center + "/upload?view=department&parent=" + paged_folder + "&name=" + name
+        staged[name] = request(path, token_a, b"pagination", 201)["id"]
+    params = center + f"?view=department&parent={paged_folder}&size=20&sort=name&direction=asc"
+    first = request(params + "&page=1", token_a2)
+    second = request(params + "&page=2", token_a2)
+    assert first["total"] == second["total"] == 22
+    assert first["page"] == 1 and second["page"] == 2
+    assert [row["name"] for row in first["items"] + second["items"]] == sorted(staged)
+    assert request(params + "&page=99", token_a2)["page"] == 2
+    assert request(params + "&page=1&q=page-01&type=other", token_a2)["items"][0]["id"] == staged["page-01.txt"]
+    assert request(params + "&page=1&type=word", token_a2)["total"] == 0
+    request(params + "&page=1", token_b, expected=404)
+    print("通过：文件目录服务端排序、跨页不重复、文件类型及名称筛选、跨部门拒绝")

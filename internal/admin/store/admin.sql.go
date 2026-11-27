@@ -216,7 +216,8 @@ const listManagedAccounts = `-- name: ListManagedAccounts :many
 SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
        p.performance_rule_admin, p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.chat_cross_department,
        COALESCE(w.username, r.source_login, '') AS login,
-       COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials
+       COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials,
+       (w.account_code IS NOT NULL)::boolean AS has_credentials
 FROM pilot_directory_person p
 LEFT JOIN workbench_registration r ON r.provisioned_code = p.code
 LEFT JOIN workbench_password w ON w.account_code = p.code
@@ -265,6 +266,7 @@ type ListManagedAccountsRow struct {
 	ChatCrossDepartment        bool
 	Login                      string
 	NeedsCredentials           bool
+	HasCredentials             bool
 }
 
 func (q *Queries) ListManagedAccounts(ctx context.Context, arg ListManagedAccountsParams) ([]ListManagedAccountsRow, error) {
@@ -299,6 +301,7 @@ func (q *Queries) ListManagedAccounts(ctx context.Context, arg ListManagedAccoun
 			&i.ChatCrossDepartment,
 			&i.Login,
 			&i.NeedsCredentials,
+			&i.HasCredentials,
 		); err != nil {
 			return nil, err
 		}
@@ -412,7 +415,8 @@ const lockManagedAccount = `-- name: LockManagedAccount :one
 SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
        p.performance_rule_admin, p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.chat_cross_department,
        COALESCE(w.username, r.source_login, '') AS login,
-       COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials
+       COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials,
+       (w.account_code IS NOT NULL)::boolean AS has_credentials
 FROM pilot_directory_person p
 LEFT JOIN workbench_registration r ON r.provisioned_code = p.code
 LEFT JOIN workbench_password w ON w.account_code = p.code
@@ -444,6 +448,7 @@ type LockManagedAccountRow struct {
 	ChatCrossDepartment        bool
 	Login                      string
 	NeedsCredentials           bool
+	HasCredentials             bool
 }
 
 func (q *Queries) LockManagedAccount(ctx context.Context, arg LockManagedAccountParams) (LockManagedAccountRow, error) {
@@ -465,6 +470,7 @@ func (q *Queries) LockManagedAccount(ctx context.Context, arg LockManagedAccount
 		&i.ChatCrossDepartment,
 		&i.Login,
 		&i.NeedsCredentials,
+		&i.HasCredentials,
 	)
 	return i, err
 }

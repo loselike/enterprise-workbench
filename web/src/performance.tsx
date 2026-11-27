@@ -1,11 +1,12 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { Download } from 'lucide-react';
+import { Download, Upload } from 'lucide-react';
 import { type Client, defaultPerformanceMonth, downloadBlob, errorText, money } from './api';
 import type { WorkbenchView } from './main';
 import PerformanceOverview, { type PerformanceSort } from './modules/performance/overview';
 import { collator, Empty, Notice, PageControls, SearchInput, SortHeading, Tabs, useRows } from './ui';
 
 const PerformanceRules = lazy(() => import('./modules/performance/rules'));
+const PerformanceImport = lazy(() => import('./modules/performance/import-snapshot'));
 const CommissionSettlement = lazy(() => import('./modules/performance/settlement'));
 
 type Totals = { principalCents: number; recoveredCents: number; commissionCents: number };
@@ -48,6 +49,8 @@ export default function Performance({ client, department, initialView, initialMo
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
+  const [importAccess, setImportAccess] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const overview = tab === 'overview';
   const rules = tab === 'rules';
   const settlement = tab === 'settlement';
@@ -64,6 +67,15 @@ export default function Performance({ client, department, initialView, initialMo
       .catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
     return () => controller.abort();
   }, [client, month, sort, page, revision, report, detailAgent]);
+
+  useEffect(() => {
+    if (tab !== 'history') return;
+    const controller = new AbortController();
+    client.json<{ canImport: boolean }>('/performance/import-access', { signal: controller.signal })
+      .then(value => { if (!controller.signal.aborted) setImportAccess(value.canImport); })
+      .catch(() => { if (!controller.signal.aborted) setImportAccess(false); });
+    return () => controller.abort();
+  }, [client, tab]);
 
   function resetResults() {
     setError('');
@@ -122,7 +134,13 @@ export default function Performance({ client, department, initialView, initialMo
           placeholder="筛选当前页业务员" />}
         {tab !== 'history' && <button className="button push-end" disabled={rows.length === 0}
           onClick={() => exportRows(rows, month, commission)}><Download size={16} />{agent.trim() ? '导出当前筛选结果 CSV' : '导出当前页 CSV'}</button>}
+        {tab === 'history' && importAccess && <button className="button primary push-end" disabled={!month}
+          onClick={() => setShowImport(true)}><Upload size={16} />导入月度业绩</button>}
       </div>
+      {tab === 'history' && showImport && <Suspense fallback={<Empty loading>正在打开业绩导入…</Empty>}>
+        <PerformanceImport client={client} month={month} department={department} close={() => setShowImport(false)}
+          imported={() => { setShowImport(false); resetResults(); setRevision(value => value + 1); }} />
+      </Suspense>}
       {error && <div className="pane-inset"><Notice>{error} <button className="text-button" onClick={() => {
         resetResults(); setRevision(value => value + 1);
       }}>重试</button></Notice></div>}
@@ -171,15 +189,15 @@ function ImportHistory({ rows }: { rows: ImportRow[] }) {
     (a, b, key) => collator.compare(a[key], b[key]));
 
   return <>
-    <div className="section-header"><h2>委案与还款导入历史</h2></div>
+    <div className="section-header"><h2>业绩导入历史</h2></div>
     <div className="toolbar pane-inset">
       <SearchInput label="搜索导入任务" value={filter} onChange={value => { setFilter(value); table.setPage(1); }}
         placeholder="任务号或文件名" />
       <select aria-label="导入类型" value={kind} onChange={event => { setKind(event.target.value); table.setPage(1); }}>
-        <option value="">全部类型</option><option value="委案">委案</option><option value="还款">还款</option>
+        <option value="">全部类型</option><option value="委案">委案</option><option value="还款">还款</option><option value="月度汇总">月度汇总</option>
       </select>
     </div>
-    <div className="table-scroll"><table aria-label="委案与还款导入历史">
+    <div className="table-scroll"><table aria-label="业绩导入历史">
       <thead><tr><SortHeading order={table.order('id')} onClick={() => table.sort('id')}>任务</SortHeading><th scope="col">类型</th>
         <SortHeading order={table.order('filename')} onClick={() => table.sort('filename')}>文件</SortHeading>
         <th scope="col">处理状态</th><th scope="col">成功 / 总数</th></tr></thead>

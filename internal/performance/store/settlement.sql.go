@@ -71,6 +71,22 @@ func (q *Queries) FinalizeSettlement(ctx context.Context, arg FinalizeSettlement
 	return err
 }
 
+const lockPerformanceMonth = `-- name: LockPerformanceMonth :exec
+SELECT pg_advisory_xact_lock(hashtextextended(
+    $1::text || ':' || to_char($2::date, 'YYYY-MM'), 822437
+))
+`
+
+type LockPerformanceMonthParams struct {
+	Department string
+	DataMonth  pgtype.Date
+}
+
+func (q *Queries) LockPerformanceMonth(ctx context.Context, arg LockPerformanceMonthParams) error {
+	_, err := q.db.Exec(ctx, lockPerformanceMonth, arg.Department, arg.DataMonth)
+	return err
+}
+
 const lockSettlement = `-- name: LockSettlement :one
 SELECT id, department, data_month, revision, created_at, created_by, locked_at, locked_by FROM performance_settlement WHERE id = $1 AND department = $2 FOR UPDATE
 `

@@ -45,6 +45,7 @@ type AccountAction string
 
 const (
 	ManageAccounts         AccountAction = "account:manage"
+	PublishAnnouncement    AccountAction = "company:publish_announcement"
 	ReadRoleCatalog        AccountAction = "account:roles"
 	ReadAudit              AccountAction = "account:audit"
 	ReviewRTX              AccountAction = "account:rtx_review"
@@ -58,11 +59,11 @@ const (
 )
 
 type Account struct {
-	Department, TargetDepartment                   string
-	Enabled, SystemAdmin, AuditReader              bool
-	Formal, ConfiguredReviewer                     bool
-	TargetSystemAdmin, SameAccount                 bool
-	CommunicationAdmin, RuleAdmin, SettlementAdmin bool
+	Department, TargetDepartment                      string
+	Enabled, SystemAdmin, AuditReader                 bool
+	Formal, ConfiguredReviewer, AnnouncementPublisher bool
+	TargetSystemAdmin, SameAccount                    bool
+	CommunicationAdmin, RuleAdmin, SettlementAdmin    bool
 }
 
 func (a Account) Allows(action AccountAction) bool { return allowed(string(action), a) }

@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"workbench.local/workbench/internal/telemetry"
 )
 
 const (
@@ -32,6 +34,7 @@ type Target struct {
 type Event struct {
 	Target
 	MessageID int64
+	queuedAt  time.Time
 }
 
 type pendingEvent struct {
@@ -91,9 +94,11 @@ func (b *Bridge) Done() <-chan struct{} { return b.ctx.Done() }
 func (b *Bridge) Publish(event Event) {
 	// The database write has already committed. Periodic synchronization covers
 	// outages, queue pressure, and process restarts.
+	event.queuedAt = time.Now()
 	select {
 	case b.queue <- event:
 	default:
+		telemetry.OpenIM(b.ctx, "queue_full", 0)
 	}
 }
 
@@ -138,7 +143,8 @@ func (b *Bridge) Callback(w http.ResponseWriter, req *http.Request) {
 	b.mu.Lock()
 	event, found := b.pending[callback.Nonce]
 	delete(b.pending, callback.Nonce)
-	if found && time.Now().Before(event.expires) {
+	delivered := found && time.Now().Before(event.expires)
+	if delivered {
 		for ch := range b.subscribers[event.event.Target] {
 			// A refresh reads the latest authorized snapshot. Coalesce bursts.
 			select {
@@ -149,6 +155,9 @@ func (b *Bridge) Callback(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	b.mu.Unlock()
+	if delivered && !event.event.queuedAt.IsZero() {
+		telemetry.OpenIM(req.Context(), "delivered", time.Since(event.event.queuedAt))
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = io.WriteString(w, `{"actionCode":0,"errCode":0,"nextCode":0}`)
 }
@@ -161,9 +170,11 @@ func (b *Bridge) run() {
 			return
 		case event := <-b.queue:
 			if time.Now().Before(retryAfter) {
+				telemetry.OpenIM(b.ctx, "backoff", 0)
 				continue
 			}
 			if err := b.deliver(event); err != nil && b.ctx.Err() == nil {
+				telemetry.OpenIM(b.ctx, "failed", 0)
 				log.Printf("workbench OpenIM delivery unavailable: %v", err)
 				retryAfter = time.Now().Add(3 * time.Second)
 			}

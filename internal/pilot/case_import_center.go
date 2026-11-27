@@ -14,6 +14,7 @@ import (
 
 	"workbench.local/workbench/internal/cases"
 	"workbench.local/workbench/internal/cases/store"
+	"workbench.local/workbench/internal/telemetry"
 )
 
 const importHistoryPageSize = 12
@@ -198,6 +199,7 @@ func (s service) previewImportRows(w http.ResponseWriter, req *http.Request, use
 
 func (s service) commitImportJob(w http.ResponseWriter, req *http.Request, user cases.Identity) {
 	id, ctx := chi.URLParam(req, "jobID"), req.Context()
+	var outcome string
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		queries := store.New(tx)
 		job, err := queries.LockImportJob(ctx, store.LockImportJobParams{ScopeKey: user.Department, ID: id, Actor: user.Name})
@@ -228,6 +230,14 @@ func (s service) commitImportJob(w http.ResponseWriter, req *http.Request, user 
 		if err := queries.FinishImportJob(ctx, store.FinishImportJobParams{ID: id, BatchID: batch, Succeeded: count}); err != nil {
 			return err
 		}
+		switch {
+		case count == 0:
+			outcome = "failed"
+		case count < int32(len(rows)):
+			outcome = "partial"
+		default:
+			outcome = "completed"
+		}
 		return audit(ctx, tx, user, "case_import", id)
 	})
 	switch {
@@ -236,8 +246,12 @@ func (s service) commitImportJob(w http.ResponseWriter, req *http.Request, user 
 	case errors.Is(err, errRetryClaimed):
 		failure(w, http.StatusConflict, "部分失败行已由其他重试任务提交，请刷新导入记录")
 	case err != nil:
+		telemetry.Import(ctx, "case", "error")
 		unavailable(w, "commit import job")
 	default:
+		if outcome != "" {
+			telemetry.Import(ctx, "case", outcome)
+		}
 		s.replyImportJob(w, req, user, id, http.StatusOK)
 	}
 }
