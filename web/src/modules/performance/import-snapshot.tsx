@@ -18,6 +18,7 @@ export default function PerformanceImport({ client, month, department, close, im
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(false);
   const pageSize = 12;
+  const fileLimit = 1 << 20;
 
   async function template() {
     setError('');
@@ -30,7 +31,7 @@ export default function PerformanceImport({ client, month, department, close, im
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !file || file.size > 1 << 20 || preview?.blockedReason || preview?.existingId) return;
+    if (busy || !file || file.size > fileLimit || preview?.blockedReason || preview?.existingId) return;
     setBusy(true);
     setError('');
     const params = new URLSearchParams({ month, name: file.name });
@@ -52,7 +53,7 @@ export default function PerformanceImport({ client, month, department, close, im
   }
 
   return <Modal title="导入月度业绩" variant="side" close={close} closeDisabled={busy}>
-    <form className="pane-inset admin-form" onSubmit={submit}>
+    <form className="pane-inset performance-import-form" onSubmit={submit}>
       <p>{department} · {month}</p>
       <Notice tone="info">上传已核对的月度汇总。每个业务员工号一行，文件为 UTF-8 CSV，最多 1 MB。确认前请核对委托金额、回收金额和佣金合计。</Notice>
       <div className="toolbar"><button className="button" type="button" disabled={busy} onClick={() => void template()}>
@@ -62,7 +63,7 @@ export default function PerformanceImport({ client, month, department, close, im
           setFile(event.target.files?.[0]); setPreview(undefined); setError('');
         }} />
       </label>
-      {file && file.size > 1 << 20 && <Notice>文件超过 1 MB，请检查汇总文件。</Notice>}
+      {file && file.size > fileLimit && <Notice>文件超过 1 MB，请检查汇总文件。</Notice>}
       {error && <Notice>{error}</Notice>}
       {preview && <>
         {preview.blockedReason && <Notice>{preview.blockedReason}</Notice>}
@@ -85,7 +86,7 @@ export default function PerformanceImport({ client, month, department, close, im
       </>}
       <div className="toolbar">
         <button type="button" className="button push-end" onClick={close} disabled={busy}>关闭</button>
-        <button className="button primary" disabled={!file || file.size > 1 << 20 || busy || !!preview?.existingId || !!preview?.blockedReason}>
+        <button className="button primary" disabled={!file || file.size > fileLimit || busy || !!preview?.existingId || !!preview?.blockedReason}>
           {busy ? '处理中…' : preview ? '确认导入' : '预览核对'}
         </button>
       </div>

@@ -37,3 +37,6 @@
   .overview-trend { padding-inline: 4px; gap: 1px; }
   .overview-month { overflow-wrap: anywhere; }
 }
+
+.performance-import-form { display: grid; gap: 12px; min-width: 0; }
+.performance-import-form .table-scroll { min-width: 0; }
