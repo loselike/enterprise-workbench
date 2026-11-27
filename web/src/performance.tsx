@@ -51,6 +51,7 @@ export default function Performance({ client, department, initialView, initialMo
   const [revision, setRevision] = useState(0);
   const [importAccess, setImportAccess] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [importedMonth, setImportedMonth] = useState<string>();
   const overview = tab === 'overview';
   const rules = tab === 'rules';
   const settlement = tab === 'settlement';
@@ -90,7 +91,7 @@ export default function Performance({ client, department, initialView, initialMo
 
   function updateMonth(next: string) {
     if (next !== month) {
-      resetResults(); setMonth(next); setPage(1);
+      resetResults(); setMonth(next); setPage(1); setImportedMonth(undefined);
     }
   }
 
@@ -135,11 +136,12 @@ export default function Performance({ client, department, initialView, initialMo
         {tab !== 'history' && <button className="button push-end" disabled={rows.length === 0}
           onClick={() => exportRows(rows, month, commission)}><Download size={16} />{agent.trim() ? '导出当前筛选结果 CSV' : '导出当前页 CSV'}</button>}
         {tab === 'history' && importAccess && <button className="button primary push-end" disabled={!month}
-          onClick={() => setShowImport(true)}><Upload size={16} />导入月度业绩</button>}
+          onClick={() => { setImportedMonth(undefined); setShowImport(true); }}><Upload size={16} />导入月度业绩</button>}
       </div>
+      {tab === 'history' && importedMonth === month && <div className="pane-inset"><Notice tone="success">月度业绩已入库</Notice></div>}
       {tab === 'history' && showImport && <Suspense fallback={<Empty loading>正在打开业绩导入…</Empty>}>
-        <PerformanceImport client={client} month={month} department={department} close={() => setShowImport(false)}
-          imported={() => { setShowImport(false); resetResults(); setRevision(value => value + 1); }} />
+        <PerformanceImport key={month} client={client} month={month} department={department} close={() => setShowImport(false)}
+          imported={() => { setShowImport(false); setImportedMonth(month); resetResults(); setRevision(value => value + 1); }} />
       </Suspense>}
       {error && <div className="pane-inset"><Notice>{error} <button className="text-button" onClick={() => {
         resetResults(); setRevision(value => value + 1);
