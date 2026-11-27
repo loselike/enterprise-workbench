@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"slices"
 
+	"workbench.local/workbench/internal/admin/store"
 	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 )
@@ -32,11 +33,35 @@ func roleDefinition(id string) (adminRole, bool) {
 	return adminRoles[index], true
 }
 
-func (s service) listAdminRoles(w http.ResponseWriter, req *http.Request, _ cases.Identity) {
+func (s service) listAdminRoles(w http.ResponseWriter, req *http.Request, user cases.Identity) {
 	account := accountAccess(req.Context())
-	if !accountPolicy(account).Allows(authorization.ReadRoleCatalog) {
+	policy := accountPolicy(account)
+	if !policy.Allows(authorization.ReadRoleCatalog) {
 		failure(w, http.StatusForbidden, "查看角色目录需要系统管理或审计授权")
 		return
 	}
-	reply(w, http.StatusOK, adminRoles)
+	if req.URL.Query().Get("members") != "1" || !policy.Allows(authorization.ManageAccounts) {
+		reply(w, http.StatusOK, adminRoles)
+		return
+	}
+	count, err := store.New(s.db).CountManagedRoleMembers(req.Context(), store.CountManagedRoleMembersParams{
+		Department: user.Department, AllowRtx: s.canManageRTX(account),
+	})
+	if err != nil {
+		unavailable(w, "count managed role members")
+		return
+	}
+	counts := map[string]int64{
+		"communication": count.Communication, "performanceRules": count.PerformanceRules, "settlement": count.Settlement,
+		"caseAssignee": count.CaseAssignee, "system": count.SystemAdmin, "audit": count.AuditReader,
+	}
+	type roleWithCount struct {
+		adminRole
+		MemberCount int64 `json:"memberCount"`
+	}
+	roles := make([]roleWithCount, 0, len(adminRoles))
+	for _, role := range adminRoles {
+		roles = append(roles, roleWithCount{role, counts[role.ID]})
+	}
+	reply(w, http.StatusOK, roles)
 }

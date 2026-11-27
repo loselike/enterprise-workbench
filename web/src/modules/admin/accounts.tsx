@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { History } from 'lucide-react';
+import { History, UserRoundPlus } from 'lucide-react';
 import { ApiError, errorText, postJSON, type Client } from '../../api';
 import { departmentName } from '../../directory-data';
-import { Empty, Modal, Notice, PageControls, SearchInput } from '../../ui';
+import { Empty, Modal, Notice, SearchInput } from '../../ui';
+import AdminPaging from './paging';
 import { roleDelta, roleName, type AccountState, type Page, type Role } from './roles';
 
 type AccountPermission = { id: string; label: string; source: string; scope: string; state: string };
@@ -17,6 +18,7 @@ export default function AdminAccounts({ client, department, role, setRole, roles
   const [keyword, setKeyword] = useState('');
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
+  const [size, setSize] = useState(10);
   const [data, setData] = useState<Page<Account>>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -26,59 +28,61 @@ export default function AdminAccounts({ client, department, role, setRole, roles
     setData(undefined);
     setError('');
     const controller = new AbortController();
-    const params = new URLSearchParams({ q: keyword, status, role, page: String(page) });
+    const params = new URLSearchParams({ q: keyword, status, role, page: String(page), size: String(size) });
     const timer = window.setTimeout(() => {
       client.json<Page<Account>>('/admin/users?' + params, { signal: controller.signal })
         .then(value => { if (!controller.signal.aborted) setData(value); })
         .catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
     }, keyword ? 180 : 0);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [client, keyword, status, role, page, revision]);
+  }, [client, keyword, status, role, page, size, revision]);
 
   function reloadAccounts() {
     setSelection(undefined);
     refresh(value => value + 1);
   }
   return <>
-    <div className="toolbar pane-inset admin-filters">
-      <div className="account-status-filters" role="group" aria-label="账号状态">
-        {[
-          { value: '', label: '全部账号' }, { value: 'enabled', label: '启用' }, { value: 'disabled', label: '停用与待开通' },
-        ].map(option => <button key={option.value} className="button" aria-pressed={status === option.value}
-          onClick={() => { setStatus(option.value); setPage(1); }}>{option.label}</button>)}
-      </div>
-      <SearchInput label="搜索账号" value={keyword} onChange={value => { setKeyword(value); setPage(1); }} placeholder="输入姓名、工号或登录账号" />
-      <label className="inline-field">角色<select aria-label="筛选账号角色" value={role} onChange={event => { setRole(event.target.value); setPage(1); }}>
+    <div className="toolbar pane-inset admin-filters admin-account-filters">
+      <SearchInput label="搜索账号" value={keyword} onChange={value => { setKeyword(value); setPage(1); }} placeholder="搜索姓名、工号或登录账号" />
+      <select aria-label="筛选账号状态" value={status} onChange={event => { setStatus(event.target.value); setPage(1); }}>
+        <option value="">全部状态</option><option value="enabled">启用</option><option value="pending">待开通</option>
+        <option value="disabled">停用与待开通</option>
+      </select>
+      <select aria-label="筛选账号角色" value={role} onChange={event => { setRole(event.target.value); setPage(1); }}>
         <option value="">全部角色</option>{roles?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select></label>
+      </select>
       {(keyword || status || role) && <button className="text-button" onClick={() => {
         setKeyword(''); setStatus(''); setRole(''); setPage(1);
       }}>清空筛选</button>}
+      <button className="button primary push-end" onClick={() => {
+        setKeyword(''); setStatus('pending'); setRole(''); setPage(1);
+      }}><UserRoundPlus size={15} />开通账号</button>
     </div>
     {notice && <div className="pane-inset"><Notice tone="success">{notice}</Notice></div>}
     {error && <div className="pane-inset"><Notice>{error} <button className="text-button" onClick={() => refresh(value => value + 1)}>重试</button></Notice></div>}
     {!data && !error && <Empty loading>正在读取账号…</Empty>}
-    {data?.items.length === 0 && <Empty>暂无匹配账号</Empty>}
-    {!!data?.items.length && <div className="table-scroll"><table className="admin-account-table" aria-label="系统账号">
+    {data && <div className="table-scroll"><table className="admin-account-table" aria-label="系统账号">
       <thead><tr><th scope="col">工号</th><th scope="col">姓名</th><th scope="col">部门</th><th scope="col">岗位</th><th scope="col">账号状态</th>
         <th scope="col">角色</th><th scope="col">操作</th></tr></thead>
       <tbody>{data.items.map(account => <tr key={account.code}>
         <td>{account.code}</td>
         <td><span className="admin-account-name" title={account.name}>{account.name}</span>
-          {account.login && <span className="muted admin-account-name" title={account.login}>{account.login}</span>}</td>
+          {account.login && account.login !== account.name && <span className="muted admin-account-login" title={account.login}>{account.login}</span>}</td>
         <td title={departmentName(account.department)}>{departmentName(account.department)}</td><td title={account.job}>{account.job || '—'}</td>
-        <td><span className={'pill ' + (account.enabled ? 'green' : 'amber')}>{accountStatus(account)}</span></td>
+        <td><span className={'pill ' + (account.enabled ? 'green' : account.needsCredentials ? 'amber' : '')}>{accountStatus(account)}</span></td>
         <td><AccountRoles account={account} roles={roles ?? []}
           open={roles ? () => setSelection({ account, edit: false }) : undefined} /></td>
         <td><div className="admin-row-actions">
           <button className="text-button" aria-label={'查看权限 ' + account.code} disabled={!roles}
             onClick={() => setSelection({ account, edit: false })}>查看权限</button>
-          {account.editable && <button className="text-button" aria-label={'编辑 ' + account.code} disabled={!roles}
+          {account.editable && <button className="text-button" aria-label={(account.needsCredentials ? '开通 ' : '编辑 ') + account.code} disabled={!roles}
             onClick={() => { setNotice(''); setSelection({ account, edit: true }); }}>{account.needsCredentials ? '开通' : '编辑'}</button>}
         </div></td>
       </tr>)}</tbody>
     </table></div>}
-    {data && (page > 1 || data.hasNext) && <PageControls page={page} canNext={data.hasNext} onPage={setPage} />}
+    {data?.items.length === 0 && <Empty>{status === 'pending' ? '暂无待开通账号' : '暂无匹配账号'}</Empty>}
+    {data && <AdminPaging page={page} size={size} count={data.items.length} canNext={data.hasNext} setPage={setPage}
+      setSize={value => { setSize(value); setPage(1); }} />}
     {selection && roles && <AccountDetails key={selection.account.code + String(selection.edit)} client={client}
       account={selection.account} department={department} roles={roles} edit={selection.edit}
       close={() => setSelection(undefined)}

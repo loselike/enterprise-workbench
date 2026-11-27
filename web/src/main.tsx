@@ -191,7 +191,7 @@ function App() {
   };
 
   return (
-    <div className="workspace">
+    <div className={'workspace' + (module === 'messages' ? ' messaging-shell' : '')}>
       <a className="skip-link" href="#main-content" onClick={event => {
         event.preventDefault();
         document.getElementById('main-content')?.focus();
@@ -225,7 +225,7 @@ function App() {
           <Search size={16} aria-hidden="true" /><span>{module === 'files' ? '搜索文件、案件、消息' : '搜索案件、文件、消息'}</span><kbd aria-hidden="true">Ctrl / ⌘ K</kbd>
         </button>
         <div className="top-actions">
-          <DepartmentNotifications key={identity.name} client={client} showCount={module === 'home'}
+          <DepartmentNotifications key={identity.name} client={client} showCount={module === 'home' || module === 'messages'}
             open={dialog === 'updates'} onOpen={() => setDialog('updates')} />
           <details className="profile">
             <summary aria-label="个人菜单">
@@ -252,7 +252,9 @@ function App() {
         {module !== 'files' && <div className={module === 'home' || module === 'messages' ? 'page-heading sr-only' : 'page-heading'}><h1>{title}</h1></div>}
         <Suspense fallback={<Empty loading>正在加载模块…</Empty>} key={destination.entry}>
           {module === 'home' && <Home client={client} name={identity.name} department={department} month={homeMonth} onMonth={setHomeMonth} navigate={navigate} />}
-          {module === 'messages' && <Messaging client={client} identity={identity.name} department={department} target={destination.item} initialThread={destination.chatThread} auditReader={identity.auditReader} />}
+          {module === 'messages' && <Messaging client={client} identity={identity.name} department={department} target={destination.item}
+            initialThread={destination.chatThread} auditReader={identity.auditReader}
+            onManageContacts={identity.systemAdmin ? () => navigate({ module: 'admin' }) : undefined} />}
           {module === 'files' && <Files client={client} department={department} target={destination.item} startUpload={destination.view === 'files-upload'} />}
           {module === 'performance' && <Performance client={client} department={department} canSelectDepartment={identity.canSelectPerformanceDepartment ?? false} initialView={destination.view} initialMonth={destination.month} />}
           {module === 'admin' && <Administration client={client} department={department} systemAdmin={identity.systemAdmin} auditReader={identity.auditReader} />}

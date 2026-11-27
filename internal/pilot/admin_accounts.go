@@ -22,6 +22,22 @@ import (
 
 const adminPageSize = 12
 
+func readAdminPageSize(w http.ResponseWriter, req *http.Request) (int32, bool) {
+	switch req.URL.Query().Get("size") {
+	case "10":
+		return 10, true
+	case "", "12":
+		return adminPageSize, true
+	case "20":
+		return 20, true
+	case "50":
+		return 50, true
+	default:
+		failure(w, http.StatusBadRequest, "请选择有效的每页条数")
+		return 0, false
+	}
+}
+
 type accountState struct {
 	Enabled bool     `json:"enabled"`
 	Roles   []string `json:"roles"`
@@ -91,7 +107,11 @@ func (s service) listAdminAccounts(w http.ResponseWriter, req *http.Request, use
 		failure(w, http.StatusForbidden, "账号管理仅向本部门系统管理员开放")
 		return
 	}
-	offset, ok := assignmentPage(w, req, adminPageSize)
+	size, ok := readAdminPageSize(w, req)
+	if !ok {
+		return
+	}
+	offset, ok := assignmentPage(w, req, size)
 	if !ok {
 		return
 	}
@@ -103,10 +123,11 @@ func (s service) listAdminAccounts(w http.ResponseWriter, req *http.Request, use
 		return
 	}
 	var enabled pgtype.Bool
-	switch query.Get("status") {
+	status := query.Get("status")
+	switch status {
 	case "enabled":
 		enabled = pgtype.Bool{Bool: true, Valid: true}
-	case "disabled":
+	case "disabled", "pending":
 		enabled = pgtype.Bool{Bool: false, Valid: true}
 	case "":
 	default:
@@ -118,19 +139,20 @@ func (s service) listAdminAccounts(w http.ResponseWriter, req *http.Request, use
 		return
 	}
 	rows, err := store.New(s.db).ListManagedAccounts(req.Context(), store.ListManagedAccountsParams{
-		Department: user.Department, AllowRtx: s.canManageRTX(account), Enabled: enabled, Keyword: keyword, Role: role, StartAt: offset,
+		Department: user.Department, AllowRtx: s.canManageRTX(account), Enabled: enabled, Keyword: keyword, Role: role,
+		OnlyPending: status == "pending", StartAt: offset, MaxRows: size + 1,
 	})
 	if err != nil {
 		unavailable(w, "list managed accounts")
 		return
 	}
-	items := make([]managedAccount, 0, min(adminPageSize, len(rows)))
-	for _, row := range rows[:min(adminPageSize, len(rows))] {
+	items := make([]managedAccount, 0, min(int(size), len(rows)))
+	for _, row := range rows[:min(int(size), len(rows))] {
 		item := accountView(row, account)
 		item.Permissions = s.managedAccountPermissions(row)
 		items = append(items, item)
 	}
-	reply(w, http.StatusOK, map[string]any{"items": items, "hasNext": len(rows) > adminPageSize})
+	reply(w, http.StatusOK, map[string]any{"items": items, "hasNext": len(rows) > int(size)})
 }
 
 func (s service) managedAccountPermissions(row store.ListManagedAccountsRow) []accountPermission {
