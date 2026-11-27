@@ -82,6 +82,7 @@ psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0015_rtx_chat_groups.sq
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0016_rtx_managed_accounts.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0017_chat_group_management.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0018_file_services.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0019_chat_file_storage.sql
 WB_DEMO_PORT=18147 go run ./cmd/workbench
 ```
 
@@ -117,3 +118,10 @@ WB_DEMO_PORT=18147 go run ./cmd/workbench
 `WB_FILE_OFFICE_URL` 填浏览器能访问的独立 HTTPS 服务地址，由反向代理转到回环地址的 `WB_FILE_OFFICE_PORT` 并传递 `X-Forwarded-Proto`，开发时可用本机 HTTP。应用的 8081 端口仅供隔离网络中的文档服务读取源文件，请勿发布到宿主机或反向代理。文件对象存储及正文提取服务均由应用通过内部网络访问。
 
 文件中心将 5 MiB 以上至 256 MiB 的上传流写入 SeaweedFS，现存数据库文件仍由原路径读取。Office 文档预览为只读，上限 32 MiB。正文索引异步抽取 32 MiB 以内的文档文本，索引每个文档最多 256 KiB 文本。扫描版 PDF 的图像不会进入文本索引。索引范围为工作台文件库中的受管文件，外部 SMB 目录继续按现有方式访问。
+
+
+### Linux 文件数据盘
+
+在工作台所在 Linux 主机挂载专用的文件目录。同机使用本地数据盘，分机将专用内网 NFSv4 导出挂载到同一路径。容器使用 UID/GID `65532:65532`，该账号需要专用目录的读写权限。NFS 应仅向工作台服务器导出，保留 `root_squash`，并使用支持文件同步与硬链接的文件系统。管理员确认目标数据盘或 NFS 已挂载后，在该目录内创建内容为 `workbench-files-v1` 加换行的 `.workbench-storage` 标记文件，并使应用账号可读。升级数据库后，在原 Compose 配置上叠加 `deploy/compose.linux-storage.yaml`（发布包中为 `compose.linux-storage.yaml`），将 `WB_FILE_LINUX_PATH` 设为主机挂载路径。应用检查标记文件，缺盘时启动或文件操作失败。
+
+新上传的文件中心文件和聊天附件优先写入 Linux 数据盘。工作台继续使用 PostgreSQL 保存名称、部门、群成员、授权和审计，数据库中已有的文件仍可访问。已有 S3 对象继续使用原有 S3 配置，部署 Linux 挂载时保留该配置，直到这些对象另行迁移。员工从网页访问个人文件、部门目录和获授权的共享文件，服务端统一执行查看、预览、下载、正文搜索及聊天附件权限。Linux 数据目录由工作台专用，对员工直接开放映射盘时应使用单独的共享目录及权限。备份时同时保留数据库和 Linux 数据盘，使用包含挂载的最终 Compose 配置进行恢复。

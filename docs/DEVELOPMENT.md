@@ -9,7 +9,7 @@
 - 前端使用 React、TypeScript、Vite，组件基准为 Ant Design 和项目设计令牌。应用入口、共享组件、通用能力分别归入 `src/app`、`src/shared`、`src/features`。四个业务域归入 `src/modules/im`、`src/modules/files`、`src/modules/cases`、`src/modules/performance`。
 - 后端使用 Go、Chi 和 PostgreSQL。按方案划分 `auth`、`organization`、`permission`、`im`、`files`、`cases`、`imports`、`performance`、`audit` 和 `outbox`。身份、组织、权限、审计和可靠事件作为四个业务模块共用的能力。
 - HTTP 处理负责解析参数、调用业务逻辑及返回结果。业务逻辑负责规则和事务，查询通过 pgx + sqlc 收敛到对应数据域。跨模块调用使用归属模块提供的入口。案件模块负责归属和分案历史，业绩模块负责回款核算与结算。
-- 通讯消息持久化到 PostgreSQL 后可通过 OpenIM 通知浏览器即时同步，浏览器保留定时同步。OpenIM 部署和验证见 [实时消息配置](../deploy/openim/README.md)。文件本体由后端通过 SMB Adapter 访问，PostgreSQL 维护元数据、权限和审计。
+- 通讯消息持久化到 PostgreSQL 后可通过 OpenIM 通知浏览器即时同步，浏览器保留定时同步。OpenIM 部署和验证见 [实时消息配置](../deploy/openim/README.md)。文件本体由后端访问 Linux 专用挂载或对象存储，PostgreSQL 维护元数据、权限和审计。
 - 保持一套登录、导航、权限、审计和 UI 组件。沿用有效实现，只在职责可明确命名、调用方受益时拆分或抽取。代码层次以业务边界为准。
 
 ## 授权
@@ -28,7 +28,7 @@ Go 进程内置 Casbin，策略随应用构建。角色和账号状态从 Postgr
 | 数据访问 | 既有处理器使用参数化 pgx SQL，PDF 版本写入使用 sqlc | SQL 归属业务模块，使用 sqlc 生成类型化查询 |
 | 界面组件 | 项目令牌及共享自建组件 | 基于 Ant Design 和项目令牌建设统一组件 |
 | 通讯 | PostgreSQL 持久化，浏览器轮询 | 启用 OpenIM 实时消息，扩容时补充跨实例事件分发 |
-| 文件本体 | 合成测试文件存放在 PostgreSQL，后台提供 SMB 映射入口 | 实际 Windows SMB 保存文件，数据库保存元数据和权限 |
+| 文件本体 | 合成测试文件存放在 PostgreSQL，后台提供 SMB 映射入口 | Linux 数据盘或内网 NFSv4 保存文件，数据库保存元数据和权限 |
 | 身份与部署 | 演示访问码，47 单机 Compose 测试入口 | 正式身份与服务端授权，按方案部署在客户内网并优先复用现有入口设施 |
 
 ## 修改范围

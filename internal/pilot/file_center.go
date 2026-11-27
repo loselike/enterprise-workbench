@@ -320,12 +320,8 @@ func (s service) addCenterEntry(w http.ResponseWriter, req *http.Request, user c
 			if err := s.recheckUploadAccount(req, tx, user); err != nil {
 				return err
 			}
-			result, err := tx.Exec(ctx, `DELETE FROM pilot_pending_file_object WHERE object_key=$1 AND expires_at>now()`, content.Object)
-			if err != nil {
+			if err := consumeFileObject(ctx, tx, content.Object); err != nil {
 				return err
-			}
-			if result.RowsAffected() != 1 {
-				return errFileScope
 			}
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO pilot_file (id,department,space,parent_id,name,kind,uploaded_by,modified_by,contents,object_key,object_size)
@@ -349,7 +345,7 @@ func (s service) addCenterEntry(w http.ResponseWriter, req *http.Request, user c
 
 func (s service) fileCenterUpload(w http.ResponseWriter, req *http.Request, user cases.Identity) {
 	params := req.URL.Query()
-	if req.ContentLength > fileLimit && s.filesConfig.bucket != nil {
+	if (req.ContentLength > fileLimit && s.filesConfig.bucket != nil) || (req.ContentLength > 0 && s.filesConfig.mounted != nil) {
 		s.uploadFileObject(w, req, user, params.Get("view"), params.Get("parent"), params.Get("name"))
 		return
 	}

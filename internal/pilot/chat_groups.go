@@ -17,7 +17,11 @@ import (
 )
 
 func (s service) groupThreads(ctx context.Context, user cases.Identity, key string) ([]chatThread, error) {
-	rows, err := chatstore.New(s.db).GroupThreads(ctx, chatstore.GroupThreadsParams{
+	return groupThreads(ctx, user, key, chatstore.New(s.db))
+}
+
+func groupThreads(ctx context.Context, user cases.Identity, key string, queries *chatstore.Queries) ([]chatThread, error) {
+	rows, err := queries.GroupThreads(ctx, chatstore.GroupThreadsParams{
 		AccountCode: accountAccess(ctx).Code,
 		Department:  pgtype.Text{String: user.Department, Valid: true},
 		Formal:      formalIdentity(ctx), GroupID: key,

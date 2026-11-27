@@ -52,10 +52,10 @@ func main() {
 	}
 	check, cancel := context.WithTimeout(ctx, 5*time.Second)
 	var schemaReady bool
-	err = pool.QueryRow(check, "SELECT to_regclass('pilot_pending_file_object') IS NOT NULL").Scan(&schemaReady)
+	err = pool.QueryRow(check, "SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('pilot_chat_attachment') AND attname='object_key' AND NOT attisdropped)").Scan(&schemaReady)
 	cancel()
 	if err != nil || !schemaReady {
-		log.Fatal("workbench database unavailable or missing migration 0018")
+		log.Fatal("workbench database unavailable or missing migration 0019")
 	}
 	if len(os.Args) > 1 && os.Args[1] == "identity" {
 		if mode != "formal" {
@@ -81,7 +81,7 @@ func main() {
 		S3Endpoint: os.Getenv("WB_FILE_S3_ENDPOINT"), S3Bucket: os.Getenv("WB_FILE_S3_BUCKET"),
 		S3AccessKey: os.Getenv("WB_FILE_S3_ACCESS_KEY"), S3SecretKey: os.Getenv("WB_FILE_S3_SECRET_KEY"),
 		OfficeURL: os.Getenv("WB_FILE_OFFICE_URL"), OfficeSourceURL: os.Getenv("WB_FILE_OFFICE_SOURCE_URL"),
-		OfficeSecret: os.Getenv("WB_FILE_OFFICE_SECRET"), TikaURL: os.Getenv("WB_FILE_TIKA_URL"),
+		OfficeSecret: os.Getenv("WB_FILE_OFFICE_SECRET"), TikaURL: os.Getenv("WB_FILE_TIKA_URL"), MountedDirectory: os.Getenv("WB_FILE_MOUNT_DIRECTORY"),
 	})
 	if err != nil {
 		log.Fatal(err)

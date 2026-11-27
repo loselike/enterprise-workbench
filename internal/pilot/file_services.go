@@ -3,6 +3,7 @@ package pilot
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/url"
 	"strings"
@@ -15,14 +16,15 @@ import (
 type FileServiceSettings struct {
 	S3Endpoint, S3Bucket, S3AccessKey, S3SecretKey string
 	OfficeURL, OfficeSourceURL, OfficeSecret       string
-	TikaURL                                        string
+	TikaURL, MountedDirectory                      string
 }
 
 type FileServices struct {
-	bucket *objectstore.Bucket
-	office *officeSettings
-	tika   string
-	slots  chan struct{}
+	bucket  *objectstore.Bucket
+	mounted *objectstore.Mounted
+	office  *officeSettings
+	tika    string
+	slots   chan struct{}
 }
 
 func serviceURL(raw string, browser bool) (*url.URL, error) {
@@ -43,7 +45,11 @@ func NewFileServices(settings FileServiceSettings) (FileServices, error) {
 	if err != nil {
 		return FileServices{}, err
 	}
-	config := FileServices{bucket: bucket, slots: make(chan struct{}, 3)}
+	mounted, err := objectstore.NewMounted(settings.MountedDirectory)
+	if err != nil {
+		return FileServices{}, err
+	}
+	config := FileServices{bucket: bucket, mounted: mounted, slots: make(chan struct{}, 3)}
 	if settings.TikaURL != "" {
 		root, err := serviceURL(settings.TikaURL, false)
 		if err != nil {
@@ -80,4 +86,29 @@ func (f FileServices) contentPolicy() string {
 		policy += "; script-src 'self' " + origin + "; frame-src " + origin
 	}
 	return strings.TrimSpace(policy)
+}
+
+type fileObjectStore interface {
+	Put(context.Context, string, io.Reader, int64) error
+	Open(context.Context, string, int64) (io.ReadCloser, error)
+	Delete(context.Context, string) error
+}
+
+func (f FileServices) objectStore(key string) fileObjectStore {
+	if strings.HasPrefix(key, objectstore.MountedPrefix) {
+		if f.mounted != nil {
+			return f.mounted
+		}
+	} else if f.bucket != nil {
+		return f.bucket
+	}
+	return nil
+}
+
+func (f FileServices) newObjectKey() string {
+	key := newUUID().String()
+	if f.mounted != nil {
+		return objectstore.MountedPrefix + key
+	}
+	return key
 }

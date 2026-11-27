@@ -19,7 +19,7 @@ import (
 
 type chatAttachment struct {
 	name, media, memberCode string
-	contents                []byte
+	content                 fileContent
 	watermark               bool
 }
 
@@ -73,10 +73,10 @@ func (s service) serveChatAttachment(w http.ResponseWriter, req *http.Request, u
 			return errCommunicationForbidden
 		}
 		attachment.memberCode, attachment.watermark = code, access.Watermark
-		query := `SELECT a.name, a.media_type, a.contents FROM pilot_message m
+		query := `SELECT a.name, a.media_type, a.contents, COALESCE(a.object_key,''), COALESCE(a.object_size,octet_length(a.contents)) FROM pilot_message m
 		    JOIN pilot_chat_attachment a ON a.message_id=m.id WHERE ` + chatThreadFilter + ` AND m.id=$4`
 		if err := tx.QueryRow(ctx, query, thread.storage, thread.sqlKey, thread.visibleAfter, id).
-			Scan(&attachment.name, &attachment.media, &attachment.contents); err != nil {
+			Scan(&attachment.name, &attachment.media, &attachment.content.Bytes, &attachment.content.Object, &attachment.content.Size); err != nil {
 			return err
 		}
 		if viewing {
@@ -88,10 +88,15 @@ func (s service) serveChatAttachment(w http.ResponseWriter, req *http.Request, u
 		respondChatAttachmentError(w, err)
 		return
 	}
+	contents, err := s.loadFileContent(ctx, attachment.content, fileLimit)
+	if err != nil {
+		respondChatAttachmentError(w, err)
+		return
+	}
 	if !viewing {
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": attachment.name}))
 		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write(attachment.contents)
+		_, _ = w.Write(contents)
 		return
 	}
 
@@ -104,13 +109,13 @@ func (s service) serveChatAttachment(w http.ResponseWriter, req *http.Request, u
 	}
 	if attachment.media == "application/pdf" {
 		if page == 0 {
-			pages, err = pdfEngine.Info(ctx, attachment.contents)
+			pages, err = pdfEngine.Info(ctx, contents)
 		} else {
-			rendered, err = pdfEngine.Page(ctx, attachment.contents, page, 1400, mark)
+			rendered, err = pdfEngine.Page(ctx, contents, page, 1400, mark)
 		}
 	} else if isChatImage(attachment.media) && page <= 1 {
 		if page == 1 {
-			rendered, err = preview.Image(ctx, attachment.contents, mark)
+			rendered, err = preview.Image(ctx, contents, mark)
 		}
 	} else {
 		err = preview.ErrImage

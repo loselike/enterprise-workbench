@@ -6,7 +6,7 @@ import os
 import sys
 import uuid
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 base = os.environ["WB_TEST_BASE"]
@@ -97,18 +97,23 @@ with stream("/api/chat/direct", a2) as active:
     assert any(row["id"] == dm["id"] for row in request("/api/chat/direct", a2)["rows"])
 
 with stream(group, a2) as active:
-    before_remove = send(group, "OpenIM 群成员 " + uuid.uuid4().hex)
+    marker_before = "OpenIM 群成员 " + uuid.uuid4().hex
+    before_remove = send(group, marker_before)
+    search_before = "/api/chat/search?q=" + quote(marker_before)
     assert_update(active)
+    assert any(row["id"] == before_remove["id"] for row in request(search_before, a2))
     request(group + "/group-management/members", a, {"action": "remove", "members": ["E002"]})
     send(group, "OpenIM 移出群后的消息 " + uuid.uuid4().hex)
     assert active.readline() == b"", "a removed member must receive no update on the open stream"
     request(group, a2, status=404)
     request(group + "/history", a2, status=404)
+    assert request(search_before, a2) == []
     with stream(group, a2, 404):
         pass
 
 request(group + "/group-management/members", a, {"action": "invite", "members": ["E002"]})
 assert all(row["id"] != before_remove["id"] for row in request(group, a2)["rows"])
+assert request(search_before, a2) == []
 with stream(group, a2) as active:
     after_join = send(group, "OpenIM 重新入群后的消息 " + uuid.uuid4().hex)
     assert_update(active)

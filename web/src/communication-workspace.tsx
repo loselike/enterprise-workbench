@@ -9,17 +9,22 @@ const Rules = lazy(() => import('./communication-rules'));
 const sections = [{ id: 'chat', text: '会话' }, { id: 'directory', text: '企业通讯录' }, { id: 'rules', text: '通信规则' }] as const;
 type Section = typeof sections[number]['id'];
 
-export default function CommunicationWorkspace({ client, identity, department, target, auditReader }: {
-  client: Client; identity: string; department: string; target?: string; auditReader: boolean;
+export default function CommunicationWorkspace({ client, identity, department, target, initialThread, auditReader }: {
+  client: Client; identity: string; department: string; target?: string; initialThread?: string; auditReader: boolean;
 }) {
   const [section, setSection] = useState<Section>('chat');
-  const [thread, setThread] = useState<string>();
+  const [thread, setThread] = useState(initialThread);
+  const [anchor, setAnchor] = useState(target);
+  function selectThread(key: string) {
+    setAnchor(undefined);
+    setThread(key);
+  }
   return <div className={'communication-workspace' + (section === 'chat' ? ' chat-view' : '')}>
     <div className="surface communication-nav communication-main-nav"><Tabs items={sections} value={section} onChange={setSection} label="即时通讯视图" /></div>
     <Suspense fallback={<Empty loading>正在加载即时通讯…</Empty>}>
-      {section === 'chat' && <Messaging client={client} identity={identity} department={department} target={thread ? undefined : target}
-        initialThread={thread} onThreadChange={setThread} />}
-      {section === 'directory' && <Directory client={client} onChat={key => { setThread(key); setSection('chat'); }} />}
+      {section === 'chat' && <Messaging client={client} identity={identity} department={department} target={anchor}
+        initialThread={thread} onThreadChange={selectThread} />}
+      {section === 'directory' && <Directory client={client} onChat={key => { selectThread(key); setSection('chat'); }} />}
       {section === 'rules' && <Rules client={client} auditReader={auditReader} />}
     </Suspense>
   </div>;

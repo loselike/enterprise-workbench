@@ -1,0 +1,10 @@
+services:
+  app:
+    environment:
+      WB_FILE_MOUNT_DIRECTORY: /srv/workbench-files
+    volumes:
+      - type: bind
+        source: ${WB_FILE_LINUX_PATH:?Set the Linux file data mount}
+        target: /srv/workbench-files
+        bind:
+          create_host_path: false

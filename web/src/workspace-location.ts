@@ -1,7 +1,7 @@
 export type Module = 'messages' | 'files' | 'cases' | 'performance';
 export type WorkbenchView = 'files-upload' | 'cases-import' | 'cases-unassigned' | 'cases-batches' | 'cases-assignment'
   | 'performance-commission' | 'performance-history';
-export type Destination = { module: Module | 'home'; item?: string; view?: WorkbenchView; month?: string; caseBatch?: string };
+export type Destination = { module: Module | 'home'; item?: string; view?: WorkbenchView; month?: string; caseBatch?: string; chatThread?: string };
 export type AppDestination = Omit<Destination, 'module'> & { module: Destination['module'] | 'admin' };
 
 const routes: Readonly<Record<string, AppDestination>> = {
