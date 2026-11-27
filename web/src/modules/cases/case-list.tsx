@@ -169,12 +169,11 @@ export default function CaseList({ client, selected, select, initialBatch, unass
     </table></div>
     {!current && <Empty loading>正在读取案件…</Empty>}
     {currentPage?.total === 0 && <Empty>暂无匹配案件</Empty>}
-    {currentPage && <PageControls page={currentPage.page} onPage={setPage} canNext={currentPage.page * size < currentPage.total}>
-      <span className="case-page-summary"><span aria-live="polite">共 {currentPage.total} 条案件</span>
-        <select aria-label="案件每页条数" value={size} onChange={event => { setPage(1); setSize(Number(event.target.value)); }}>
-          {[12, 24, 48].map(value => <option key={value} value={value}>{value} 条/页</option>)}
-        </select>
-      </span>
+    {currentPage && <PageControls page={currentPage.page} onPage={setPage} canNext={currentPage.page * size < currentPage.total}
+      settings={<select aria-label="案件每页条数" value={size} onChange={event => { setPage(1); setSize(Number(event.target.value)); }}>
+        {[12, 24, 48].map(value => <option key={value} value={value}>{value} 条/页</option>)}
+      </select>}>
+      <span aria-live="polite">共 {currentPage.total} 条案件</span>
     </PageControls>}
   </div>;
 }

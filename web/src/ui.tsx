@@ -34,15 +34,14 @@ export function Tabs<T extends string>({ value, onChange, items, label }: {
   </nav>;
 }
 
-export function PageControls({ page, onPage, canNext, children, settings, plainNumber }: {
-  page: number; onPage: (page: number) => void; canNext: boolean; children?: ReactNode; settings?: ReactNode; plainNumber?: boolean;
+export function PageControls({ page, onPage, canNext, children, settings }: {
+  page: number; onPage: (page: number) => void; canNext: boolean; children?: ReactNode; settings?: ReactNode;
 }) {
   return <div className="pagination">
-    <span>{children}</span>
-    <div>
-      {settings}
+    <div className="pagination-summary">{children}{settings}</div>
+    <div className="pagination-nav">
       <button type="button" className="icon-button" aria-label="上一页" disabled={page <= 1} onClick={() => onPage(page - 1)}><ChevronLeft size={16} /></button>
-      <span className="page-number" aria-current="page" aria-label={'第 ' + page + ' 页'}>{plainNumber ? page : '第 ' + page + ' 页'}</span>
+      <span className="page-number" aria-current="page" aria-label={'第 ' + page + ' 页'}>{'第 ' + page + ' 页'}</span>
       <button type="button" className="icon-button" aria-label="下一页" disabled={!canNext} onClick={() => onPage(page + 1)}><ChevronRight size={16} /></button>
     </div>
   </div>;

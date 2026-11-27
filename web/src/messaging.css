@@ -1,6 +1,5 @@
 .communication-workspace { min-width: 0; }
-.communication-main-nav > .tabs { gap: 18px; }
-.communication-main-nav > .tabs button { min-height: 42px; padding-inline: 9px; }
+.communication-main-nav > .tabs button { padding-inline: 9px; }
 .chat-view .communication-main-nav { margin-bottom: 8px; }
 .surface.chat-workspace { border: 0; background: transparent; overflow: visible; }
 .chat-workspace {
@@ -8,10 +7,10 @@
   display: grid;
   --chat-list-width: clamp(190px, 23%, 278px);
   --chat-detail-width: clamp(224px, 24%, 302px);
-  --chat-header-height: 54px;
+  --chat-header-height: 3rem;
   grid-template-columns: var(--chat-list-width) minmax(0, 1fr) var(--chat-detail-width);
-  gap: 8px;
-  height: clamp(500px, calc(100dvh - 155px), 1400px);
+  gap: var(--layout-gap);
+  height: clamp(480px, calc(100dvh - 135px), 1400px);
 }
 .chat-workspace.chat-wide { grid-template-columns: var(--chat-list-width) minmax(0, 1fr); }
 .chat-list, .chat-content, .chat-info {
@@ -22,7 +21,6 @@
   min-height: var(--chat-header-height); flex: 0 0 auto; display: flex; align-items: center; padding-inline: 12px;
 }
 .chat-list-actions { display: flex; flex: 1; min-width: 0; position: relative; }
-.chat-list-actions .button { min-height: 36px; }
 .chat-list-actions .new-chat { flex: 1; justify-content: flex-start; border-start-end-radius: 0; border-end-end-radius: 0; }
 .new-chat-menu summary {
   height: 100%; padding-inline: 10px; border-inline-start-color: #ffffff45;
@@ -36,7 +34,7 @@
   border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow);
 }
 .new-chat-options button {
-  display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 6px 8px;
+  display: flex; align-items: center; gap: var(--layout-gap); min-height: var(--control-size); padding: 4px 8px;
   text-align: left; color: inherit; background: transparent; border: 0; border-radius: 5px;
 }
 .new-chat-options button:hover:enabled { background: var(--tint); color: var(--primary); }
@@ -120,9 +118,7 @@
 .composer textarea { display: block; width: 100%; min-height: 67px; max-height: 132px; resize: vertical; padding: 9px 10px; border: 0; outline: none; border-radius: 10px 10px 0 0; }
 .compose-actions { display: flex; align-items: center; gap: 6px; padding: 4px 7px 6px; }
 .compose-actions > small { margin-inline-start: auto; text-align: end; font-size: var(--text-caption); }
-.compose-actions .primary { min-height: 34px; }
 .compose-tools { position: relative; gap: 3px; margin-inline-end: auto; }
-.compose-tools .icon-button { width: 31px; height: 31px; }
 .compose-area > .notice { margin-bottom: 7px; }
 .compose-chips { padding: 3px 8px 6px; }
 .mention-picker {
@@ -233,7 +229,7 @@
   display: grid; gap: 7px; position: sticky; z-index: 1; top: 0; background: #fff;
   margin-inline: -3px; padding: 11px 3px 9px;
 }
-.chat-history-filters select { min-height: 34px; font-size: var(--text-compact); }
+.chat-history-filters select { font-size: var(--text-compact); }
 .chat-history-results li + li { border-top: 1px solid var(--line); }
 .chat-history-results button { min-height: 52px; padding: 6px 5px; }
 .chat-history-results button[aria-current] { background: var(--tint); color: var(--primary); }
@@ -250,15 +246,14 @@
 }
 
 .communication-secondary-nav { margin-bottom: 8px; }
-.communication-secondary-nav .tabs button { min-height: 36px; font-size: var(--text-compact); }
+.communication-secondary-nav .tabs button { font-size: var(--text-compact); }
 .rule-panel .section-header { gap: 8px; }
-.rule-panel .detail-actions .button { min-height: 31px; }
 .rule-order {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 8px var(--space);
   color: var(--quiet); background: #f8fafd; border-bottom: 1px solid var(--line); font-size: var(--text-compact);
 }
 .rule-order span { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; }
-.rule-table :is(th,td) { padding: 8px 9px; }
+.rule-table :is(th,td) { padding-inline: 9px; }
 .rule-table thead th { white-space: nowrap; }
 .rule-table tbody th { background: inherit; font-weight: var(--weight-semibold); }
 .rule-priority { font-variant-numeric: tabular-nums; text-align: center; }

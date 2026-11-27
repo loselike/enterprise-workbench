@@ -1,14 +1,13 @@
-.case-filters { padding-block: 12px; border-bottom: 1px solid var(--line); }
-.case-filter-fields, .case-filter-advanced { display: grid; gap: 10px; align-items: end; }
+.case-filters { border-bottom: 1px solid var(--line); }
+.case-filter-fields, .case-filter-advanced { display: grid; gap: var(--layout-gap); align-items: end; }
 .case-filter-fields { grid-template-columns: minmax(170px, 2fr) minmax(105px, 1fr) auto; }
-.case-filter-advanced:not([hidden]) { grid-template-columns: 2fr 1fr 1fr; margin-top: 10px; }
+.case-filter-advanced:not([hidden]) { grid-template-columns: 2fr 1fr 1fr; margin-top: var(--layout-gap); }
 .case-filter-advanced[hidden] { display: none; }
 .case-field { display: grid; align-content: end; gap: 5px; min-width: 0; font-size: var(--text-compact); font-weight: var(--weight-semibold); }
 .case-field > input, .case-field select, .case-field .search-input { width: 100%; min-width: 0; font-weight: var(--weight-regular); }
-.case-filter-actions, .case-page-summary { display: flex; align-items: center; gap: 8px; }
+.case-filter-actions { display: flex; align-items: center; gap: 8px; }
 .case-filter-actions button[aria-expanded=true] { background: var(--tint); color: var(--primary); }
-.case-page-summary select { min-height: 31px; }
-.case-active-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.case-active-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--layout-gap); }
 .case-filter-chip { gap: 5px; min-height: 26px; max-width: min(100%, 260px); border: 1px solid #d2e0f5; }
 .case-filter-chip span { overflow: hidden; text-overflow: ellipsis; }
 .case-filter-chip:hover { border-color: var(--primary); }
@@ -24,7 +23,6 @@
 .case-id-copy span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .case-id-copy span:last-child { flex: 0 0 auto; }
 .case-results .text-button:focus-visible { outline-offset: 1px; }
-.case-results td:first-child .case-reference { min-height: 28px; }
 @media (max-width: 920px) {
   .case-filter-fields { grid-template-columns: minmax(150px, 1.6fr) minmax(105px, 1fr); }
 }

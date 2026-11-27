@@ -80,7 +80,7 @@ function FileIcon({ entry }: { entry: Entry }) {
   const Icon = type === 'folder' ? Folder : type === 'spreadsheet' ? FileSpreadsheet
     : type === 'word' || type === 'pdf' ? FileText : FileOutline;
   return <span className={'file-icon file-kind-' + type}>
-    <Icon size={type === 'folder' ? 27 : 25} aria-hidden="true" />
+    <Icon size={type === 'folder' ? 22 : 20} aria-hidden="true" />
   </span>;
 }
 
@@ -467,12 +467,12 @@ export default function Files({ client, department, target, startUpload }: {
             {needle || typeFilter ? '未找到匹配的文件或文件夹' : crumbs.length ? '此文件夹为空' : '此视图暂无文件'}
           </Empty>}
         </div>
-        {entries && showListing && <PageControls page={table.page} onPage={changePage} canNext={table.canNext} plainNumber
-          settings={<label className="file-page-size">每页
-            <select aria-label="每页显示条数" value={pageSize} onChange={event => { setPageSize(Number(event.target.value)); changePage(1); }}>
-              {[20, 50, 100].map(size => <option key={size} value={size}>{size} 条</option>)}
-            </select>
-          </label>}>共 {total} 项</PageControls>}
+        {entries && showListing && <PageControls page={table.page} onPage={changePage} canNext={table.canNext}
+          settings={<select aria-label="每页显示条数" value={pageSize} onChange={event => { setPageSize(Number(event.target.value)); changePage(1); }}>
+            {[20, 50, 100].map(size => <option key={size} value={size}>{size} 条/页</option>)}
+          </select>}>
+          <span aria-live="polite">共 {total} 项</span>
+        </PageControls>}
       </div></>}
       {selected && <FileDetails key={view + ':' + selected} client={client} id={selected} external={smbSelected} department={department}
         close={closeDetail} revision={revision} tab={tab} onTab={setTab} updateDetail={setDetail}
