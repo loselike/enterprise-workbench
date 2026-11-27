@@ -4,7 +4,7 @@ WHERE name = sqlc.arg(actor) AND department = sqlc.arg(department);
 
 -- name: ListManagedAccounts :many
 SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
-       p.performance_rule_admin, p.performance_settlement_admin, p.system_admin, p.audit_reader, p.chat_cross_department,
+       p.performance_rule_admin, p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.chat_cross_department,
        COALESCE(w.username, r.source_login, '') AS login,
        COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials
 FROM pilot_directory_person p
@@ -21,6 +21,7 @@ WHERE ((p.department = sqlc.arg(department) AND (NOT COALESCE(r.managed_account,
         WHEN 'communication' THEN p.communication_admin
         WHEN 'performanceRules' THEN p.performance_rule_admin
         WHEN 'settlement' THEN p.performance_settlement_admin
+        WHEN 'caseAssignee' THEN p.case_assignee
         WHEN 'system' THEN p.system_admin
         WHEN 'audit' THEN p.audit_reader
         ELSE false
@@ -30,7 +31,7 @@ LIMIT 13 OFFSET sqlc.arg(start_at);
 
 -- name: LockManagedAccount :one
 SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
-       p.performance_rule_admin, p.performance_settlement_admin, p.system_admin, p.audit_reader, p.chat_cross_department,
+       p.performance_rule_admin, p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.chat_cross_department,
        COALESCE(w.username, r.source_login, '') AS login,
        COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials
 FROM pilot_directory_person p
@@ -45,7 +46,7 @@ FOR UPDATE OF p;
 UPDATE pilot_directory_person SET
     account_enabled = sqlc.arg(enabled), communication_admin = sqlc.arg(communication),
     performance_rule_admin = sqlc.arg(performance_rules), performance_settlement_admin = sqlc.arg(settlement),
-    account_revision = account_revision + 1,
+    case_assignee = sqlc.arg(case_assignee), account_revision = account_revision + 1,
     last_seen = CASE WHEN sqlc.arg(enabled) THEN last_seen END
 WHERE department = sqlc.arg(department) AND code = sqlc.arg(code);
 

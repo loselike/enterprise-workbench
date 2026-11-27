@@ -214,7 +214,7 @@ func (q *Queries) ListLoginAudit(ctx context.Context, arg ListLoginAuditParams) 
 
 const listManagedAccounts = `-- name: ListManagedAccounts :many
 SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
-       p.performance_rule_admin, p.performance_settlement_admin, p.system_admin, p.audit_reader, p.chat_cross_department,
+       p.performance_rule_admin, p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.chat_cross_department,
        COALESCE(w.username, r.source_login, '') AS login,
        COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials
 FROM pilot_directory_person p
@@ -231,6 +231,7 @@ WHERE ((p.department = $1 AND (NOT COALESCE(r.managed_account, false) OR w.accou
         WHEN 'communication' THEN p.communication_admin
         WHEN 'performanceRules' THEN p.performance_rule_admin
         WHEN 'settlement' THEN p.performance_settlement_admin
+        WHEN 'caseAssignee' THEN p.case_assignee
         WHEN 'system' THEN p.system_admin
         WHEN 'audit' THEN p.audit_reader
         ELSE false
@@ -258,6 +259,7 @@ type ListManagedAccountsRow struct {
 	CommunicationAdmin         bool
 	PerformanceRuleAdmin       bool
 	PerformanceSettlementAdmin bool
+	CaseAssignee               bool
 	SystemAdmin                bool
 	AuditReader                bool
 	ChatCrossDepartment        bool
@@ -291,6 +293,7 @@ func (q *Queries) ListManagedAccounts(ctx context.Context, arg ListManagedAccoun
 			&i.CommunicationAdmin,
 			&i.PerformanceRuleAdmin,
 			&i.PerformanceSettlementAdmin,
+			&i.CaseAssignee,
 			&i.SystemAdmin,
 			&i.AuditReader,
 			&i.ChatCrossDepartment,
@@ -407,7 +410,7 @@ func (q *Queries) ListOperationAudit(ctx context.Context, arg ListOperationAudit
 
 const lockManagedAccount = `-- name: LockManagedAccount :one
 SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
-       p.performance_rule_admin, p.performance_settlement_admin, p.system_admin, p.audit_reader, p.chat_cross_department,
+       p.performance_rule_admin, p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.chat_cross_department,
        COALESCE(w.username, r.source_login, '') AS login,
        COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials
 FROM pilot_directory_person p
@@ -435,6 +438,7 @@ type LockManagedAccountRow struct {
 	CommunicationAdmin         bool
 	PerformanceRuleAdmin       bool
 	PerformanceSettlementAdmin bool
+	CaseAssignee               bool
 	SystemAdmin                bool
 	AuditReader                bool
 	ChatCrossDepartment        bool
@@ -455,6 +459,7 @@ func (q *Queries) LockManagedAccount(ctx context.Context, arg LockManagedAccount
 		&i.CommunicationAdmin,
 		&i.PerformanceRuleAdmin,
 		&i.PerformanceSettlementAdmin,
+		&i.CaseAssignee,
 		&i.SystemAdmin,
 		&i.AuditReader,
 		&i.ChatCrossDepartment,
@@ -565,9 +570,9 @@ const updateManagedAccount = `-- name: UpdateManagedAccount :exec
 UPDATE pilot_directory_person SET
     account_enabled = $1, communication_admin = $2,
     performance_rule_admin = $3, performance_settlement_admin = $4,
-    account_revision = account_revision + 1,
+    case_assignee = $5, account_revision = account_revision + 1,
     last_seen = CASE WHEN $1 THEN last_seen END
-WHERE department = $5 AND code = $6
+WHERE department = $6 AND code = $7
 `
 
 type UpdateManagedAccountParams struct {
@@ -575,6 +580,7 @@ type UpdateManagedAccountParams struct {
 	Communication    bool
 	PerformanceRules bool
 	Settlement       bool
+	CaseAssignee     bool
 	Department       string
 	Code             string
 }
@@ -585,6 +591,7 @@ func (q *Queries) UpdateManagedAccount(ctx context.Context, arg UpdateManagedAcc
 		arg.Communication,
 		arg.PerformanceRules,
 		arg.Settlement,
+		arg.CaseAssignee,
 		arg.Department,
 		arg.Code,
 	)

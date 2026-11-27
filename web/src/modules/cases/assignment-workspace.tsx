@@ -5,7 +5,7 @@ import { Empty, Modal, Notice, PAGE_SIZE, PageControls, SearchInput, Tabs } from
 import type { CaseRow } from '../../workspace-tools';
 import './assignment-workspace.css';
 
-type Person = { code: string; assigned: number };
+type Person = { code: string; name: string; assigned: number };
 type Summary = { total: number; pending: number; assignedToday: number; people: Person[] };
 type Mode = 'batch' | 'roster';
 type PlanRow = { caseId: string; assignee: string; sourceId?: string; serial?: string; batch?: string; previous?: string; line?: number; error?: string };
@@ -69,7 +69,7 @@ export default function AssignmentWorkspace({ client, revision, changed, openCas
         <div className="detail-body">
           <p className="muted">按当前归属统计本部门案件</p>
           {summary && <dl className="facts assignment-load">
-            {summary.people.map(person => <div key={person.code}><dt>{person.code}</dt><dd>{person.assigned} 件</dd></div>)}
+            {summary.people.map(person => <div key={person.code}><dt>{person.name}</dt><dd>{person.assigned} 件</dd></div>)}
           </dl>}
           {!!summary && !summary.people.length && <Empty>暂无可分案人员</Empty>}
         </div>
@@ -141,7 +141,7 @@ function AssignmentQueue({ client, revision, people, preview }: {
       <button className="text-button" disabled={!selected.length} onClick={() => setSelected([])}>清空选中</button>
       <select aria-label="批量分配给" value={assignee} onChange={event => setAssignee(event.target.value)}>
         <option value="">选择本部门员工</option>
-        {people.map(person => <option key={person.code}>{person.code}</option>)}
+        {people.map(person => <option key={person.code} value={person.code}>{person.name === person.code ? person.code : person.name + ' · ' + person.code}</option>)}
       </select>
       <button className="button primary" disabled={reading || !selected.length || !assignee}
         onClick={() => void prepare()}>{reading ? '读取预览…' : '预览批量分案'}</button>

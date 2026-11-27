@@ -17,8 +17,8 @@ const destinations = {
   cases: undefined, assignment: 'cases-assignment', batches: 'cases-batches', import: 'cases-import',
 } as const;
 
-export default function Casework({ client, department, location, active, navigate }: {
-  client: Client; department: string; location: Omit<Destination, 'module'> & { entry?: string };
+export default function Casework({ client, location, active, navigate }: {
+  client: Client; location: Omit<Destination, 'module'> & { entry?: string };
   active: boolean; navigate: (destination: Destination) => void;
 }) {
   const tab: Tab = location.view === 'cases-import' ? 'import' : location.view === 'cases-batches' ? 'batches'
@@ -66,7 +66,7 @@ export default function Casework({ client, department, location, active, navigat
           initialBatch={location.caseBatch ?? ''}
           unassigned={unassigned} active={active && tab === 'cases'} revision={revision}
           remembered={listStates.current.get(currentListKey)} remember={state => listStates.current.set(currentListKey, state)} />
-        {active && tab === 'cases' && selected && <CaseDetail key={selected} id={selected} client={client} department={department}
+        {active && tab === 'cases' && selected && <CaseDetail key={selected} id={selected} client={client}
           revision={revision} close={closeDetail} onAssignment={() => setRevision(value => value + 1)} />}
       </div>
     </div>

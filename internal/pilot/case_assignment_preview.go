@@ -2,7 +2,6 @@ package pilot
 
 import (
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/xuri/excelize/v2"
@@ -26,12 +25,21 @@ func (s service) previewAssignmentBatch(w http.ResponseWriter, req *http.Request
 	if !readJSON(w, req, &input) {
 		return
 	}
-	if input.Mode != "batch" || !validAssignment(input, user.Department) {
+	if input.Mode != "batch" || !validAssignment(input) {
 		failure(w, http.StatusBadRequest, "请选择 1 至 50 条不重复的案件及本部门员工")
+		return
+	}
+	allowed, err := assignmentPeople(req.Context(), s.db, user.Department, false)
+	if err != nil {
+		unavailable(w, "read assignment candidates")
 		return
 	}
 	rows := make([]assignmentPreviewRow, 0, len(input.Items))
 	for _, item := range input.Items {
+		if !knownAssignee(allowed, item.Assignee) {
+			failure(w, http.StatusBadRequest, "请选择本部门已启用且获准接案的员工")
+			return
+		}
 		rows = append(rows, assignmentPreviewRow{assignmentItem: item})
 	}
 	s.replyAssignmentPreview(w, req, user, rows)
@@ -111,7 +119,11 @@ func (s service) previewAssignmentRoster(w http.ResponseWriter, req *http.Reques
 	rows := make([]assignmentPreviewRow, len(cells)-1)
 	serials := make([]string, 0, len(rows))
 	counts := make(map[string]int, len(rows))
-	allowed := caseAssignees(user.Department)
+	allowed, err := assignmentPeople(req.Context(), s.db, user.Department, false)
+	if err != nil {
+		unavailable(w, "read roster candidates")
+		return
+	}
 	for i, cols := range cells[1:] {
 		row := &rows[i]
 		row.Line = i + 2
@@ -125,7 +137,7 @@ func (s service) previewAssignmentRoster(w http.ResponseWriter, req *http.Reques
 			continue
 		}
 		counts[row.Serial]++
-		if !slices.Contains(allowed, row.Assignee) {
+		if !knownAssignee(allowed, row.Assignee) {
 			row.Error = "员工不在本部门可分案名单"
 			continue
 		}

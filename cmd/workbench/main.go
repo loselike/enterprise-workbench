@@ -52,10 +52,10 @@ func main() {
 	}
 	check, cancel := context.WithTimeout(ctx, 5*time.Second)
 	var schemaReady bool
-	err = pool.QueryRow(check, "SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('pilot_chat_attachment') AND attname='object_key' AND NOT attisdropped)").Scan(&schemaReady)
+	err = pool.QueryRow(check, "SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('pilot_directory_person') AND attname='case_assignee' AND NOT attisdropped)").Scan(&schemaReady)
 	cancel()
 	if err != nil || !schemaReady {
-		log.Fatal("workbench database unavailable or missing migration 0019")
+		log.Fatal("workbench database unavailable or missing migration 0020")
 	}
 	if len(os.Args) > 1 && os.Args[1] == "identity" {
 		if mode != "formal" {
