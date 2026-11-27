@@ -197,3 +197,13 @@
   .dashboard-stats, .dashboard-modules { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dashboard-activity time { display: none; }
 }
+
+.dashboard-announcement-form {
+  display: grid;
+  gap: 12px;
+}
+.dashboard-announcement-copy {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}

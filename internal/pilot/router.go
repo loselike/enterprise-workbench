@@ -12,14 +12,16 @@ import (
 
 	"workbench.local/workbench/internal/cases"
 	"workbench.local/workbench/internal/openim"
+	"workbench.local/workbench/internal/telemetry"
 )
 
 type service struct {
-	db              *pgxpool.Pool
-	formal          *formalAuth
-	rtxReviewerCode string
-	chatDelivery    *openim.Bridge
-	filesConfig     FileServices
+	db                        *pgxpool.Pool
+	formal                    *formalAuth
+	rtxReviewerCode           string
+	announcementPublisherCode string
+	chatDelivery              *openim.Bridge
+	filesConfig               FileServices
 }
 
 type action func(http.ResponseWriter, *http.Request, cases.Identity)
@@ -28,12 +30,12 @@ func NewRouter(db *pgxpool.Pool, access cases.DemoAccess, web fs.FS, delivery *o
 	return newRouter(service{db: db, chatDelivery: delivery, filesConfig: firstFileServices(files)}, access, web)
 }
 
-func NewFormalRouter(db *pgxpool.Pool, web fs.FS, origin string, key []byte, rtxReviewerCode string, delivery *openim.Bridge, files ...FileServices) (http.Handler, error) {
+func NewFormalRouter(db *pgxpool.Pool, web fs.FS, origin string, key []byte, rtxReviewerCode, announcementPublisherCode string, delivery *openim.Bridge, files ...FileServices) (http.Handler, error) {
 	formal, err := newFormalAuth(origin, key)
 	if err != nil {
 		return nil, err
 	}
-	return newRouter(service{db: db, formal: formal, rtxReviewerCode: rtxReviewerCode, chatDelivery: delivery, filesConfig: firstFileServices(files)}, cases.DemoAccess{}, web), nil
+	return newRouter(service{db: db, formal: formal, rtxReviewerCode: rtxReviewerCode, announcementPublisherCode: announcementPublisherCode, chatDelivery: delivery, filesConfig: firstFileServices(files)}, cases.DemoAccess{}, web), nil
 }
 
 func firstFileServices(files []FileServices) FileServices {
@@ -48,6 +50,7 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	db := s.db
 	contentPolicy := s.filesConfig.contentPolicy()
 	r := chi.NewRouter()
+	r.Use(telemetry.ObserveHTTP)
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -93,6 +96,10 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 		mustChangePassword, _ := req.Context().Value(mustChangePasswordKey{}).(bool)
 		s.replyIdentity(w, user, accountAccess(req.Context()), mustChangePassword)
 	}))
+	r.Get("/api/home/tasks", authDepartment(s.homeTasks))
+	r.Get("/api/home/announcements", auth(s.listHomeAnnouncements))
+	r.Post("/api/home/announcements", auth(s.publishHomeAnnouncement))
+	r.Put("/api/home/announcements/{id}/read", auth(s.readHomeAnnouncement))
 	r.Get("/api/messages", auth(s.messages))
 	r.Post("/api/messages", auth(s.sendMessage))
 	r.Get("/api/directory", auth(s.directory))
@@ -175,6 +182,10 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Post("/api/cases/import-center/jobs/{jobID}/commit", authDepartment(s.commitImportJob))
 	r.Post("/api/cases/import-center/jobs/{jobID}/retry", authDepartment(s.retryImportRows))
 	r.Get("/api/performance", authDepartment(s.performance))
+	r.Get("/api/performance/import-access", authDepartment(s.performanceImportAccess))
+	r.Get("/api/performance/import-template", authDepartment(s.performanceImportTemplate))
+	r.Post("/api/performance/import-preview", authDepartment(s.previewPerformanceSnapshot))
+	r.Post("/api/performance/import-commit", authDepartment(s.commitPerformanceSnapshot))
 	r.Get("/api/performance/overview", authDepartment(s.performanceOverview))
 	r.Get("/api/performance/rules", authDepartment(s.listPerformanceRules))
 	r.Get("/api/performance/rules/{ruleID}", authDepartment(s.performanceRuleDetail))

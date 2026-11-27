@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight, BriefcaseBusiness, CalendarDays, ChartNoAxesColumnIncreasing, ChevronRight, ClipboardList, Coins,
   FileClock, FileText, FileUp, FolderOpen, Layers3, Megaphone, MessageSquare, MessagesSquare, Upload, UserRound, Wallet } from 'lucide-react';
-import { displayTime, errorText, money, type Client } from './api';
+import { displayTime, errorText, money, postJSON, type Client } from './api';
 import type { Destination } from './main';
-import { Notice, Tabs } from './ui';
+import { Modal, Notice, PageControls, Tabs } from './ui';
 import type { CaseRow, Message, SharedFile } from './workspace-tools';
 import './home.css';
 
@@ -115,7 +115,7 @@ export default function Home({ client, name, department, month, onMonth, navigat
             </button>)}
           </nav>
         </section>
-        <TaskPanel pending={pending} navigate={open} />
+        <TaskPanel client={client} pending={pending} navigate={open} />
       </div>
       <ActivityPanel client={client} navigate={open} />
     </div>
@@ -147,33 +147,38 @@ function Metric({ icon: Icon, label, value, scope, color, error, choose }: {
   </button>;
 }
 
-function TaskPanel({ pending, navigate }: { pending: Read<PendingCases>; navigate: Navigate }) {
+function TaskPanel({ client, pending, navigate }: { client: Client; pending: Read<PendingCases>; navigate: Navigate }) {
   const [tab, setTab] = useState<typeof taskTabs[number]['id']>('department');
-  const rows = pending.data?.rows.slice(0, 3) ?? [];
+  const [page, setPage] = useState(1);
+  const personal = useHomeData<{ items: CaseRow[]; hasNext: boolean }>(client, tab === 'personal' ? '/home/tasks?page=' + page : null);
+  const own = tab === 'personal';
+  const state = own ? personal : pending;
+  const rows = own ? personal.data?.items : pending.data?.rows.slice(0, 3);
   return <section className="surface dashboard-panel dashboard-tasks" aria-labelledby="home-tasks">
     <header className="section-header"><h2 id="home-tasks">待处理</h2>
       {tab === 'department' && <PanelLink label="进入分案队列" choose={() => navigate(pendingDestination)} />}
     </header>
     <div className="dashboard-tabs"><Tabs items={taskTabs} value={tab} onChange={setTab} label="待处理视图" /></div>
-    {tab === 'personal' ? <div className="dashboard-panel-state" role="region" aria-label="我的待办"><State icon={ClipboardList}>个人待办待接入</State></div>
-      : <div className="dashboard-panel-state" role="region" aria-label="部门待分案">
-        {pending.error ? <PanelError message={pending.error} retry={pending.retry} />
-          : !pending.data ? <State icon={ClipboardList}>正在读取待分案案件…</State>
-            : rows.length === 0 ? <State icon={ClipboardList}>当前部门暂无待分案案件</State>
-              : <ul className="dashboard-activity">{rows.map(row => <li key={row.id}>
-                <button onClick={() => navigate({ ...pendingDestination, item: row.id })}>
-                  <span className="dashboard-icon gold"><BriefcaseBusiness size={15} aria-hidden="true" /></span>
-                  <span className="dashboard-action-copy"><strong>{row.sourceId}</strong><small>{row.batch}</small></span>
-                  <span className="pill amber">待分案</span><ChevronRight size={15} className="dashboard-arrow" aria-hidden="true" />
-                </button>
-              </li>)}</ul>}
-      </div>}
+    <div className="dashboard-panel-state" role="region" aria-label={own ? '我的待办' : '部门待分案'}>
+      {state.error ? <PanelError message={state.error} retry={state.retry} />
+        : !rows ? <State icon={ClipboardList}>正在读取案件…</State>
+          : rows.length === 0 ? <State icon={ClipboardList}>{own ? '暂无分配给我的案件' : '当前部门暂无待分案案件'}</State>
+            : <ul className="dashboard-activity">{rows.map(row => <li key={row.id}>
+              <button onClick={() => navigate(own ? { module: 'cases', item: row.id } : { ...pendingDestination, item: row.id })}>
+                <span className="dashboard-icon gold"><BriefcaseBusiness size={15} aria-hidden="true" /></span>
+                <span className="dashboard-action-copy"><strong>{row.sourceId}</strong><small>{row.batch}</small></span>
+                <span className="pill amber">{own ? '我的案件' : '待分案'}</span><ChevronRight size={15} className="dashboard-arrow" aria-hidden="true" />
+              </button>
+            </li>)}</ul>}
+      {own && personal.data && (page > 1 || personal.data.hasNext) &&
+        <PageControls page={page} canNext={personal.data.hasNext} onPage={setPage} />}
+    </div>
   </section>;
 }
 
 function ActivityPanel({ client, navigate }: { client: Client; navigate: Navigate }) {
   const [tab, setTab] = useState<typeof activityTabs[number]['id']>('messages');
-  const messages = useHomeData<Message[]>(client, '/messages?limit=4');
+  const messages = useHomeData<Message[]>(client, tab === 'messages' ? '/messages?limit=4' : null);
   const files = useHomeData<SharedFile[]>(client, tab === 'files' ? '/files?limit=4' : null);
   const rows = tab === 'files' ? files.data?.map(row => ({
     id: row.id, title: row.name, subtitle: row.uploader, createdAt: row.createdAt, icon: FileText,
@@ -189,7 +194,7 @@ function ActivityPanel({ client, navigate }: { client: Client; navigate: Navigat
     </header>
     <div className="dashboard-tabs"><Tabs items={activityTabs} value={tab} onChange={setTab} label="工作动态视图" /></div>
     <div className="dashboard-panel-state" role="region" aria-label={activityTabs.find(item => item.id === tab)?.text}>
-      {tab === 'notices' ? <State icon={Megaphone}>公司公告待接入</State>
+      {tab === 'notices' ? <Announcements client={client} />
         : state.error ? <PanelError message={state.error} retry={state.retry} />
           : !rows ? <State icon={tab === 'files' ? FileText : MessageSquare}>正在读取…</State>
             : rows.length === 0 ? <State icon={tab === 'files' ? FileText : MessagesSquare}>{tab === 'files' ? '暂无部门上传文件' : '暂无部门消息'}</State>
@@ -214,4 +219,91 @@ function PanelError({ message, retry }: { message: string; retry: () => void }) 
 
 function State({ icon: Icon, children }: { icon: Icon; children: string }) {
   return <p className="dashboard-status" role="status"><span className="dashboard-status-icon"><Icon aria-hidden="true" /></span>{children}</p>;
+}
+
+type Announcement = {
+  id: string; title: string; body: string; publisher: string; publishedAt: string; read: boolean;
+};
+
+function Announcements({ client }: { client: Client }) {
+  const [page, setPage] = useState(1);
+  const [selection, setSelection] = useState<Announcement>();
+  const [composing, setComposing] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [readError, setReadError] = useState('');
+  const state = useHomeData<{ items: Announcement[]; hasNext: boolean; canPublish: boolean }>(client, '/home/announcements?page=' + page);
+
+  async function open(row: Announcement) {
+    setReadError('');
+    setSelection(row);
+    if (row.read) return;
+    setReading(true);
+    try {
+      await client.blob('/home/announcements/' + encodeURIComponent(row.id) + '/read', { method: 'PUT' });
+      setSelection({ ...row, read: true });
+      state.retry();
+    } catch (cause) {
+      setReadError(errorText(cause));
+    } finally {
+      setReading(false);
+    }
+  }
+
+  return <>
+    {state.data?.canPublish && <div className="toolbar pane-inset"><button type="button" className="button push-end"
+      onClick={() => setComposing(true)}><Megaphone size={16} />发布公告</button></div>}
+    {state.error ? <PanelError message={state.error} retry={state.retry} />
+      : !state.data ? <State icon={Megaphone}>正在读取公告…</State>
+        : !state.data.items.length ? <State icon={Megaphone}>暂无公司公告</State>
+          : <ul className="dashboard-activity">{state.data.items.map(row => <li key={row.id}>
+            <button type="button" onClick={() => void open(row)}>
+              <span className="dashboard-icon blue"><Megaphone size={15} aria-hidden="true" /></span>
+              <span className="dashboard-action-copy"><strong title={row.title}>{row.title}</strong><small>{row.publisher}</small></span>
+              {!row.read && <span className="pill blue">未读</span>}
+              <time dateTime={row.publishedAt}>{displayTime(row.publishedAt)}</time>
+              <ChevronRight size={15} className="dashboard-arrow" aria-hidden="true" />
+            </button>
+          </li>)}</ul>}
+    {state.data && (page > 1 || state.data.hasNext) &&
+      <PageControls page={page} canNext={state.data.hasNext} onPage={setPage} />}
+    {selection && <Modal title={selection.title} close={() => setSelection(undefined)} closeDisabled={reading}>
+      <div className="pane-inset">
+        <p className="muted">{selection.publisher} · {displayTime(selection.publishedAt)}</p>
+        <p className="dashboard-announcement-copy">{selection.body}</p>
+        {readError && <PanelError message={readError} retry={() => void open(selection)} />}
+      </div>
+    </Modal>}
+    {composing && <AnnouncementComposer client={client} close={() => setComposing(false)} published={() => {
+      setComposing(false); setPage(1); state.retry();
+    }} />}
+  </>;
+}
+
+function AnnouncementComposer({ client, close, published }: { client: Client; close: () => void; published: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const fields = new FormData(event.currentTarget);
+    setBusy(true);
+    setError('');
+    try {
+      await client.json('/home/announcements', postJSON({ title: fields.get('title'), body: fields.get('body') }));
+      published();
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <Modal title="发布公司公告" close={close} closeDisabled={busy}>
+    <form className="pane-inset dashboard-announcement-form" onSubmit={submit}>
+      <label className="field">公告标题<input name="title" required maxLength={120} disabled={busy} /></label>
+      <label className="field">公告正文<textarea name="body" rows={6} required maxLength={4000} disabled={busy} /></label>
+      {error && <Notice>{error}</Notice>}
+      <div className="toolbar"><button type="button" className="button push-end" disabled={busy} onClick={close}>取消</button>
+        <button className="button primary" disabled={busy}>{busy ? '发布中…' : '发布给全体员工'}</button></div>
+    </form>
+  </Modal>;
 }

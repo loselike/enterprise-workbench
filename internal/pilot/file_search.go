@@ -6,10 +6,12 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"workbench.local/workbench/internal/cases"
+	"workbench.local/workbench/internal/telemetry"
 )
 
 type fileMatch struct {
@@ -110,12 +112,18 @@ func (s service) indexNextFile(ctx context.Context) error {
 
 		var body *string
 		var retry bool
+		started := time.Now()
 		text, err := s.extractFileText(ctx, content)
-		if err != nil {
-			retry = !errors.Is(err, errUnindexable)
+		result := "indexed"
+		if errors.Is(err, errUnindexable) {
+			result = "unsupported"
+		} else if err != nil {
+			retry = true
+			result = "retry"
 		} else if text != "" {
 			body = &text
 		}
+		telemetry.FileIndex(ctx, result, time.Since(started))
 		_, err = tx.Exec(ctx, `INSERT INTO pilot_file_search_text (file_id,version_no,body,retry_after)
 			SELECT id,version_no,$3,CASE WHEN $4 THEN now()+interval '10 minutes' END
 			FROM pilot_file WHERE id=$1::uuid AND version_no=$2

@@ -6,7 +6,8 @@ WHERE name = sqlc.arg(actor) AND department = sqlc.arg(department);
 SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
        p.performance_rule_admin, p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.chat_cross_department,
        COALESCE(w.username, r.source_login, '') AS login,
-       COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials
+       COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials,
+       (w.account_code IS NOT NULL)::boolean AS has_credentials
 FROM pilot_directory_person p
 LEFT JOIN workbench_registration r ON r.provisioned_code = p.code
 LEFT JOIN workbench_password w ON w.account_code = p.code
@@ -33,7 +34,8 @@ LIMIT 13 OFFSET sqlc.arg(start_at);
 SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
        p.performance_rule_admin, p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.chat_cross_department,
        COALESCE(w.username, r.source_login, '') AS login,
-       COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials
+       COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials,
+       (w.account_code IS NOT NULL)::boolean AS has_credentials
 FROM pilot_directory_person p
 LEFT JOIN workbench_registration r ON r.provisioned_code = p.code
 LEFT JOIN workbench_password w ON w.account_code = p.code

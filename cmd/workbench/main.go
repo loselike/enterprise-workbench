@@ -17,6 +17,7 @@ import (
 	"workbench.local/workbench/internal/cases"
 	"workbench.local/workbench/internal/openim"
 	"workbench.local/workbench/internal/pilot"
+	"workbench.local/workbench/internal/telemetry"
 )
 
 func main() {
@@ -52,10 +53,11 @@ func main() {
 	}
 	check, cancel := context.WithTimeout(ctx, 5*time.Second)
 	var schemaReady bool
-	err = pool.QueryRow(check, "SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('pilot_directory_person') AND attname='case_assignee' AND NOT attisdropped)").Scan(&schemaReady)
+	err = pool.QueryRow(check, `SELECT to_regclass('workbench_announcement_read') IS NOT NULL
+		AND to_regclass('workbench_performance_snapshot') IS NOT NULL`).Scan(&schemaReady)
 	cancel()
 	if err != nil || !schemaReady {
-		log.Fatal("workbench database unavailable or missing migration 0020")
+		log.Fatal("workbench database unavailable or missing migration 0022")
 	}
 	if len(os.Args) > 1 && os.Args[1] == "identity" {
 		if mode != "formal" {
@@ -72,6 +74,23 @@ func main() {
 	}
 	if _, err := os.Stat(webDir + "/index.html"); err != nil {
 		log.Fatal("build the frontend or set WB_WEB_DIR")
+	}
+	if os.Getenv("WB_METRICS_ENABLED") == "1" {
+		server, provider, err := telemetry.Start(listenAddress(8082))
+		if err != nil {
+			log.Fatal("could not configure operational metrics")
+		}
+		defer func() {
+			shutdown, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = server.Shutdown(shutdown)
+			_ = provider.Shutdown(shutdown)
+		}()
+		go func() {
+			if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Print("private operational metrics listener failed")
+			}
+		}()
 	}
 	delivery, err := openim.New(ctx, os.Getenv("WB_OPENIM_API_URL"), os.Getenv("WB_OPENIM_ADMIN_ID"), os.Getenv("WB_OPENIM_SECRET"))
 	if err != nil {
@@ -93,7 +112,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		handler, err = pilot.NewFormalRouter(pool, os.DirFS(webDir), os.Getenv("WB_AUTH_ORIGIN"), key, os.Getenv("WB_RTX_ROSTER_REVIEWER_CODE"), delivery, files)
+		handler, err = pilot.NewFormalRouter(pool, os.DirFS(webDir), os.Getenv("WB_AUTH_ORIGIN"), key, os.Getenv("WB_RTX_ROSTER_REVIEWER_CODE"), os.Getenv("WB_ANNOUNCEMENT_PUBLISHER_CODE"), delivery, files)
 		if err != nil {
 			log.Fatal(err)
 		}

@@ -22,6 +22,8 @@ var auditActionLabels = map[string]string{
 	"admin_password_reset":            "重置初始密码",
 	"admin_password_changed":          "修改密码",
 	"admin_account_changed":           "修改账号设置",
+	"admin_company_announcement":      "发布公司公告",
+	"performance_snapshot_import":     "导入月度业绩汇总",
 	"admin_audit_export":              "导出审计日志",
 	"case_import":                     "导入案件",
 	"case_assign":                     "分配案件",

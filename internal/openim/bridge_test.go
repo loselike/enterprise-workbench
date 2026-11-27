@@ -16,8 +16,8 @@ func TestCallbackOnlyDeliversPendingNoticeOnce(t *testing.T) {
 	bridge := Bridge{
 		admin: "imAdmin", subscribers: make(map[Target]map[chan int64]struct{}),
 		pending: map[string]pendingEvent{
-			valid:   {Event{scope, 8}, time.Now().Add(time.Minute)},
-			expired: {Event{scope, 9}, time.Now().Add(-time.Minute)},
+			valid:   {Event{Target: scope, MessageID: 8}, time.Now().Add(time.Minute)},
+			expired: {Event{Target: scope, MessageID: 9}, time.Now().Add(-time.Minute)},
 		},
 	}
 	live, release, _ := bridge.Subscribe(scope)

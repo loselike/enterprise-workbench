@@ -58,6 +58,9 @@ func (s service) createSettlement(w http.ResponseWriter, req *http.Request, user
 	}
 	s.writeSettlement(w, req, user, "performance_settlement_created", http.StatusCreated,
 		func(ctx context.Context, q *store.Queries) (settlementChange, string, error) {
+			if err := q.LockPerformanceMonth(ctx, store.LockPerformanceMonthParams{Department: user.Department, DataMonth: month}); err != nil {
+				return settlementChange{}, "", err
+			}
 			id := newUUID().String()
 			inserted, err := q.OpenSettlement(ctx, store.OpenSettlementParams{ID: id, Department: user.Department, DataMonth: month, Actor: user.Name})
 			if err != nil {
@@ -71,7 +74,7 @@ func (s service) createSettlement(w http.ResponseWriter, req *http.Request, user
 				return settlementChange{}, "", err
 			}
 			if rows == 0 {
-				return settlementChange{}, "", settlementError{http.StatusConflict, "该佣金月暂无可结算的试运行快照"}
+				return settlementChange{}, "", settlementError{http.StatusConflict, "该佣金月暂无可结算的业绩快照"}
 			}
 			return settlementChange{ID: id, Revision: 1}, id, nil
 		})

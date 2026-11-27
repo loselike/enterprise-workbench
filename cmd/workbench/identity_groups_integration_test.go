@@ -133,7 +133,7 @@ func TestRTXGroups(t *testing.T) {
 	exec("UPDATE pilot_directory_person SET chat_download=true WHERE code=$1", codes[1])
 
 	const origin = "https://workbench.test"
-	app, err := pilot.NewFormalRouter(db, fstest.MapFS{}, origin, bytes.Repeat([]byte{9}, 32), codes[0], nil)
+	app, err := pilot.NewFormalRouter(db, fstest.MapFS{}, origin, bytes.Repeat([]byte{9}, 32), codes[0], "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
