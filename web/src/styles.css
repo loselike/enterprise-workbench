@@ -82,7 +82,7 @@ button:disabled { cursor: default; opacity: .5; }
 }
 .global-search:hover { background: var(--tint); border-color: #b4c8e9; }
 .global-search { border-color: var(--control-edge); }
-.global-search kbd { margin-inline-start: auto; font: inherit; font-size: var(--text-caption); white-space: nowrap; }
+.global-search kbd { margin-inline-start: auto; font-size: var(--text-caption); white-space: nowrap; }
 .global-search span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-input { background: var(--surface); }
 .search-input:focus-within { outline: 2px solid #3269da; outline-offset: 1px; }
@@ -204,7 +204,7 @@ tbody td.reference { font-weight: var(--weight-semibold); }
 .assignment-form select { flex: 1 1 120px; }
 .text-preview {
   max-height: 260px; overflow: auto; margin: 0; padding: 8px; border: 1px solid var(--border); background: #f5f7fc;
-  border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere; font: inherit;
+  border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .timeline { list-style: none; padding: 0; }
 .timeline li { display: grid; grid-template-columns: 25px minmax(0, 1fr); gap: 8px; padding: 0 0 11px; position: relative; }

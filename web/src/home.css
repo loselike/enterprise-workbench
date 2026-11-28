@@ -32,7 +32,7 @@
 }
 .dashboard-welcome h2 {
   font-size: var(--text-page);
-  line-height: 1.22;
+  line-height: var(--leading-heading);
   letter-spacing: -.015em;
   overflow-wrap: anywhere;
 }
@@ -94,7 +94,7 @@
 .dashboard-stat strong {
   font-size: var(--text-metric);
   font-weight: var(--weight-bold);
-  line-height: 1.25;
+  line-height: var(--leading-tight);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }

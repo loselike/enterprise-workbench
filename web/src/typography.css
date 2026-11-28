@@ -3,8 +3,8 @@
 :root {
   --font-workbench: "Noto Sans SC Variable", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
   --text-caption: .75rem;
-  --text-body: .78125rem;
-  --text-compact: .75rem;
+  --text-body: .75rem;
+  --text-compact: var(--text-body);
   --text-section: .875rem;
   --text-page: 1.125rem;
   --text-metric: var(--text-page);
@@ -41,9 +41,9 @@ small {
   line-height: var(--leading-heading);
 }
 
-button, input, select, textarea { font: inherit; }
+button, input, select, textarea, option, optgroup, code, kbd, pre, samp { font: inherit; }
 ::file-selector-button { font: inherit; }
 
 @media (max-width: 760px) {
-  :root { --text-body: .8125rem; --text-compact: var(--text-body); }
+  :root { --text-body: .8125rem; }
 }
