@@ -97,7 +97,6 @@
   flex: 0 0 auto; padding: 4px 17px; gap: 13px;
 }
 .chat-back { display: none; }
-.messaging-shell .department-notifications .notification-count { min-width: 8px; width: 8px; height: 8px; padding: 0; color: transparent; }
 .chat-heading { min-width: 0; }
 .chat-heading h2, .chat-heading small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-heading small { margin-top: 2px; }
@@ -242,21 +241,6 @@
 .directory-name { gap: 8px; }
 .directory-name .avatar { width: 26px; height: 26px; }
 
-@media (min-width: 761px) {
-  .messaging-shell { --topbar-size: 62px; }
-  .messaging-shell .main { padding: 12px 14px 20px; }
-  .messaging-shell .topbar { grid-template-columns: minmax(110px, 1.3fr) minmax(210px, 452px) minmax(120px, 1fr); }
-  .messaging-shell .global-search { min-height: 39px; }
-}
-@media (min-width: 1151px) {
-  .messaging-shell .sidebar { padding: 18px 12px 13px 0; background: linear-gradient(155deg, #152746, #172c4c); }
-  .messaging-shell .brand { padding: 0 0 17px; gap: 10px; }
-  .messaging-shell .brand-icon { width: 39px; height: 39px; border-radius: 12px; }
-  .messaging-shell .main-navigation { gap: 6px; }
-  .messaging-shell .main-navigation button, .messaging-shell .home-navigation { min-height: 40px; }
-  .messaging-shell .main-navigation button[aria-current] { box-shadow: none; }
-  .messaging-shell .sidebar-footer { padding-inline: 14px; }
-}
 @media (max-width: 1150px) {
   .chat-list-header, .chat-search { padding-inline: 11px; }
   .chat-list > .tabs { margin-inline: 9px; }
