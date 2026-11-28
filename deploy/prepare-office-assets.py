@@ -43,8 +43,6 @@ def prepare(args, staging):
     copy_from_editor(args.container, "sdkjs/common/AllFonts.js", manifest)
     fonts = startup_fonts(manifest.read_text(encoding="utf-8-sig"))
     assets = staging / "office-assets" / args.version
-    hints = staging / "office-asset-hints"
-    hints.mkdir()
     names = SDK_FILES + sorted({f"fonts/{font}" for ids in fonts.values() for font in ids})
 
     def package(name):
@@ -68,22 +66,9 @@ def prepare(args, staging):
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         sizes = list(executor.map(package, names))
-    directories = [assets.parent, assets, hints] + [item for item in assets.rglob("*") if item.is_dir()]
+    directories = [assets.parent, assets] + [item for item in assets.rglob("*") if item.is_dir()]
     for directory in directories:
         directory.chmod(0o755)
-
-    fallback = fonts.get("Droid Sans Fallback", [])
-    if fallback:
-        version_path = re.escape(args.version)
-        (hints / "word-font.caddy").write_text(
-            "@officeWordCJK {\n"
-            f"\tpath_regexp ^/{version_path}/web-apps/apps/documenteditor/main/index\\.html$\n"
-            "\tquery lang=zh lang=zh-CN\n"
-            "}\n"
-            f'header @officeWordCJK +Link "</{args.version}/fonts/{fallback[0]}>; rel=preload; as=fetch; crossorigin; fetchpriority=low"\n',
-            encoding="utf-8",
-        )
-        (hints / "word-font.caddy").chmod(0o644)
 
     return sizes
 
@@ -103,8 +88,7 @@ def main():
         staging = Path(temp)
         sizes = prepare(args, staging)
         args.output.mkdir(mode=0o755)
-        for folder in ("office-assets", "office-asset-hints"):
-            shutil.move(staging / folder, args.output)
+        shutil.move(staging / "office-assets", args.output)
         print(json.dumps({"build": args.version, "assets": sizes}))
 
 
