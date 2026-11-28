@@ -140,6 +140,9 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Get("/api/file-center/search", authDepartment(s.fileCenterSearch))
 	if s.filesConfig.office != nil {
 		r.Post("/api/file-center/{id}/office", authDepartment(s.openOfficeDocument))
+		if s.filesConfig.office.converter != nil {
+			r.Post("/api/file-center/{id}/office/first-page", authDepartment(s.officeFirstPage))
+		}
 	}
 	r.Post("/api/file-center/upload", authDepartment(s.fileCenterUpload))
 	r.Get("/api/file-center/upload-receipt", authDepartment(s.fileCenterUploadReceipt))

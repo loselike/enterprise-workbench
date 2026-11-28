@@ -303,8 +303,15 @@
 .modal:has(.office-preview) { width: min(1240px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); }
 .office-preview { display: grid; min-height: min(760px, calc(100dvh - 100px)); }
 .office-preview > * { grid-area: 1 / 1; }
-.office-preview > :first-child:not(.office-preview-frame) {
+.office-preview > .office-loading, .office-preview > [role="alert"] {
   z-index: 1; align-self: center; justify-self: center; background: var(--surface);
 }
+.office-first-page {
+  z-index: 1; overflow: auto; max-height: min(760px, calc(100dvh - 100px));
+  padding: 12px; background: var(--surface);
+}
+.office-first-page img { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; margin: auto; }
+.office-preview > .office-loading-with-page { align-self: end; margin-bottom: 12px; border-radius: var(--radius); }
+.office-loading-with-page .empty-state { min-height: auto; padding: 8px 16px; }
 .office-preview-frame { min-width: 0; min-height: 0; }
 .office-preview-frame iframe { display: block; border: 0; width: 100%; height: 100%; min-height: min(760px, calc(100dvh - 100px)); }
