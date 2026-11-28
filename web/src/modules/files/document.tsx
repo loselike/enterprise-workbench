@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, Download, FileText, History, Minus, Plus, Printer, Share2 } from 'lucide-react';
 import { ApiError, type Client, displayTime, errorText } from '../../api';
 import { Empty, Notice } from '../../ui';
@@ -219,54 +219,140 @@ export function FilePermissions({ client, id, value, canManage, pdf, reload }: {
   </form>;
 }
 
-export function FileVersions({ client, id, selected, revision, canEdit, open, reload }: {
-  client: Client; id: string; selected: number; revision: number; canEdit: boolean;
-  open: (version: number) => void; reload: () => void;
+export function FileVersions({ client, id, name, selected, revision, canEdit, canDownload, uploadLimit, openPDF, reload }: {
+  client: Client; id: string; name: string; selected: number; revision: number; canEdit: boolean; canDownload: boolean;
+  uploadLimit: number; openPDF?: (version: number) => void; reload: () => void;
 }) {
   const [rows, setRows] = useState<Version[]>([]);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const [more, setMore] = useState(false);
+  const [progress, setProgress] = useState<number>();
   const [restore, setRestore] = useState<number>();
+  const active = useRef<AbortController | null>(null);
   const base = endpoint(id) + '/versions';
+  const current = rows.find(row => row.current)?.number;
+  const extension = name.lastIndexOf('.') > 0 ? name.slice(name.lastIndexOf('.')) : '';
+  const blocked = loading || busy || conflict || current === undefined;
+
   useEffect(() => {
     const controller = new AbortController();
+    setLoading(true);
     client.json<Version[]>(base, { signal: controller.signal }).then(value => {
-      if (!controller.signal.aborted) setRows(value);
-    }).catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
+      if (!controller.signal.aborted) {
+        setRows(value);
+        setMore(value.length === 50);
+        setLoading(false);
+      }
+    }).catch(cause => {
+      if (!controller.signal.aborted) { setError(errorText(cause)); setLoading(false); }
+    });
     return () => controller.abort();
   }, [client, base, revision]);
-  async function save(path: string, body?: File) {
+  useEffect(() => () => active.current?.abort(), []);
+
+  async function loadEarlier() {
+    const last = rows.at(-1)?.number;
+    if (!last || active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
     setBusy(true);
     setError('');
     try {
-      await client.json(path, { method: 'POST', body });
-      setRestore(undefined);
-      open(0); reload();
-    } catch (cause) { setError(errorText(cause)); }
-    finally { setBusy(false); }
+      const previous = await client.json<Version[]>(base + '?before=' + last, { signal:controller.signal });
+      if (controller.signal.aborted) return;
+      setRows(current => [...current, ...previous]);
+      setMore(previous.length === 50);
+    } catch (cause) {
+      if (!controller.signal.aborted) setError(errorText(cause));
+    } finally {
+      active.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
   }
+
+  async function save(path: string, body?: File) {
+    if (blocked || active.current) return;
+    if (body && (!body.size || body.size > uploadLimit)) {
+      setError('请选择非空文件，单个版本最多 ' + (uploadLimit / (1024 * 1024)) + ' MB。');
+      return;
+    }
+    if (body && extension && !body.name.toLowerCase().endsWith(extension.toLowerCase())) {
+      setError('请选择 ' + extension + ' 文件作为新版本。');
+      return;
+    }
+
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    const headers = { 'If-Match': '"v' + current + '"' };
+    try {
+      if (body) {
+        setProgress(0);
+        await client.upload(path, body, controller.signal, setProgress, headers);
+      } else {
+        await client.json(path, { method:'POST', headers, signal:controller.signal });
+      }
+      if (controller.signal.aborted) return;
+      setLoading(true);
+      setRestore(undefined);
+      setNotice(body ? '新版本已上传。' : '已将历史内容恢复为新版本。');
+      openPDF?.(0);
+      reload();
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        setConflict(cause instanceof ApiError && cause.status === 412);
+        setError(errorText(cause));
+      }
+    } finally {
+      active.current = null;
+      if (!controller.signal.aborted) { setBusy(false); setProgress(undefined); }
+    }
+  }
+
+  async function download(number: number) {
+    if (busy) return;
+    setError('');
+    try {
+      const stem = extension ? name.slice(0,-extension.length) : name;
+      await client.download(endpoint(id) + '/content' + versionQuery(number), stem + '-v' + number + extension);
+    } catch (cause) { setError(errorText(cause)); }
+  }
+
   return <div className="document-versions">
     {canEdit && <label className="button document-version-upload">
-      上传新版本<input type="file" accept=".pdf,application/pdf" aria-label="上传新版本" disabled={busy} onChange={event => {
+      上传新版本<input type="file" accept={extension || undefined} aria-label="上传新版本" disabled={blocked} onChange={event => {
         const file = event.currentTarget.files?.[0];
         if (file) void save(base, file);
         event.currentTarget.value = '';
       }} />
     </label>}
+    {progress !== undefined && <progress value={progress} max={100} aria-label="新版本上传进度" />}
     {error && <Notice>{error}</Notice>}
-    {!rows.length && !error && <p className="muted">正在读取版本…</p>}
+    {conflict && <button className="button" onClick={() => {
+      setError(''); setRestore(undefined); setLoading(true); setConflict(false); reload();
+    }}>读取最新版本</button>}
+    {notice && <Notice tone="success">{notice}</Notice>}
+    {!rows.length && loading && <p className="muted">正在读取版本…</p>}
     <ul className="file-audit">{rows.map(row => <li key={row.number}>
       <strong>版本 {row.number}{row.current ? ' · 当前' : ''}</strong>
       <time dateTime={row.createdAt}>{displayTime(row.createdAt)} · {row.author}</time>
       <div className="document-version-actions">
-        <button className="text-button" aria-pressed={selected === row.number || (!selected && row.current)}
-          onClick={() => open(row.current ? 0 : row.number)}>预览</button>
-        {canEdit && !row.current && restore !== row.number && <button className="text-button" disabled={busy}
+        {openPDF && <button className="text-button" aria-pressed={selected === row.number || (!selected && row.current)}
+          onClick={() => openPDF(row.current ? 0 : row.number)}>预览</button>}
+        {canDownload && <button className="text-button" disabled={busy} onClick={() => void download(row.number)}>下载</button>}
+        {canEdit && !row.current && restore !== row.number && <button className="text-button" disabled={blocked}
           onClick={() => setRestore(row.number)}>恢复</button>}
-        {restore === row.number && <><button className="text-button" disabled={busy}
+        {restore === row.number && <><button className="text-button" disabled={blocked}
           onClick={() => void save(base + '/' + row.number + '/restore')}>确认恢复为新版本</button>
         <button className="text-button" disabled={busy} onClick={() => setRestore(undefined)}>取消</button></>}
       </div>
     </li>)}</ul>
+    {more && <button className="button" disabled={busy || loading} onClick={() => void loadEarlier()}>加载更早的版本</button>}
   </div>;
 }

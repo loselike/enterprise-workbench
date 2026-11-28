@@ -62,7 +62,9 @@ func respondFileError(w http.ResponseWriter, err error, operation string) {
 	case errors.Is(err, errUnsupportedPDF):
 		failure(w, http.StatusUnprocessableEntity, "请选择有效的 PDF 文件。水印仅支持 PDF")
 	case errors.Is(err, errVersionLimit):
-		failure(w, http.StatusConflict, "此文件已达到测试环境的版本数上限")
+		failure(w, http.StatusConflict, "此文件的版本编号已达到上限")
+	case errors.Is(err, errVersionChanged):
+		failure(w, http.StatusPreconditionFailed, "当前文件已有新版本，请读取最新记录后再试")
 	case errors.Is(err, errRestrictedTransfer):
 		failure(w, http.StatusForbidden, "请先调整该文件或目录的访问权限，再执行移动或复制")
 	case errors.Is(err, errIndividualDownload):
@@ -379,7 +381,7 @@ func (s service) fileCenterUpload(w http.ResponseWriter, req *http.Request, user
 	if !ok {
 		return
 	}
-	if (req.ContentLength > fileLimit && s.filesConfig.bucket != nil) || (req.ContentLength > 0 && s.filesConfig.mounted != nil) {
+	if s.useFileObject(req.ContentLength) {
 		s.uploadFileObject(w, req, user, params.Get("view"), params.Get("parent"), params.Get("name"), requestKey)
 		return
 	}

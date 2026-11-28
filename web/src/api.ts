@@ -3,7 +3,7 @@ export type Client = {
   revalidate: <T>(path: string, etag: string, signal: AbortSignal) => Promise<{ data: T; etag: string } | null>;
   blob: (path: string, options?: RequestInit) => Promise<Blob>;
   download: (path: string, filename: string) => Promise<void>;
-  upload: (path: string, file: File, signal: AbortSignal, progress: (percent: number) => void) => Promise<void>;
+  upload: (path: string, file: File, signal: AbortSignal, progress: (percent: number) => void, headers?: Record<string, string>) => Promise<void>;
 };
 
 export class ApiError extends Error {
@@ -46,13 +46,14 @@ export function createClient(token?: string, onUnauthorized?: () => void): Clien
     async download(path, filename) {
       downloadBlob(await (await request(path)).blob(), filename);
     },
-    upload(path, file, signal, progress) {
+    upload(path, file, signal, progress, headers) {
       return new Promise<void>((resolve, reject) => {
         if (signal.aborted) { reject(signal.reason); return; }
         const xhr = new XMLHttpRequest();
         const abort = () => xhr.abort();
         xhr.open('POST', new URL('api' + path, window.location.href));
         xhr.responseType = 'json';
+        for (const [name, value] of Object.entries(headers ?? {})) xhr.setRequestHeader(name, value);
         if (token) xhr.setRequestHeader('Authorization', 'Bearer ' + token);
         xhr.upload.onprogress = event => progress(Math.min(99, Math.floor(event.loaded * 100 / file.size)));
         xhr.onload = () => {

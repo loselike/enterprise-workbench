@@ -495,7 +495,8 @@ export default function Files({ client, department, target, startUpload }: {
         close={closeDetail} revision={revision} tab={tab} onTab={setTab} updateDetail={setDetail}
         auditRevision={auditRevision} openFolder={openFolder}
         previewOffice={fileConfig?.officePreview ? setOffice : undefined} previewPDF={(row, version) => openPDF(row, version, true)}
-        pdfVersion={pdfVersion} previewing={!!pdf} drawer={!wideDetails && !pdf} actions={!pdf && single && actions([single])} reload={refresh} refreshDocument={refreshDocument} download={row => void download([row])} />}
+        pdfVersion={pdfVersion} versionUploadLimit={fileConfig?.uploadLimit ?? inlineFileLimit}
+        previewing={!!pdf} drawer={!wideDetails && !pdf} actions={!pdf && single && actions([single])} reload={refresh} refreshDocument={refreshDocument} download={row => void download([row])} />}
     </div>
     {searchOpen && <FileSearch client={client} contentSearch={fileConfig?.contentSearch ?? false}
       close={() => setSearchOpen(false)} open={match => { setSearchOpen(false); setPDF(undefined); setTab('details'); setSMBSelected(undefined); setSelected(match.id); }}
@@ -520,11 +521,11 @@ export default function Files({ client, department, target, startUpload }: {
 }
 
 function FileDetails({ id, client, external, department, revision, close, reload, download, tab, onTab,
-  updateDetail, auditRevision, previewPDF, previewOffice, openFolder, pdfVersion, previewing, refreshDocument, drawer, actions }: {
+  updateDetail, auditRevision, previewPDF, previewOffice, openFolder, pdfVersion, versionUploadLimit, previewing, refreshDocument, drawer, actions }: {
   id:string; client:Client; external?:Entry; department:string; revision:number; close:()=>void; reload:(message:string)=>void;
   download:(row:Entry)=>void; tab:DetailTab; onTab:(tab:DetailTab)=>void; updateDetail:(detail:Details)=>void;
   openFolder:(row:Entry)=>void; previewOffice?:(row:Entry)=>void;
-  auditRevision:number; previewPDF:(row:Entry, version:number)=>void; pdfVersion:number; previewing:boolean; refreshDocument:()=>void; drawer: boolean; actions?: ReactNode;
+  auditRevision:number; previewPDF:(row:Entry, version:number)=>void; pdfVersion:number; versionUploadLimit:number; previewing:boolean; refreshDocument:()=>void; drawer: boolean; actions?: ReactNode;
 }) {
   const [detail,setDetail] = useState<Details>();
   const [smbActivity,setSMBActivity] = useState<Details['activity']>([]);
@@ -557,7 +558,8 @@ function FileDetails({ id, client, external, department, revision, close, reload
   },[client,external,tab,revision]);
   useEffect(() => () => active.current?.abort(), []);
   const entry = external ?? detail?.file;
-  const pdf = !!entry && entry.space !== 'smb' && entry.kind === 'file' && !entry.deleted && isPDF(entry.name);
+  const versionable = !!entry && entry.space !== 'smb' && entry.kind === 'file' && !entry.deleted;
+  const pdf = versionable && isPDF(entry.name);
   const canShare = !pdf && detail?.permissions?.inherit && !detail.permissions.source && entry?.space === 'personal' && entry.canManage && !entry.deleted && entry.kind === 'file';
 
   async function previewText(row:Entry) {
@@ -616,7 +618,7 @@ function FileDetails({ id, client, external, department, revision, close, reload
   const content = <>
     {entry && <>
       <div className="pane-inset detail-title"><FileIcon entry={entry} /><strong>{entry.name}</strong></div>
-      <div className="module-tabs"><Tabs items={pdf ? detailTabs : detailTabs.slice(0, 3)} value={tab} onChange={onTab} label="文件详情视图" /></div>
+      <div className="module-tabs"><Tabs items={versionable ? detailTabs : detailTabs.slice(0, 3)} value={tab} onChange={onTab} label="文件详情视图" /></div>
       <div className="detail-body">
         {tab === 'details' && <>
           <dl className="facts">
@@ -654,8 +656,10 @@ function FileDetails({ id, client, external, department, revision, close, reload
               ? <button className="button" onClick={() => {setSharing(false); setError(''); refreshDocument();}}>读取最新权限</button>
               : <button className="button primary" onClick={() => void saveSharing()} disabled={busy}>保存权限</button>}</div></>}
         </>}
-        {tab === 'versions' && pdf && <FileVersions client={client} id={id} revision={revision} selected={pdfVersion}
-          canEdit={detail?.permissions?.level === 'edit'} open={version => previewPDF(entry, version)} reload={refreshDocument} />}
+        {tab === 'versions' && versionable && <FileVersions client={client} id={id} name={entry.name} revision={revision}
+          uploadLimit={pdf ? inlineFileLimit : versionUploadLimit} selected={pdfVersion} canDownload={entry.canDownload}
+          canEdit={detail?.permissions?.level === 'edit'} openPDF={pdf ? version => previewPDF(entry, version) : undefined}
+          reload={refreshDocument} />}
         {tab === 'activity' && <>
           <strong>最近操作记录</strong>
           {!external && <button className="text-button" onClick={() => reload('')}>刷新记录</button>}

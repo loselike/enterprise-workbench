@@ -66,12 +66,24 @@ func (s service) loadFileContent(ctx context.Context, content fileContent, limit
 	return data, err
 }
 
-func (s service) fileCenterConfig(w http.ResponseWriter, _ *http.Request, _ cases.Identity) {
-	limit := fileLimit
+func (s service) fileUploadLimit() int {
 	if s.filesConfig.bucket != nil || s.filesConfig.mounted != nil {
-		limit = largeFileLimit
+		return largeFileLimit
 	}
-	reply(w, http.StatusOK, map[string]any{"uploadLimit": limit, "officePreview": s.filesConfig.office != nil, "contentSearch": s.filesConfig.tika != ""})
+	return fileLimit
+}
+
+func (s service) useFileObject(length int64) bool {
+	return (length > fileLimit && s.filesConfig.bucket != nil) || (length > 0 && s.filesConfig.mounted != nil)
+}
+
+func fileTransferBusy(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "15")
+	failure(w, http.StatusTooManyRequests, "当前上传较多，请稍后重试")
+}
+
+func (s service) fileCenterConfig(w http.ResponseWriter, _ *http.Request, _ cases.Identity) {
+	reply(w, http.StatusOK, map[string]any{"uploadLimit": s.fileUploadLimit(), "officePreview": s.filesConfig.office != nil, "contentSearch": s.filesConfig.tika != ""})
 }
 
 func (s service) preflightFileDestination(ctx context.Context, user cases.Identity, space, parent, name, requestKey string, size int64) error {
@@ -136,35 +148,49 @@ func (s service) uploadFileObject(w http.ResponseWriter, req *http.Request, user
 	case s.filesConfig.slots <- struct{}{}:
 		defer func() { <-s.filesConfig.slots }()
 	default:
-		w.Header().Set("Retry-After", "15")
-		failure(w, http.StatusTooManyRequests, "当前上传较多，请稍后重试")
+		fileTransferBusy(w)
 		return
 	}
 
+	ctx, cancel := fileTransferContext(w, req)
+	defer cancel()
+	content, err := s.stageUploadBody(ctx, w, req, requestKey != "")
+	if err != nil {
+		unavailable(w, "store large file object")
+		return
+	}
+	defer s.expireUncommittedFileObject(ctx, content.Object)
+	s.addCenterEntry(w, req.WithContext(ctx), user, space, parent, name, "file", content, requestKey)
+}
+
+func fileTransferContext(w http.ResponseWriter, req *http.Request) (context.Context, context.CancelFunc) {
 	deadline := time.Now().Add(fileTransferTimeout)
 	controller := http.NewResponseController(w)
 	_ = controller.SetReadDeadline(deadline)
 	_ = controller.SetWriteDeadline(deadline)
-	ctx, cancel := context.WithDeadline(ctx, deadline)
-	defer cancel()
+	return context.WithDeadline(req.Context(), deadline)
+}
 
+func (s service) stageUploadBody(ctx context.Context, w http.ResponseWriter, req *http.Request, withDigest bool) (fileContent, error) {
 	length := req.ContentLength
 	counter := &io.LimitedReader{R: http.MaxBytesReader(w, req.Body, length), N: length}
 	var body io.Reader = counter
 	digest := sha256.New()
-	if requestKey != "" {
+	if withDigest {
 		body = io.TeeReader(body, digest)
 	}
 	content, err := s.stageFileObject(ctx, body, length)
-	if err != nil || counter.N != 0 {
-		unavailable(w, "store large file object")
-		return
+	if err != nil {
+		return fileContent{}, err
 	}
-	if requestKey != "" {
+	if counter.N != 0 {
+		s.expireUncommittedFileObject(ctx, content.Object)
+		return fileContent{}, io.ErrUnexpectedEOF
+	}
+	if withDigest {
 		content.Digest = digest.Sum(nil)
 	}
-	defer s.expireUncommittedFileObject(ctx, content.Object)
-	s.addCenterEntry(w, req.WithContext(ctx), user, space, parent, name, "file", content, requestKey)
+	return content, nil
 }
 
 func (s service) expireUncommittedFileObject(ctx context.Context, key string) {

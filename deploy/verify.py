@@ -1118,3 +1118,38 @@ if "--write" in sys.argv:
     request(target.replace(upload_key, str(uuid.uuid4())), token_a, b"exact file bytes", 409)
     assert request(params + "&page=1&q=receipt.txt", token_a2)["total"] == 1
     print("通过：上传回执按账号隔离、并发重试返回原文件、变更内容和目录冲突被拒绝")
+
+    versioned = request(center + "/upload?view=department&name=history-test.txt",
+                        token_a, b"original", 201)["id"]
+    item_path = center + "/" + versioned
+    versions_path = item_path + "/versions"
+    def condition(current):
+        return {"If-Match":f'"v{current}"'}
+    assert request(versions_path, token_a2)[0]["number"] == 1
+    request(versions_path, token_a2, b"forbidden", 403, condition(1))
+    request(versions_path, token_b, expected=404)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = list(pool.map(lambda _: request(versions_path, token_a, b"revision 2",
+            (200,412), condition(1)), range(2)))
+    assert [result["version"] for result in attempts if result.get("ok")] == [2]
+    assert request(item_path + "/content?version=1", token_a2) == b"original"
+    request(versions_path + "/1/restore", token_a, b"", 412, condition(1))
+    assert request(versions_path + "/1/restore", token_a, b"", 200, condition(2))["version"] == 3
+    assert request(item_path + "/content", token_a2) == b"original"
+    assert request(item_path + "/content?version=2", token_a2) == b"revision 2"
+    for number in range(4,53):
+        assert request(versions_path, token_a, f"revision {number}".encode(), 200, condition(number-1))["version"] == number
+    latest = request(versions_path, token_a2)
+    earlier = request(versions_path + "?before=" + str(latest[-1]["number"]), token_a2)
+    assert len(latest) == 50
+    assert [row["number"] for row in latest + earlier] == list(range(52,0,-1))
+    assert request(item_path + "/content?version=1", token_a2) == b"original"
+    restrict = {"inherit":False,"download":False,"print":False,"watermark":False,
+                "grants":[{"type":"person","subject":"E002","level":"read"}]}
+    request(item_path + "/permissions", token_a, restrict, method="PUT",
+            extra_headers={"If-Match":request(item_path, token_a)["permissions"]["revision"]})
+    assert request(versions_path, token_a2)[0]["number"] == 52
+    request(item_path + "/content?version=1", token_a2, expected=403)
+    request(versions_path + "/1/restore", token_a2, b"", 403, condition(52))
+    assert any(row["action"] == "file_version_restore" for row in request(item_path, token_a)["activity"])
+    print("通过：普通文件 52 个版本及分页、并发写保护、历史恢复生成新版本、历史下载遵循当前权限")

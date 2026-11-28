@@ -35,6 +35,11 @@ services:
       - ./migrations/0020_case_assignees.sql:/docker-entrypoint-initdb.d/22-case-assignees-schema.sql:ro
       - ./migrations/0021_operational_workflows.sql:/docker-entrypoint-initdb.d/23-operational-workflows-schema.sql:ro
       - ./migrations/0022_performance_snapshot.sql:/docker-entrypoint-initdb.d/24-performance-snapshot-schema.sql:ro
+      - ./migrations/0023_cpms_import.sql:/docker-entrypoint-initdb.d/25-cpms-import-schema.sql:ro
+      - ./migrations/0024_cpms_case_workspace.sql:/docker-entrypoint-initdb.d/26-cpms-case-workspace-schema.sql:ro
+      - ./migrations/0025_chat_rules_and_send_requests.sql:/docker-entrypoint-initdb.d/27-chat-rules-and-send-requests.sql:ro
+      - ./migrations/0026_upload_receipts_and_chat_quota.sql:/docker-entrypoint-initdb.d/28-upload-receipts-and-chat-quota.sql:ro
+      - ./migrations/0027_file_policy_revisions_and_index_leases.sql:/docker-entrypoint-initdb.d/29-file-policy-revisions-and-index-leases.sql:ro
     networks: [database]
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "workbench", "-d", "workbench"]

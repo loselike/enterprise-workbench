@@ -70,7 +70,7 @@ func readDocument(ctx context.Context, tx pgx.Tx, user cases.Identity, id string
 	if !access.allows(documentAction(operation)) {
 		return document, errFileScope
 	}
-	if !isPDFName(entry.Name) && (version != 0 || operation != "download" || access.Watermark) {
+	if !isPDFName(entry.Name) && (operation != "download" || access.Watermark) {
 		return document, errUnsupportedPDF
 	}
 	document.Name, document.Watermark = entry.Name, access.Watermark
@@ -92,9 +92,9 @@ func (s service) serveFileBytes(w http.ResponseWriter, req *http.Request, user c
 	id := chi.URLParam(req, "id")
 	version := 0
 	if value := req.URL.Query().Get("version"); value != "" {
-		var err error
-		version, err = strconv.Atoi(value)
-		if err != nil || version < 1 || version > maxFileVersions {
+		var ok bool
+		version, ok = parseFileVersion(value)
+		if !ok {
 			failure(w, http.StatusBadRequest, "请选择有效的文件版本")
 			return
 		}

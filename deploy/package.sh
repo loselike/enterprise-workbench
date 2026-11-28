@@ -22,6 +22,7 @@ cp deploy/Dockerfile deploy/compose.yaml deploy/compose.openim.yaml deploy/compo
 mkdir -p "$stage/deploy"
 cp -R deploy/openim "$stage/openim"
 cp deploy/init-demo-env.sh deploy/verify.py deploy/onlyoffice.caddy "$stage/deploy/"
+cp deploy/file-backup-inventory.sql deploy/file-backup-manifest.py "$stage/deploy/"
 cp migrations/0001_case_trace.sql "$stage/init/01-case-schema.sql"
 cp migrations/0002_pilot.sql "$stage/init/02-pilot-schema.sql"
 cp migrations/0003_chat.sql "$stage/init/03-chat-schema.sql"
