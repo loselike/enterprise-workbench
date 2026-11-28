@@ -15,6 +15,9 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/init"
 env CGO_ENABLED=0 GOOS=linux GOARCH="${WB_BUILD_ARCH:-amd64}" go build -trimpath -o "$stage/workbench" ./cmd/workbench
 cp -R web/dist "$stage/public"
+# The runtime image serves these files as UID 65532 even on a restricted build host.
+chmod a+rx "$stage/workbench"
+chmod -R a+rX "$stage/public"
 cp deploy/Dockerfile deploy/compose.yaml deploy/compose.openim.yaml deploy/compose.file-services.yaml deploy/compose.linux-storage.yaml deploy/.dockerignore .env.example "$stage/"
 mkdir -p "$stage/deploy"
 cp -R deploy/openim "$stage/openim"
