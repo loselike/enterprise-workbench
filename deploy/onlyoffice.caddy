@@ -6,5 +6,31 @@
 	}
 }
 :8080 {
-	reverse_proxy document-editor:80
+	# Serve only files packaged for the exact version in the URL.
+	@packaged {
+		path_regexp ^/[0-9]+\.[0-9]+\.[0-9]+-[A-Za-z0-9_-]+/(sdkjs/((word|cell|slide)/sdk-all(-min)?\.js|common/libfont/engine/fonts\.(js|wasm))|fonts/[0-9]+)$
+		file {
+			root /srv/office-assets
+			try_files {http.request.uri.path}
+		}
+	}
+	handle @packaged {
+		root * /srv/office-assets
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server {
+			precompressed br gzip
+		}
+	}
+
+	handle {
+		# The editor discovers these after loading its first scripts.
+		@word path_regexp word ^/([0-9]+\.[0-9]+\.[0-9]+-[A-Za-z0-9_-]+)/web-apps/apps/documenteditor/main/index\.html$
+		@cell path_regexp cell ^/([0-9]+\.[0-9]+\.[0-9]+-[A-Za-z0-9_-]+)/web-apps/apps/spreadsheeteditor/main/index\.html$
+		@slide path_regexp slide ^/([0-9]+\.[0-9]+\.[0-9]+-[A-Za-z0-9_-]+)/web-apps/apps/presentationeditor/main/index\.html$
+		header @word +Link "</{re.word.1}/sdkjs/word/sdk-all.js>; rel=preload; as=script, </{re.word.1}/sdkjs/common/libfont/engine/fonts.wasm>; rel=preload; as=fetch; type=application/wasm; crossorigin"
+		header @cell +Link "</{re.cell.1}/sdkjs/cell/sdk-all.js>; rel=preload; as=script, </{re.cell.1}/sdkjs/common/libfont/engine/fonts.wasm>; rel=preload; as=fetch; type=application/wasm; crossorigin"
+		header @slide +Link "</{re.slide.1}/sdkjs/slide/sdk-all.js>; rel=preload; as=script, </{re.slide.1}/sdkjs/common/libfont/engine/fonts.wasm>; rel=preload; as=fetch; type=application/wasm; crossorigin"
+		import /srv/office-asset-hints/*.caddy
+		reverse_proxy document-editor:80
+	}
 }
