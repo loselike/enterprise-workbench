@@ -40,7 +40,7 @@
 
 .admin-account-table { min-width: 665px; }
 .admin-account-name, .admin-account-login { max-width: 18ch; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
-.admin-account-name { display: block; font-weight: var(--weight-medium); }
+.admin-account-name { display: block; font-weight: var(--weight-semibold); }
 .admin-account-login { display: block; color: var(--quiet); font-size: var(--text-caption); }
 .admin-account-table td:nth-child(3), .admin-account-table td:nth-child(4) { max-width: 19ch; overflow: hidden; text-overflow: ellipsis; }
 .admin-filters { gap: var(--layout-gap); }
