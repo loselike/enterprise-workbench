@@ -1,13 +1,11 @@
 package pilot
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"io"
-	"mime"
 	"net/http"
 	"slices"
 	"strings"
@@ -69,6 +67,10 @@ func respondFileError(w http.ResponseWriter, err error, operation string) {
 		failure(w, http.StatusForbidden, "请先调整该文件或目录的访问权限，再执行移动或复制")
 	case errors.Is(err, errIndividualDownload):
 		failure(w, http.StatusForbidden, "请逐个下载带水印的文件")
+	case errors.Is(err, errPolicyRevisionRequired):
+		failure(w, http.StatusPreconditionRequired, "请先读取最新文件权限")
+	case errors.Is(err, errPolicyChanged):
+		failure(w, http.StatusPreconditionFailed, "文件权限已被更新，请读取最新权限后重新编辑")
 	case errors.Is(err, errFileScope):
 		failure(w, http.StatusForbidden, "当前账号没有操作权限")
 	case errors.Is(err, errFileTree):
@@ -77,6 +79,8 @@ func respondFileError(w http.ResponseWriter, err error, operation string) {
 		failure(w, http.StatusConflict, "目标目录已有同名项")
 	case errors.Is(err, errFileUploadConflict):
 		failure(w, http.StatusConflict, "此上传标识已用于其他文件，请重新选择文件")
+	case errors.Is(err, errBundleChanged):
+		failure(w, http.StatusConflict, "打包期间文件已更新，请重新选择后下载")
 	case errors.Is(err, errQuota):
 		failure(w, http.StatusConflict, "部门文件已达到容量上限")
 	default:
@@ -167,11 +171,6 @@ func saveVisit(ctx context.Context, tx pgx.Tx, id, actor string) error {
 
 func (s service) fileCenterDetail(w http.ResponseWriter, req *http.Request, user cases.Identity) {
 	ctx := req.Context()
-	entry, err := pickFile(ctx, s.db, user, chi.URLParam(req, "id"))
-	if err != nil {
-		respondFileError(w, err, "read file center detail")
-		return
-	}
 	type member struct {
 		Name string `json:"name"`
 		Code string `json:"code"`
@@ -180,8 +179,17 @@ func (s service) fileCenterDetail(w http.ResponseWriter, req *http.Request, user
 	var activity []fileAudit
 	var location []string
 	var permissions fileAccess
-	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+	var entry fileEntry
+	var indexState string
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared($1)", storageLock); err != nil {
+			return err
+		}
 		var err error
+		entry, err = pickFile(ctx, tx, user, chi.URLParam(req, "id"))
+		if err != nil {
+			return err
+		}
 		permissions, err = readFilePermissions(ctx, tx, entry.ID, user, entry.CanManage)
 		if err != nil || !permissions.allows(authorization.PreviewFile) {
 			if err != nil {
@@ -216,6 +224,11 @@ func (s service) fileCenterDetail(w http.ResponseWriter, req *http.Request, user
 			if err := saveVisit(ctx, tx, entry.ID, user.Name); err != nil {
 				return err
 			}
+			if entry.Kind == "file" && s.filesConfig.tika != "" {
+				if indexState, err = fileIndexState(ctx, tx, entry.ID); err != nil {
+					return err
+				}
+			}
 		}
 		query := `SELECT p.name,p.code FROM pilot_directory_person p
 		    WHERE p.department=$2 AND (p.name=$3 OR EXISTS (SELECT 1 FROM pilot_file_share sh WHERE sh.file_id=$1::uuid AND sh.member=p.name))
@@ -244,7 +257,8 @@ func (s service) fileCenterDetail(w http.ResponseWriter, req *http.Request, user
 		respondFileError(w, err, "detail file metadata")
 		return
 	}
-	reply(w, http.StatusOK, map[string]any{"file": entry, "members": members, "activity": activity, "location": location, "permissions": permissions})
+	reply(w, http.StatusOK, map[string]any{"file": entry, "members": members, "activity": activity,
+		"location": location, "permissions": permissions, "indexState": indexState})
 }
 
 func destination(ctx context.Context, tx pgx.Tx, user cases.Identity, space, parent string) error {
@@ -457,6 +471,17 @@ func (s service) fileCenterShares(w http.ResponseWriter, req *http.Request, user
 		if !facts.Allows(authorization.SharePersonalFile) {
 			return errFileScope
 		}
+		access, err := readFilePermissions(ctx, tx, entry.ID, user, entry.CanManage)
+		if err != nil {
+			return err
+		}
+		if err := requireFilePolicyRevision(req, access.Revision); err != nil {
+			return err
+		}
+		before, err := filePolicySnapshot(ctx, tx, entry.ID, access)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, "DELETE FROM pilot_file_share WHERE file_id=$1::uuid", entry.ID); err != nil {
 			return err
 		}
@@ -473,7 +498,7 @@ func (s service) fileCenterShares(w http.ResponseWriter, req *http.Request, user
 				return err
 			}
 		}
-		return audit(ctx, tx, user, "file_share", entry.ID)
+		return recordFilePolicyChange(req, tx, user, entry.ID, "file_share", before)
 	})
 	if err != nil {
 		respondFileError(w, err, "change file collaborators")
@@ -646,92 +671,4 @@ func (s service) copyFileTree(ctx context.Context, tx pgx.Tx, user cases.Identit
 		}
 	}
 	return nil
-}
-
-func (s service) bulkFileContent(w http.ResponseWriter, req *http.Request, user cases.Identity) {
-	var input struct {
-		IDs []string `json:"ids"`
-	}
-	if !readJSON(w, req, &input) {
-		return
-	}
-	if len(input.IDs) == 0 || len(input.IDs) > 30 {
-		failure(w, http.StatusBadRequest, "请选择最多 30 个文件")
-		return
-	}
-	ctx := req.Context()
-	var output bytes.Buffer
-	bundle := zip.NewWriter(&output)
-	names := map[string]bool{}
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared($1)", storageLock); err != nil {
-			return err
-		}
-		total := 0
-		for _, id := range input.IDs {
-			entry, err := pickFile(ctx, tx, user, id)
-			if err != nil {
-				return err
-			}
-			facts := authorization.File{Download: entry.CanDownload, Deleted: entry.Deleted, Kind: entry.Kind}
-			if !facts.Allows(authorization.BulkDownloadFile) {
-				return errFileScope
-			}
-			var watermark bool
-			if err := tx.QueryRow(ctx, "SELECT watermark FROM pilot_file_access($1::uuid,$2,$3)",
-				entry.ID, user.Department, user.Name).Scan(&watermark); err != nil {
-				return err
-			}
-			if watermark {
-				return errIndividualDownload
-			}
-			if !validFilename(entry.Name) {
-				return errFileScope
-			}
-			name := entry.Name
-			if names[strings.ToLower(name)] {
-				name = entry.ID[:8] + "-" + name
-			}
-			names[strings.ToLower(name)] = true
-			total += int(entry.Size)
-			if total > 40<<20 {
-				return errQuota
-			}
-			var content fileContent
-			if err := tx.QueryRow(ctx, `SELECT contents,COALESCE(object_key,''),COALESCE(object_size,0)
-				FROM pilot_file WHERE id=$1::uuid`, entry.ID).Scan(&content.Bytes, &content.Object, &content.Size); err != nil {
-				return err
-			}
-			body, err := s.openFileContent(ctx, content)
-			if err != nil {
-				return err
-			}
-			file, err := bundle.Create(name)
-			if err == nil {
-				_, err = io.Copy(file, body)
-			}
-			body.Close()
-			if err != nil {
-				return err
-			}
-			if err := saveVisit(ctx, tx, entry.ID, user.Name); err != nil {
-				return err
-			}
-			if err := audit(ctx, tx, user, "file_download", entry.ID); err != nil {
-				return err
-			}
-		}
-		return bundle.Close()
-	})
-	if errors.Is(err, errQuota) {
-		failure(w, http.StatusConflict, "批量下载合计不能超过 40 MB")
-		return
-	}
-	if err != nil {
-		respondFileError(w, err, "download file bundle")
-		return
-	}
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "文件批量下载.zip"}))
-	_, _ = w.Write(output.Bytes())
 }

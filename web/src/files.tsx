@@ -2,7 +2,7 @@ import { lazy, Suspense, useDeferredValue, useEffect, useRef, useState, type For
 import { ChevronDown, ChevronRight, Clock, Copy, Download, Ellipsis, Eye, File as FileOutline, FileSpreadsheet, FileText,
   Filter, Folder, FolderInput, FolderOpen, FolderPlus, Info, LayoutGrid, List, Network, RefreshCw, Share2, Star, Trash2,
   Search, Upload, X } from 'lucide-react';
-import { type Client, displayTime, downloadBlob, errorText, postJSON } from './api';
+import { ApiError, type Client, displayTime, downloadBlob, errorText, postJSON } from './api';
 import { FilePermissions, FileVersions, PDFReader, isPDF, type Permissions } from './modules/files/document';
 import { FileSearch } from './modules/files/file-search';
 import { FileUpload } from './modules/files/file-upload';
@@ -21,7 +21,11 @@ type Action = 'move'|'copy'|'trash'|'restore';
 type Entry = { id: string; name: string; kind: 'folder'|'file'; space: Space|'smb'; parent: string; size: number;
   creator: string; modifiedBy: string; createdAt: string; modifiedAt: string; favorite: boolean; deleted: boolean; canManage: boolean; canDownload: boolean };
 type Member = { name: string; code: string };
-type Details = { file: Entry; members: Member[]; activity: { actor: string; action: string; createdAt: string; ip?: string; result?: string }[]; location?: string[]; permissions?: Permissions };
+type IndexState = 'pending' | 'indexing' | 'retry' | 'ready' | 'unsupported' | 'empty';
+const indexStatus: Record<IndexState, string> = {
+  pending:'待索引', indexing:'正在索引', retry:'等待重试', ready:'可搜索', unsupported:'不支持正文提取', empty:'暂无可索引文本',
+};
+type Details = { file: Entry; members: Member[]; activity: { actor: string; action: string; createdAt: string; ip?: string; result?: string }[]; location?: string[]; permissions?: Permissions; indexState?: IndexState };
 type SMB = { configured: boolean; writable: boolean; limited?: boolean; items: { name: string; path: string; kind: Entry['kind']; size: number; modifiedAt: string }[] };
 type SortKey = 'name'|'modifiedAt'|'size'|'kind';
 type SortOrder = 'ascending' | 'descending';
@@ -531,6 +535,8 @@ function FileDetails({ id, client, external, department, revision, close, reload
   const [directory,setDirectory] = useState<Member[]>([]);
   const [members,setMembers] = useState<string[]>([]);
   const [sharing,setSharing] = useState(false);
+  const [sharingRevision,setSharingRevision] = useState('');
+  const [sharingConflict,setSharingConflict] = useState(false);
   const active = useRef<AbortController|null>(null);
 
   useEffect(() => {
@@ -569,21 +575,31 @@ function FileDetails({ id, client, external, department, revision, close, reload
 
   async function editSharing() {
     setError('');
+    const baseRevision=detail?.permissions?.revision;
+    if (!baseRevision) return;
     try {
       const result = await client.json<{self:string;people:(Member & {department:string})[]}>('/directory');
       const myDepartment=result.people.find(person => person.code === result.self)?.department;
       setDirectory(result.people.filter(person => person.department === myDepartment && person.code !== result.self));
       setMembers((detail?.members ?? []).map(person => person.code).filter(code => code !== result.self));
+      setSharingRevision(baseRevision);
+      setSharingConflict(false);
       setSharing(true);
     } catch (cause) {setError(errorText(cause));}
   }
 
   async function saveSharing() {
+    if (busy || sharingConflict || !sharingRevision) return;
     setBusy(true);setError('');
     try {
-      await client.json('/file-center/' + id + '/shares',put({members}));
+      await client.json('/file-center/' + id + '/shares', {
+        ...put({members}), headers: { 'Content-Type':'application/json', 'If-Match':sharingRevision },
+      });
       setSharing(false);reload('协作权限已更新。');
-    } catch (cause) {setError(errorText(cause));}
+    } catch (cause) {
+      setSharingConflict(cause instanceof ApiError && (cause.status === 412 || cause.status === 428));
+      setError(errorText(cause));
+    }
     finally {setBusy(false);}
   }
 
@@ -607,6 +623,7 @@ function FileDetails({ id, client, external, department, revision, close, reload
             <div><dt>位置</dt><dd>{location.join(' / ')}</dd></div><div><dt>大小</dt><dd>{entry.space === 'smb' && entry.kind === 'folder' ? '—' : fileSize(entry.size)}</dd></div>
             <div><dt>创建人</dt><dd>{entry.creator || '—'}</dd></div><div><dt>修改人</dt><dd>{entry.modifiedBy || '—'}</dd></div>
             <div><dt>修改时间</dt><dd>{displayTime(entry.modifiedAt)}</dd></div>
+            {detail?.indexState && <div><dt>正文索引</dt><dd>{indexStatus[detail.indexState]}</dd></div>}
           </dl>
           {entry.kind === 'folder' && !entry.deleted && <button className="button" onClick={() => openFolder(entry)}><FolderOpen size={16} />打开文件夹</button>}
           {entry.kind === 'file' && !entry.deleted && !previewing && <div className="detail-actions">
@@ -633,7 +650,9 @@ function FileDetails({ id, client, external, department, revision, close, reload
               {person.name}</label>)}
           </fieldset><div className="detail-actions">
             <button className="button" onClick={() => setSharing(false)} disabled={busy}>取消</button>
-            <button className="button primary" onClick={() => void saveSharing()} disabled={busy}>保存权限</button></div></>}
+            {sharingConflict
+              ? <button className="button" onClick={() => {setSharing(false); setError(''); refreshDocument();}}>读取最新权限</button>
+              : <button className="button primary" onClick={() => void saveSharing()} disabled={busy}>保存权限</button>}</div></>}
         </>}
         {tab === 'versions' && pdf && <FileVersions client={client} id={id} revision={revision} selected={pdfVersion}
           canEdit={detail?.permissions?.level === 'edit'} open={version => previewPDF(entry, version)} reload={refreshDocument} />}

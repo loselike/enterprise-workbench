@@ -96,6 +96,17 @@ with stream("/api/chat/direct", a2) as active:
     assert_update(active)
     assert any(row["id"] == dm["id"] for row in request("/api/chat/direct", a2)["rows"])
 
+with stream("/api/chat", None, 401):
+    pass
+with stream("/api/chat", a2) as inbox:
+    send(department, "OpenIM 会话列表订阅 部门 " + uuid.uuid4().hex)
+    assert_update(inbox)
+    send("/api/chat/direct", "OpenIM 会话列表订阅 私聊 " + uuid.uuid4().hex)
+    assert_update(inbox)
+    membership = send(group, "OpenIM 会话列表订阅 群聊 " + uuid.uuid4().hex)
+    assert_update(inbox)
+    assert any(row["id"] == membership["id"] for row in request(group, a2)["rows"])
+
 with stream(group, a2) as active:
     marker_before = "OpenIM 群成员 " + uuid.uuid4().hex
     before_remove = send(group, marker_before)
@@ -119,4 +130,4 @@ with stream(group, a2) as active:
     assert_update(active)
     assert any(row["id"] == after_join["id"] for row in request(group, a2)["rows"])
 
-print("通过：真实 OpenIM 回调、两账号消息同步、跨部门隔离、移出群断开推送、入群历史边界")
+print("通过：真实 OpenIM 回调、会话列表单连接订阅、两账号消息同步、跨部门隔离及群成员变化")

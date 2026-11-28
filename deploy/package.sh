@@ -50,4 +50,6 @@ cp migrations/0023_cpms_import.sql "$stage/init/25-cpms-import-schema.sql"
 cp migrations/0024_cpms_case_workspace.sql "$stage/init/26-cpms-case-workspace-schema.sql"
 cp migrations/0025_chat_rules_and_send_requests.sql "$stage/init/27-chat-rules-and-send-requests.sql"
 cp migrations/0026_upload_receipts_and_chat_quota.sql "$stage/init/28-upload-receipts-and-chat-quota.sql"
+cp migrations/0027_file_policy_revisions_and_index_leases.sql "$stage/init/29-file-policy-revisions-and-index-leases.sql"
+chmod -R a+rX "$stage/init"
 COPYFILE_DISABLE=1 tar -czf "$output" -C "$stage" .

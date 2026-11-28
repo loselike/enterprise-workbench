@@ -121,6 +121,7 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Put("/api/directory/people/chat-access", auth(s.setChatAccess))
 	r.Get("/api/chat/{thread}", auth(s.chatMessages))
 	if s.chatDelivery != nil {
+		r.Get("/api/chat/events", auth(s.chatInboxEvents))
 		r.Get("/api/chat/{thread}/events", auth(s.chatEvents))
 		r.Post("/api/openim/callback/callbackAfterSendSingleMsgCommand", s.chatDelivery.Callback)
 	}

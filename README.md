@@ -92,6 +92,7 @@ psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0023_cpms_import.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0024_cpms_case_workspace.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0025_chat_rules_and_send_requests.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0026_upload_receipts_and_chat_quota.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0027_file_policy_revisions_and_index_leases.sql
 WB_DEMO_PORT=18147 go run ./cmd/workbench
 ```
 
@@ -110,6 +111,10 @@ WB_DEMO_PORT=18147 go run ./cmd/workbench
 ## Windows SMB 挂载
 
 在部署主机上按部门挂载已授权的 Windows 共享目录，并将对应目录绑定到工作台容器。后端按认证用户的部门选择映射。前端显示外部存储名称与相对目录，Windows 地址、共享凭证和主机挂载路径由部署配置管理。
+
+文件权限和协作名单共用版本校验。读取文件详情后，将响应中 `permissions.revision` 原样传给保存请求的 `If-Match`。保存冲突返回 412，缺少版本返回 428。成功的变更在操作审计中记录授权前后的状态。
+
+批量下载按文件版本准备私有临时 ZIP，交付前再次检查权限和文件版本。每个应用进程最多并行打包两份，每份上限 40 MiB。启用专用 Linux 文件挂载时使用挂载目录中的临时文件，其余环境使用系统临时目录。
 
 使用 `deploy/compose.smb.example.yaml` 作为只读挂载示例。A 部门读取 `WB_SMB_TEAM_A_PATH`，B 部门读取 `WB_SMB_TEAM_B_PATH`。如需允许上传和新建目录，同时配置对应的 `WB_SMB_TEAM_A_WRITE=1` 或 `WB_SMB_TEAM_B_WRITE=1`，并授权服务用户写入指定挂载点。默认只读。工作台原生目录支持批量移动、复制、回收和恢复，SMB 外部目录支持浏览、下载及启用后写入。
 

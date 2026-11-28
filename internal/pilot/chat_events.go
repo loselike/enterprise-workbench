@@ -1,8 +1,10 @@
 package pilot
 
 import (
+	"context"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"workbench.local/workbench/internal/admin/store"
@@ -29,17 +31,7 @@ func (s service) chatEvents(w http.ResponseWriter, req *http.Request, user cases
 	}
 	defer release()
 
-	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.Header().Set("Cache-Control", "no-store, no-transform")
-	controller := http.NewResponseController(w)
-	write := func(frame string) bool {
-		if controller.SetWriteDeadline(time.Now().Add(15*time.Second)) != nil {
-			return false
-		}
-		_, err := io.WriteString(w, frame)
-		return err == nil && controller.Flush() == nil
-	}
+	write := chatEventWriter(w)
 	if !write("event: ready\ndata: {}\n\n") {
 		return
 	}
@@ -64,6 +56,104 @@ func (s service) chatEvents(w http.ResponseWriter, req *http.Request, user cases
 				return
 			}
 			if id > current.visibleAfter && !write("event: update\ndata: {}\n\n") {
+				return
+			}
+		}
+	}
+}
+
+func chatEventWriter(w http.ResponseWriter) func(string) bool {
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.Header().Set("Cache-Control", "no-store, no-transform")
+	controller := http.NewResponseController(w)
+	return func(frame string) bool {
+		if controller.SetWriteDeadline(time.Now().Add(15*time.Second)) != nil {
+			return false
+		}
+		_, err := io.WriteString(w, frame)
+		return err == nil && controller.Flush() == nil
+	}
+}
+
+func (s service) inboxTargets(ctx context.Context, user cases.Identity) (map[openim.Target]struct{}, error) {
+	threads, err := s.activeChatThreads(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	targets := make(map[openim.Target]struct{}, len(threads))
+	for _, thread := range threads {
+		if thread.LiveMessages {
+			targets[openim.Target{Storage: thread.storage, Thread: thread.sqlKey}] = struct{}{}
+		}
+	}
+	return targets, nil
+}
+
+func (s service) inboxCanReceive(ctx context.Context, user cases.Identity, event openim.Event) bool {
+	switch event.Thread {
+	case "department":
+		return event.Storage == user.Department
+	case "group":
+		id, ok := strings.CutPrefix(event.Storage, "group:")
+		if !ok || id == "" {
+			return false
+		}
+		groups, err := s.groupThreads(ctx, user, id)
+		return err == nil && len(groups) == 1 && event.MessageID > groups[0].visibleAfter
+	case "direct":
+		policies, err := loadPolicies(ctx, s.db)
+		if err != nil {
+			return false
+		}
+		for _, thread := range availableThreads(policies, user, false) {
+			if thread.storage == event.Storage && thread.sqlKey == event.Thread {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s service) chatInboxEvents(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	ctx := req.Context()
+	targets, err := s.inboxTargets(ctx, user)
+	if err != nil {
+		unavailable(w, "subscribe to chat inbox")
+		return
+	}
+	events, update, release, ok := s.chatDelivery.SubscribeInbox(targets)
+	if !ok {
+		failure(w, http.StatusServiceUnavailable, "实时连接已满")
+		return
+	}
+	defer release()
+	write := chatEventWriter(w)
+	if !write("event: ready\ndata: {}\n\n") {
+		return
+	}
+	keepAlive := time.NewTicker(10 * time.Second)
+	defer keepAlive.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.chatDelivery.Done():
+			return
+		case <-keepAlive.C:
+			if !s.activeChatSession(req, user) {
+				return
+			}
+			targets, err := s.inboxTargets(ctx, user)
+			if err != nil || !write(": ping\n\n") {
+				return
+			}
+			update(targets)
+		case event := <-events:
+			if !s.activeChatSession(req, user) {
+				return
+			}
+			if s.inboxCanReceive(ctx, user, event) && !write("event: update\ndata: {}\n\n") {
 				return
 			}
 		}

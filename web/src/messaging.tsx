@@ -77,6 +77,10 @@ export default function Messaging({ client, identity, department, target, initia
 }) {
   const [threads, setThreads] = useState<Thread[] | null>(null);
   const [access, setAccess] = useState<ChatAccess>();
+  const [accessError, setAccessError] = useState('');
+  const [liveStatus, setLiveStatus] = useState<LiveStatus>('connecting');
+  const [messageRefresh, setMessageRefresh] = useState(0);
+  const summaryTag = useRef('');
   const [newConversation, setNewConversation] = useState<'private' | 'group'>();
   const newConversationMenu = useRef<HTMLDetailsElement>(null);
   const [threadKey, setThreadKey] = useState(initialThread ?? 'department');
@@ -92,6 +96,7 @@ export default function Messaging({ client, identity, department, target, initia
   const [favorites, setFavorites] = useState(() => loadChatPreference(favoriteKey));
   const [muted, setMuted] = useState(() => loadChatPreference(mutedKey));
   const reloadThreads = useCallback(() => setRefresh(value => value + 1), []);
+  const reloadMessages = useCallback(() => setMessageRefresh(value => value + 1), []);
   const needle = useDeferredValue(search.trim().toLowerCase());
   const active = threads?.find(row => row.key === threadKey);
   const unread = threads?.reduce((sum, thread) => sum + (muted.includes(thread.key) ? 0 : thread.unread), 0) ?? 0;
@@ -156,19 +161,30 @@ export default function Messaging({ client, identity, department, target, initia
 
   const loadThreads = useCallback(async (signal: AbortSignal) => {
     try {
-      const [rows, permissions] = await Promise.all([
-        client.json<Thread[]>('/chat', { signal }),
-        client.json<ChatAccess>('/chat/access', { signal }),
-      ]);
+      const result = await client.revalidate<Thread[]>('/chat', summaryTag.current, signal);
       if (signal.aborted) return;
-      setThreads(rows);
-      setAccess(permissions);
+      if (result) {
+        summaryTag.current = result.etag;
+        setThreads(result.data);
+      }
       setError('');
     } catch (cause) {
       if (!signal.aborted) setError(errorText(cause));
     }
   }, [client]);
-  useVisiblePolling(loadThreads, 3000, { refresh });
+  const loadAccess = useCallback(async (signal: AbortSignal) => {
+    try {
+      const permissions = await client.json<ChatAccess>('/chat/access', { signal });
+      if (!signal.aborted) { setAccess(permissions); setAccessError(''); }
+    } catch (cause) {
+      if (!signal.aborted) setAccessError(errorText(cause));
+    }
+  }, [client]);
+  const eventURL = threads?.some(thread => thread.liveMessages) ? new URL('api/chat/events', window.location.href).href : undefined;
+  useVisiblePolling(loadThreads, 3000, {
+    refresh, eventURL, liveInterval:12000, onLiveStatus:setLiveStatus, onEvent:reloadMessages,
+  });
+  useVisiblePolling(loadAccess, 20000);
 
   return <section className={'surface chat-workspace' + (showDetails ? '' : ' chat-wide') +
     (mobileConversation && active ? ' mobile-conversation' : '')} aria-label="即时通讯工作区">
@@ -201,7 +217,7 @@ export default function Messaging({ client, identity, department, target, initia
       <Tabs items={filters.map(item => item.id === 'unread' && unread > 0
         ? { ...item, text: <>未读 <span className="unread-badge" aria-label={unread + ' 条未读消息'}>{Math.min(unread, 99)}{unread > 99 ? '+' : ''}</span></> }
         : item)} value={filter} onChange={setFilter} label="会话筛选" />
-      {error && <div className="pane-inset"><Notice>{error}</Notice></div>}
+      {(error || accessError) && <div className="pane-inset"><Notice>{error || accessError}</Notice></div>}
       {!threads && !error && <Empty loading>正在读取会话…</Empty>}
       {threads && !list.length && <Empty>{needle ? '没有找到匹配的会话' : filter === 'favorites' ? '点击会话顶部的星标添加收藏' : '暂无符合条件的会话'}</Empty>}
       <ul className="conversation-list" aria-label="会话列表">
@@ -238,7 +254,8 @@ export default function Messaging({ client, identity, department, target, initia
       refresh={reloadThreads} favorite={favorites.includes(active.key)} toggleFavorite={() => toggleFavorite(active.key)}
       muted={muted.includes(active.key)} toggleMuted={() => toggleMuted(active.key)}
       mobileConversation={mobileConversation} backToThreads={() => { setShowDetails(false); setMobileConversation(false); }}
-      groups={groups} openThread={openThread} access={access} drafts={drafts} /> : <div className="chat-content">
+      groups={groups} openThread={openThread} access={access} drafts={drafts}
+      liveStatus={liveStatus} messageRefresh={messageRefresh} /> : <div className="chat-content">
       <Empty loading={!threads && !error}>{!threads && !error ? '正在读取会话…' : '请从左侧选择会话'}</Empty>
     </div>}
     {newConversation === 'private' && <StartPrivateChat client={client} close={() => setNewConversation(undefined)} open={selectNewThread} />}
@@ -260,12 +277,13 @@ function ThreadIcon({ thread, size = 18 }: { thread: Thread; size?: number }) {
 }
 
 function Conversation({ client, thread, identity, department, target, showDetails, setDetails, refresh,
-  favorite, toggleFavorite, muted, toggleMuted, mobileConversation, backToThreads, groups, openThread, access, drafts }: {
+  favorite, toggleFavorite, muted, toggleMuted, mobileConversation, backToThreads, groups, openThread, access, drafts, liveStatus, messageRefresh }: {
   client: Client; thread: Thread; identity: string; department: string; target?: string;
   showDetails: boolean; setDetails: (visible: boolean) => void; refresh: () => void;
   favorite: boolean; toggleFavorite: () => void; groups: Thread[]; openThread: (key: string) => void;
   muted: boolean; toggleMuted: () => void; mobileConversation: boolean; backToThreads: () => void;
   access?: ChatAccess; drafts: ChatDrafts;
+  liveStatus: LiveStatus; messageRefresh: number;
 }) {
   const [page, setPage] = useState<ChatPage | null>(null);
   const [older, setOlder] = useState<ChatMessage[]>([]);
@@ -278,7 +296,6 @@ function Conversation({ client, thread, identity, department, target, showDetail
   const [historyBusy, setHistoryBusy] = useState(false);
   const [historyMore, setHistoryMore] = useState<boolean | undefined>(undefined);
   const [pendingLatest, setPendingLatest] = useState(false);
-  const [liveStatus, setLiveStatus] = useState<LiveStatus>('connecting');
   const scroller = useRef<HTMLOListElement>(null);
   const pageTag = useRef('');
   const synchronized = useRef<{ through: number; visibleAfter: number } | null>(null);
@@ -355,8 +372,9 @@ function Conversation({ client, thread, identity, department, target, showDetail
       if (!signal.aborted) setError(errorText(cause));
     }
   }, [client, path]);
-  const eventURL = thread.liveMessages ? new URL('api' + path + '/events', window.location.href).href : undefined;
-  useVisiblePolling(loadMessages, 2200, { enabled: !thread.rosterOnly, eventURL, onLiveStatus: setLiveStatus });
+  useVisiblePolling(loadMessages, thread.liveMessages && liveStatus === 'live' ? 12000 : 2200, {
+    enabled: !thread.rosterOnly, refresh: messageRefresh,
+  });
 
   const focusMessage = useCallback((id: string) => {
     const area = scroller.current;
@@ -508,7 +526,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
       <header className="section-header chat-header">
         <button type="button" className="icon-button chat-back" aria-label="返回会话列表" onClick={backToThreads}><ArrowLeft size={19} /></button>
         <ThreadIcon thread={thread} size={22} /><div className="chat-heading"><h2 title={thread.title}>{thread.title}</h2>
-          <small>{subtitle}{eventURL && <span role="status">{liveStatus === 'connecting' ? ' · 实时连接中' : liveStatus === 'polling' ? ' · 定时同步' : ''}</span>}</small>
+          <small>{subtitle}{thread.liveMessages && <span role="status">{liveStatus === 'connecting' ? ' · 实时连接中' : liveStatus === 'polling' ? ' · 定时同步' : ''}</span>}</small>
         </div>
         <div className="detail-actions push-end chat-header-actions">
           {!thread.rosterOnly && <button className="icon-button" aria-label="搜索聊天记录" title="搜索聊天记录"

@@ -256,7 +256,12 @@ func (s service) cleanOneOrphan(ctx context.Context) error {
 }
 
 func (s service) runFileMaintenance(ctx context.Context) {
-	if s.filesConfig.bucket == nil && s.filesConfig.mounted == nil && s.filesConfig.tika == "" {
+	if s.filesConfig.tika != "" {
+		for range 2 {
+			go s.runFileIndexer(ctx)
+		}
+	}
+	if s.filesConfig.bucket == nil && s.filesConfig.mounted == nil {
 		return
 	}
 	go func() {
@@ -264,15 +269,8 @@ func (s service) runFileMaintenance(ctx context.Context) {
 		defer ticker.Stop()
 		for ctx.Err() == nil {
 			work, cancel := context.WithTimeout(ctx, 45*time.Second)
-			if s.filesConfig.bucket != nil || s.filesConfig.mounted != nil {
-				if err := s.cleanOneOrphan(work); err != nil && work.Err() == nil {
-					log.Print("could not clean pending file object")
-				}
-			}
-			if s.filesConfig.tika != "" {
-				if err := s.indexNextFile(work); err != nil && work.Err() == nil {
-					log.Print("could not update file search index")
-				}
+			if err := s.cleanOneOrphan(work); err != nil && work.Err() == nil {
+				log.Print("could not clean pending file object")
 			}
 			cancel()
 			select {

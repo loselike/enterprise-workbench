@@ -25,6 +25,7 @@ type FileServices struct {
 	mounted             *objectstore.Mounted
 	office              *officeSettings
 	tika                string
+	bundleDirectory     string
 	slots               chan struct{}
 	departmentFileBytes int64
 	departmentChatBytes int64
@@ -60,7 +61,7 @@ func NewFileServices(settings FileServiceSettings) (FileServices, error) {
 	if err != nil {
 		return FileServices{}, err
 	}
-	config := FileServices{bucket: bucket, mounted: mounted, slots: make(chan struct{}, 3),
+	config := FileServices{bucket: bucket, mounted: mounted, slots: make(chan struct{}, 3), bundleDirectory: settings.MountedDirectory,
 		departmentFileBytes: fileQuota, departmentChatBytes: chatQuota}
 	if settings.TikaURL != "" {
 		root, err := serviceURL(settings.TikaURL, false)

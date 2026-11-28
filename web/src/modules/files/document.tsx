@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, Download, FileText, History, Minus, Plus, Printer, Share2 } from 'lucide-react';
-import { type Client, displayTime, errorText } from '../../api';
+import { ApiError, type Client, displayTime, errorText } from '../../api';
 import { Empty, Notice } from '../../ui';
 import './document.css';
 
@@ -8,7 +8,7 @@ type Level = 'read' | 'edit' | 'deny';
 type Grant = { type: 'person' | 'department'; subject: string; level: Level };
 export type Permissions = {
   inherit: boolean; download: boolean; print: boolean; watermark: boolean; grants: Grant[];
-  level: Level; source?: string; canManage?: boolean;
+  level: Level; source?: string; canManage?: boolean; revision?: string;
 };
 type Person = { code: string; name: string; department: string };
 type Version = { number: number; author: string; createdAt: string; size: number; current: boolean };
@@ -139,6 +139,7 @@ export function FilePermissions({ client, id, value, canManage, pdf, reload }: {
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [conflict, setConflict] = useState(false);
   useEffect(() => {
     if (!canManage) return;
     const controller = new AbortController();
@@ -158,14 +159,19 @@ export function FilePermissions({ client, id, value, canManage, pdf, reload }: {
   function change(input: Partial<Permissions>) { setDraft(current => ({ ...current, ...input })); setSaved(false); }
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (conflict || busy || !value.revision) return;
     setBusy(true); setError('');
     try {
       const { inherit, download, print, watermark, grants } = draft;
-      await client.json(endpoint(id) + '/permissions', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      await client.json(endpoint(id) + '/permissions', { method: 'PUT', headers: {
+        'Content-Type': 'application/json', 'If-Match': value.revision },
         body: JSON.stringify({ inherit, download, print, watermark, grants }) });
       setSaved(true);
       reload();
-    } catch (cause) { setError(errorText(cause)); }
+    } catch (cause) {
+      setConflict(cause instanceof ApiError && (cause.status === 412 || cause.status === 428));
+      setError(errorText(cause));
+    }
     finally { setBusy(false); }
   }
 
@@ -207,7 +213,9 @@ export function FilePermissions({ client, id, value, canManage, pdf, reload }: {
     <div className="pdf-external"><span>对外分享</span><strong>禁止</strong></div>
     {error && <Notice>{error}</Notice>}
     {saved && <Notice tone="success">权限已保存</Notice>}
-    {canManage && <button className="button primary" disabled={busy}>保存访问设置</button>}
+    {canManage && (conflict
+      ? <button type="button" className="button" onClick={reload}>读取最新权限</button>
+      : <button className="button primary" disabled={busy || !value.revision}>保存访问设置</button>)}
   </form>;
 }
 

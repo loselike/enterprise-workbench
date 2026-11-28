@@ -144,53 +144,85 @@ const chatThreadFilter = `
     AND ($2 <> 'system' OR m.sender = '工作台')
     AND m.id > $3::bigint`
 
+func (s service) activeChatThreads(ctx context.Context, user cases.Identity) ([]chatThread, error) {
+	policies, err := loadPolicies(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := s.groupThreads(ctx, user, "")
+	if err != nil {
+		return nil, err
+	}
+	threads := append(availableThreads(policies, user, false), groups...)
+	for i := range threads {
+		threads[i].LiveMessages = s.chatDelivery != nil && threads[i].Kind != "system"
+	}
+	return threads, nil
+}
+
 func (s service) chatThreads(w http.ResponseWriter, req *http.Request, user cases.Identity) {
-	policies, err := loadPolicies(req.Context(), s.db)
+	ctx := req.Context()
+	threads, err := s.activeChatThreads(ctx, user)
 	if err != nil {
-		unavailable(w, "list chat policies")
+		unavailable(w, "list authorized chat threads")
 		return
 	}
-	threads := availableThreads(policies, user, false)
-	groups, err := s.groupThreads(req.Context(), user, "")
-	if err != nil {
-		unavailable(w, "list group chats")
+	if err := s.loadChatSummaries(ctx, user, threads); err != nil {
+		unavailable(w, "list chat summaries")
 		return
 	}
-	threads = append(threads, groups...)
-	if s.canManageRTX(accountAccess(req.Context())) {
-		rosters, err := s.managedRTXGroupRosters(req.Context())
+	if s.canManageRTX(accountAccess(ctx)) {
+		rosters, err := s.managedRTXGroupRosters(ctx)
 		if err != nil {
 			unavailable(w, "list registered RTX groups")
 			return
 		}
 		threads = append(threads, rosters...)
 	}
-	statement := `
-	    SELECT COALESCE((SELECT CASE WHEN m.body = '' THEN '[附件]' ELSE m.body END
-	        FROM pilot_message m WHERE ` + chatThreadFilter + ` ORDER BY m.id DESC LIMIT 1), ''),
-	    (SELECT m.created_at FROM pilot_message m WHERE ` + chatThreadFilter + ` ORDER BY m.id DESC LIMIT 1),
-	    count(*), count(*) FILTER (WHERE $4 = ANY(m.mentions))
-	    FROM pilot_message m WHERE ` + chatThreadFilter + ` AND m.sender <> $4
-	    AND m.id > COALESCE((SELECT r.through_id FROM pilot_chat_read r
-	        WHERE r.department = $1 AND r.thread_key = $2 AND r.member = $4), 0)`
-	for i := range threads {
-		t := &threads[i]
-		if t.RosterOnly {
-			continue
-		}
-		err := s.db.QueryRow(req.Context(), statement, t.storage, t.sqlKey, t.visibleAfter, user.Name).
-			Scan(&t.Last, &t.LastAt, &t.Unread, &t.Mentions)
-		if err != nil {
-			unavailable(w, "list chat threads")
-			return
-		}
+	writeChatJSON(w, req, threads)
+}
+
+func (s service) loadChatSummaries(ctx context.Context, user cases.Identity, threads []chatThread) error {
+	if len(threads) == 0 {
+		return nil
 	}
-	if s.chatDelivery != nil {
-		for index := range threads {
-			threads[index].LiveMessages = !threads[index].RosterOnly && threads[index].Kind != "system"
-		}
+	scopes, kinds := make([]string, len(threads)), make([]string, len(threads))
+	cutoffs := make([]int64, len(threads))
+	for i, thread := range threads {
+		scopes[i], kinds[i], cutoffs[i] = thread.storage, thread.sqlKey, thread.visibleAfter
 	}
-	reply(w, http.StatusOK, threads)
+	rows, err := s.db.Query(ctx, `SELECT t.ordinality,COALESCE(latest.body,''),latest.created_at,unread.messages,unread.mentions
+	FROM unnest($1::text[],$2::text[],$3::bigint[]) WITH ORDINALITY AS t(scope,kind,cutoff,ordinality)
+	LEFT JOIN pilot_chat_read r ON r.department=t.scope AND r.thread_key=t.kind AND r.member=$4
+	LEFT JOIN LATERAL (
+		SELECT CASE WHEN m.body='' THEN '[附件]' ELSE m.body END AS body,m.created_at
+		FROM pilot_message m WHERE m.department=t.scope
+		AND m.thread_key=CASE WHEN t.kind='system' THEN 'department' ELSE t.kind END
+		AND (t.kind<>'system' OR m.sender='工作台') AND m.id>t.cutoff ORDER BY m.id DESC LIMIT 1
+	) latest ON true
+	CROSS JOIN LATERAL (
+		SELECT count(*) AS messages,count(*) FILTER (WHERE $4=ANY(m.mentions)) AS mentions
+		FROM pilot_message m WHERE m.department=t.scope
+		AND m.thread_key=CASE WHEN t.kind='system' THEN 'department' ELSE t.kind END
+		AND (t.kind<>'system' OR m.sender='工作台') AND m.sender<>$4
+		AND m.id>GREATEST(t.cutoff,COALESCE(r.through_id,0))
+	) unread`, scopes, kinds, cutoffs, user.Name)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ordinal int
+		var body string
+		var at *time.Time
+		var unread, mentions int
+		if err := rows.Scan(&ordinal, &body, &at, &unread, &mentions); err != nil {
+			return err
+		}
+		thread := &threads[ordinal-1]
+		thread.Last, thread.LastAt, thread.Unread, thread.Mentions = body, at, unread, mentions
+	}
+	return rows.Err()
 }
 
 type chatMessage struct {
@@ -271,7 +303,7 @@ func (s service) chatMessages(w http.ResponseWriter, req *http.Request, user cas
 	if messages == nil {
 		messages = []chatMessage{}
 	}
-	writeChatPage(w, req, map[string]any{
+	writeChatJSON(w, req, map[string]any{
 		"rows": messages, "more": more, "readThrough": readThrough,
 		"earlierUnread": earlierUnread, "visibleAfter": thread.visibleAfter,
 	})
@@ -292,7 +324,7 @@ func lockChatTimeline(ctx context.Context, tx pgx.Tx, department, thread string)
 	return err
 }
 
-func writeChatPage(w http.ResponseWriter, req *http.Request, page map[string]any) {
+func writeChatJSON(w http.ResponseWriter, req *http.Request, page any) {
 	body, err := json.Marshal(page)
 	if err != nil {
 		unavailable(w, "encode chat messages")

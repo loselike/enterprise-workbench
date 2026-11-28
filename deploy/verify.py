@@ -859,19 +859,44 @@ if "--write" in sys.argv:
     request(center + "/" + personal + "/content", token_a2, expected=404)
     private_search = center + "/search?q=private-center.txt"
     assert request(private_search, token_a2) == []
-    request(center + "/" + personal + "/shares", token_a, {"members":["E002"]}, method="PUT")
+    personal_path = center + "/" + personal
+    initial = request(personal_path, token_a)["permissions"]["revision"]
+    request(personal_path + "/shares", token_a, {"members":["E002"]}, expected=428, method="PUT")
+    request(personal_path + "/shares", token_a, {"members":["E002"]}, extra_headers={"If-Match":initial}, method="PUT")
     shared_hit, = request(private_search, token_a2)
     assert shared_hit["id"] == personal and not shared_hit["canLocate"] and shared_hit["locationIds"] == []
-    request(center + "/" + personal + "/shares", token_a, {"members":["E003"]}, expected=403, method="PUT")
+    shared_revision = request(personal_path, token_a)["permissions"]["revision"]
+    request(personal_path + "/shares", token_a, {"members":["E003"]}, expected=403,
+            extra_headers={"If-Match":shared_revision}, method="PUT")
     assert request(center + "/" + personal + "/content", token_a2) == b"private"
     request(center + "/" + personal + "/content", token_b, expected=404)
     assert personal in {row["id"] for row in request(center + "?view=shared", token_a)}
     assert personal in {row["id"] for row in request(center + "?view=received", token_a2)}
-    request(center + "/" + personal + "/shares", token_a, {"members":[]}, method="PUT")
+    request(personal_path + "/shares", token_a, {"members":[]}, extra_headers={"If-Match":shared_revision}, method="PUT")
+    request(personal_path + "/shares", token_a, {"members":["E002"]}, expected=412,
+            extra_headers={"If-Match":shared_revision}, method="PUT")
     request(center + "/" + personal + "/content", token_a2, expected=404)
     assert request(private_search, token_a2) == []
     assert any(event["action"]=="file_move" for event in request(center + "/" + cent_file, token_a)["activity"])
     print("通过：文件夹、上传下载、收藏、访问记录、批量下载、跨目录搜索及授权撤销、移动复制和回收恢复")
+
+    folder_path = center + "/" + folder
+    file_path = center + "/" + cent_file
+    inherited_revision = request(file_path, token_a)["permissions"]["revision"]
+    base_revision = request(folder_path, token_a)["permissions"]["revision"]
+    policy = {"inherit":False,"download":False,"print":False,"watermark":False,
+              "grants":[{"type":"person","subject":"E002","level":"read"}]}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: request(folder_path + "/permissions", token_a, policy,
+            expected=(200,412), extra_headers={"If-Match":base_revision}, method="PUT"), range(2)))
+    assert sum(result.get("ok") is True for result in results) == 1
+    request(file_path + "/permissions", token_a, policy, expected=412,
+            extra_headers={"If-Match":inherited_revision}, method="PUT")
+    request(center + "/download", token_a2, {"ids":[cent_file]}, expected=403)
+    request(folder_path + "/permissions", token_a, {"inherit":True},
+            extra_headers={"If-Match":request(folder_path, token_a)["permissions"]["revision"]}, method="PUT")
+    assert request(file_path + "/content", token_a2) == b"file center"
+    print("通过：两会话并发授权仅一次提交成功、继承修订校验、旧协作面板拒绝、批量下载遵循授权")
 
     announcements = "/api/home/announcements"
     request(announcements, expected=401)
