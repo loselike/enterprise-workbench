@@ -506,7 +506,7 @@ export default function Files({ client, department, target, startUpload }: {
         navigate(match.space, match.locationIds.map((id, index) => ({ id, name:match.location[index] })));
         setFocused(match.id);
       }} />}
-    {office && <Suspense fallback={null}><OfficePreview client={client} id={office.id} name={office.name} close={() => setOffice(undefined)} /></Suspense>}
+    {office && <Suspense fallback={null}><OfficePreview key={office.id} client={client} id={office.id} name={office.name} close={() => setOffice(undefined)} /></Suspense>}
     {modal === 'upload' && <FileUpload limit={view === 'smb' ? inlineFileLimit : fileConfig?.uploadLimit ?? inlineFileLimit}
       inlineLimit={inlineFileLimit} client={client} view={view === 'department' || view === 'smb' ? view : 'personal'} parent={parent}
       close={() => setModal(null)} uploaded={(count, closeDialog) => {

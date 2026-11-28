@@ -16,6 +16,7 @@ import (
 type FileServiceSettings struct {
 	S3Endpoint, S3Bucket, S3AccessKey, S3SecretKey string
 	OfficeURL, OfficeSourceURL, OfficeSecret       string
+	OfficeConverterURL                             string
 	TikaURL, MountedDirectory                      string
 	DepartmentFileQuota, DepartmentChatQuota       string
 }
@@ -70,7 +71,7 @@ func NewFileServices(settings FileServiceSettings) (FileServices, error) {
 		}
 		config.tika = root.JoinPath("tika").String()
 	}
-	if settings.OfficeURL == "" && settings.OfficeSourceURL == "" && settings.OfficeSecret == "" {
+	if settings.OfficeURL == "" && settings.OfficeSourceURL == "" && settings.OfficeSecret == "" && settings.OfficeConverterURL == "" {
 		return config, nil
 	}
 	editor, err := serviceURL(settings.OfficeURL, true)
@@ -85,6 +86,14 @@ func NewFileServices(settings FileServiceSettings) (FileServices, error) {
 		return FileServices{}, errors.New("set an ONLYOFFICE JWT secret of at least 32 bytes")
 	}
 	config.office = &officeSettings{editor: editor, source: source, secret: []byte(settings.OfficeSecret)}
+	if settings.OfficeConverterURL != "" {
+		converter, err := serviceURL(settings.OfficeConverterURL, false)
+		if err != nil {
+			return FileServices{}, err
+		}
+		config.office.converter = converter
+		config.office.firstPageSlots = make(chan struct{}, 2)
+	}
 	return config, nil
 }
 
