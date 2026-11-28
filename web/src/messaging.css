@@ -75,6 +75,7 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
 .conversation-line time { font-size: var(--text-caption); }
+.chat-draft-label { color: #874a0a; font-size: var(--text-caption); white-space: nowrap; }
 .conversation-line time { flex: 0 0 auto; color: var(--quiet); font-variant-numeric: tabular-nums; }
 .conversation-markers { display: flex; flex: 0 0 auto; align-items: center; gap: 3px; color: var(--chat-accent); }
 .unread-badge {
@@ -316,6 +317,7 @@
   margin-inline: -3px; padding: 11px 3px 9px;
 }
 .chat-history-filters select { font-size: var(--text-compact); }
+.chat-history-advanced { display: grid; gap: 6px; }
 .chat-history-results li + li { border-top: 1px solid var(--line); }
 .chat-history-results button { min-height: 52px; padding: 6px 5px; }
 .chat-history-results button[aria-current] { background: var(--tint); color: var(--primary); }

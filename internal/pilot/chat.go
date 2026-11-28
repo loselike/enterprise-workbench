@@ -2,6 +2,7 @@ package pilot
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -211,14 +212,15 @@ func (s service) chatMessages(w http.ResponseWriter, req *http.Request, user cas
 	if !ok {
 		return
 	}
-	var before int64
-	if raw := req.URL.Query().Get("before"); raw != "" {
-		key, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || key < 1 {
-			failure(w, http.StatusBadRequest, "聊天记录游标无效")
-			return
-		}
-		before = key
+	params := req.URL.Query()
+	before, okBefore := messageCursor(params.Get("before"), 1)
+	after, okAfter := messageCursor(params.Get("after"), 0)
+	until, okUntil := messageCursor(params.Get("until"), 1)
+	forward := params.Has("after")
+	if !okBefore || !okAfter || !okUntil || (forward && before != 0) ||
+		(until != 0 && (!forward || until <= after)) {
+		failure(w, http.StatusBadRequest, "聊天记录游标无效")
+		return
 	}
 	query := `
 	    SELECT m.id, m.sender, m.body, m.created_at, m.mentions,
@@ -228,9 +230,27 @@ func (s service) chatMessages(w http.ResponseWriter, req *http.Request, user cas
 	        previous.id, COALESCE(CASE WHEN previous.body='' THEN '[附件]' ELSE left(previous.body,120) END,'')
 	    FROM pilot_message m LEFT JOIN pilot_chat_attachment a ON a.message_id = m.id
         LEFT JOIN pilot_message previous ON previous.id=m.reply_to AND previous.id > $3::bigint
-	    WHERE ` + chatThreadFilter + ` AND ($4::bigint = 0 OR m.id < $4::bigint)
-	    ORDER BY m.id DESC LIMIT 51`
-	rows, err := s.db.Query(req.Context(), query, thread.storage, thread.sqlKey, thread.visibleAfter, before)
+	    WHERE ` + chatThreadFilter
+	var readThrough int64
+	queryArgs := []any{thread.storage, thread.sqlKey, thread.visibleAfter}
+	if forward {
+		query += ` AND m.id > $4::bigint AND ($5::bigint = 0 OR m.id <= $5::bigint) ORDER BY m.id LIMIT 51`
+		queryArgs = append(queryArgs, after, until)
+	} else {
+		query += ` AND ($4::bigint = 0 OR m.id < $4::bigint) ORDER BY m.id DESC LIMIT 51`
+		queryArgs = append(queryArgs, before)
+		if before == 0 {
+			// Read this first so a mark from another client cannot advance beyond this snapshot.
+			err := s.db.QueryRow(req.Context(), `SELECT COALESCE((SELECT through_id FROM pilot_chat_read
+				WHERE department=$1 AND thread_key=$2 AND member=$3), 0)`,
+				thread.storage, thread.sqlKey, user.Name).Scan(&readThrough)
+			if err != nil {
+				unavailable(w, "list chat read position")
+				return
+			}
+		}
+	}
+	rows, err := s.db.Query(req.Context(), query, queryArgs...)
 	if err != nil {
 		unavailable(w, "list chat messages")
 		return
@@ -241,15 +261,38 @@ func (s service) chatMessages(w http.ResponseWriter, req *http.Request, user cas
 		return
 	}
 	more := len(messages) > 50
+	earlierUnread := !forward && before == 0 && more && messages[50].ID > readThrough
 	if more {
 		messages = messages[:50]
 	}
-	slices.Reverse(messages)
-	writeChatPage(w, req, messages, more)
+	if !forward {
+		slices.Reverse(messages)
+	}
+	if messages == nil {
+		messages = []chatMessage{}
+	}
+	writeChatPage(w, req, map[string]any{
+		"rows": messages, "more": more, "readThrough": readThrough,
+		"earlierUnread": earlierUnread, "visibleAfter": thread.visibleAfter,
+	})
 }
 
-func writeChatPage(w http.ResponseWriter, req *http.Request, messages []chatMessage, more bool) {
-	page := map[string]any{"rows": messages, "more": more}
+func messageCursor(raw string, minimum int64) (int64, bool) {
+	if raw == "" {
+		return 0, true
+	}
+	cursor, err := strconv.ParseInt(raw, 10, 64)
+	return cursor, err == nil && cursor >= minimum
+}
+
+// The ID cursor follows commit order within a conversation. Acquire this
+// before INSERT allocates an ID, including on the older department endpoint.
+func lockChatTimeline(ctx context.Context, tx pgx.Tx, department, thread string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(18149003, hashtext($1 || '/' || $2))", department, thread)
+	return err
+}
+
+func writeChatPage(w http.ResponseWriter, req *http.Request, page map[string]any) {
 	body, err := json.Marshal(page)
 	if err != nil {
 		unavailable(w, "encode chat messages")
@@ -341,6 +384,10 @@ func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.I
 	if body == "" && len(mentions) > 0 {
 		body = "@" + strings.Join(mentions, " @")
 	}
+	if thread.Kind == "direct" && replyTo == nil && !thread.CanStart {
+		failure(w, http.StatusForbidden, "当前规则不允许主动发起，请选择对方的已有消息回复")
+		return
+	}
 	result := chatMessage{Sender: user.Name, Body: body, Mentions: mentions, FileName: name, MediaType: media, FileSize: len(contents), ReplyTo: replyTo}
 	ctx := req.Context()
 	var requestDigest []byte
@@ -356,13 +403,22 @@ func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.I
 		digest := sha256.Sum256(payload)
 		requestDigest, requestSender = digest[:], accountAccess(ctx).Code
 	}
-	var attachmentKey string
+	stored := fileContent{Bytes: contents}
 	if len(contents) > 0 && (s.filesConfig.mounted != nil || s.filesConfig.bucket != nil) {
-		attachmentKey, err = s.reserveFileObject(ctx)
-		if err != nil {
-			unavailable(w, "reserve chat attachment")
+		select {
+		case s.filesConfig.slots <- struct{}{}:
+			defer func() { <-s.filesConfig.slots }()
+		default:
+			w.Header().Set("Retry-After", "15")
+			failure(w, http.StatusTooManyRequests, "当前上传较多，请稍后重试")
 			return
 		}
+		stored, err = s.stageFileObject(ctx, bytes.NewReader(contents), int64(len(contents)))
+		if err != nil {
+			unavailable(w, "stage chat attachment")
+			return
+		}
+		defer s.expireUncommittedFileObject(ctx, stored.Object)
 	}
 	replayed := false
 	errRequestConflict := errors.New("chat send request conflict")
@@ -421,7 +477,7 @@ func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.I
 			}
 		}
 		if requestKey != "" {
-			// Serialize retries before allocating attachment data or publishing another event.
+			// Serialize retries before publishing a message or making an attachment visible.
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(18149002, hashtext($1))", requestKey); err != nil {
 				return err
 			}
@@ -434,26 +490,27 @@ func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.I
 					return errRequestConflict
 				}
 				replayed = true
-				if attachmentKey != "" {
-					_, err = tx.Exec(ctx, "DELETE FROM pilot_pending_file_object WHERE object_key=$1", attachmentKey)
-				}
-				return err
+				return nil
 			}
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
 		}
 		if len(contents) != 0 {
-			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(18148001)"); err != nil {
+			if err := s.checkDepartmentChatQuota(ctx, tx, user.Department, int64(len(contents))); err != nil {
 				return err
 			}
-			var count int
-			if err := tx.QueryRow(ctx, "SELECT count(*) FROM pilot_chat_attachment").Scan(&count); err != nil {
-				return err
+			if stored.Object != "" {
+				if err := s.recheckUploadAccount(req, tx, user); err != nil {
+					return err
+				}
+				if err := consumeFileObject(ctx, tx, stored.Object); err != nil {
+					return err
+				}
 			}
-			if count >= 100 {
-				return errQuota
-			}
+		}
+		if err := lockChatTimeline(ctx, tx, thread.storage, thread.sqlKey); err != nil {
+			return err
 		}
 		if err := tx.QueryRow(ctx, `
 		    INSERT INTO pilot_message (department, thread_key, sender, body, mentions, reply_to,
@@ -464,19 +521,8 @@ func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.I
 			return err
 		}
 		if len(contents) != 0 {
-			stored := fileContent{Bytes: contents}
-			if attachmentKey != "" {
-				var err error
-				stored, err = s.putFileObject(ctx, attachmentKey, bytes.NewReader(contents), int64(len(contents)))
-				if err != nil {
-					return err
-				}
-				if err := consumeFileObject(ctx, tx, stored.Object); err != nil {
-					return err
-				}
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO pilot_chat_attachment (message_id,name,media_type,contents,object_key,object_size)
-				VALUES ($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,0))`, result.ID, name, media, stored.Bytes, stored.Object, stored.Size); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO pilot_chat_attachment (message_id,name,media_type,contents,object_key,object_size,quota_department)
+				VALUES ($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,0),$7)`, result.ID, name, media, stored.Bytes, stored.Object, stored.Size, user.Department); err != nil {
 				return err
 			}
 			return audit(ctx, tx, user, "chat_attachment_send", strconv.FormatInt(result.ID, 10))
@@ -497,7 +543,9 @@ func (s service) postChat(w http.ResponseWriter, req *http.Request, user cases.I
 	case errors.Is(err, errInvalidReply):
 		failure(w, http.StatusBadRequest, "只能回复本会话中其他成员的已有消息")
 	case errors.Is(err, errQuota):
-		failure(w, http.StatusConflict, "试运行会话附件已达到容量上限")
+		failure(w, http.StatusConflict, "发送者所在部门的会话附件已达到容量上限")
+	case errors.Is(err, errFileScope):
+		failure(w, http.StatusForbidden, "当前账号没有操作权限")
 	case errors.Is(err, errRequestConflict):
 		failure(w, http.StatusConflict, "此发送标识已用于其他消息，请重新发起发送")
 	case err != nil:

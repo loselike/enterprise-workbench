@@ -66,6 +66,7 @@ export default function Performance({ client, department, canSelectDepartment, i
       blob: (path, init) => client.blob(scoped(path), init),
       revalidate: (path, etag, signal) => client.revalidate(scoped(path), etag, signal),
       download: (path, filename) => client.download(scoped(path), filename),
+      upload: (path, file, signal, progress) => client.upload(scoped(path), file, signal, progress),
     };
   }, [client, canSelectDepartment, scope]);
 

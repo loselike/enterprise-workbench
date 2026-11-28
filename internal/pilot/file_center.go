@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"mime"
@@ -45,7 +46,6 @@ const fileCenterFields = `f.id::text, f.name, f.kind, f.space, COALESCE(f.parent
 const fileCenterJoin = ` CROSS JOIN LATERAL pilot_file_access(f.id,$1,$2) access `
 const fileCenterVisible = `f.department=$1 AND access.level<>'deny'`
 const storageLock = 18151001
-const storageCapacity = 120
 
 var (
 	errFileConflict = errors.New("file name conflict")
@@ -75,8 +75,10 @@ func respondFileError(w http.ResponseWriter, err error, operation string) {
 		failure(w, http.StatusBadRequest, "请选择同一空间内有效的目标目录")
 	case errors.Is(err, errFileConflict):
 		failure(w, http.StatusConflict, "目标目录已有同名项")
+	case errors.Is(err, errFileUploadConflict):
+		failure(w, http.StatusConflict, "此上传标识已用于其他文件，请重新选择文件")
 	case errors.Is(err, errQuota):
-		failure(w, http.StatusConflict, "已达到测试环境的存储项数上限")
+		failure(w, http.StatusConflict, "部门文件已达到容量上限")
 	default:
 		unavailable(w, operation)
 	}
@@ -283,29 +285,14 @@ func uniqueName(ctx context.Context, tx pgx.Tx, user cases.Identity, space, pare
 	return nil
 }
 
-func storageCapacityFor(ctx context.Context, tx pgx.Tx, dept string, increment int) error {
-	var count int
-	err := tx.QueryRow(ctx, "SELECT count(*) FROM pilot_file WHERE department=$1", dept).Scan(&count)
-	if err != nil {
-		return err
-	}
-	if count+increment > storageCapacity {
-		return errQuota
-	}
-	return nil
-}
-
 func (s service) checkFileDestination(ctx context.Context, tx pgx.Tx, user cases.Identity, space, parent, name string) error {
 	if err := destination(ctx, tx, user, space, parent); err != nil {
 		return err
 	}
-	if err := uniqueName(ctx, tx, user, space, parent, name, ""); err != nil {
-		return err
-	}
-	return storageCapacityFor(ctx, tx, user.Department, 1)
+	return uniqueName(ctx, tx, user, space, parent, name, "")
 }
 
-func (s service) addCenterEntry(w http.ResponseWriter, req *http.Request, user cases.Identity, space, parent, name, kind string, content fileContent) {
+func (s service) addCenterEntry(w http.ResponseWriter, req *http.Request, user cases.Identity, space, parent, name, kind string, content fileContent, requestKey string) {
 	name = strings.TrimSpace(name)
 	if !validFilename(name) {
 		failure(w, http.StatusBadRequest, "请输入有效的名称")
@@ -313,11 +300,28 @@ func (s service) addCenterEntry(w http.ResponseWriter, req *http.Request, user c
 	}
 	ctx := req.Context()
 	id := newUUID().String()
+	status := http.StatusCreated
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", storageLock); err != nil {
 			return err
 		}
+		if requestKey != "" {
+			receipt, err := findUploadReceipt(ctx, tx, requestKey)
+			if err == nil {
+				if !receipt.matches(user.Department, space, parent, name) || !bytes.Equal(receipt.digest, content.Digest) {
+					return errFileUploadConflict
+				}
+				id, status = receipt.fileID, http.StatusOK
+				return verifiedUploadReceipt(ctx, tx, user, receipt)
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
 		if err := s.checkFileDestination(ctx, tx, user, space, parent, name); err != nil {
+			return err
+		}
+		if err := s.checkDepartmentFileQuota(ctx, tx, user.Department, content.byteSize()); err != nil {
 			return err
 		}
 		if content.Object != "" {
@@ -334,6 +338,14 @@ func (s service) addCenterEntry(w http.ResponseWriter, req *http.Request, user c
 		if err != nil {
 			return err
 		}
+		if requestKey != "" {
+			if _, err := tx.Exec(ctx, `INSERT INTO pilot_file_upload_request
+				(formal, account_code, request_id, file_id, department, space, parent, name, digest)
+				VALUES ($1,$2,$3::uuid,$4::uuid,$5,$6,$7,$8,$9)`,
+				formalIdentity(ctx), accountAccess(ctx).Code, requestKey, id, user.Department, space, parent, name, content.Digest); err != nil {
+				return err
+			}
+		}
 		action := "file_upload"
 		if kind == "folder" {
 			action = "file_folder_create"
@@ -344,13 +356,17 @@ func (s service) addCenterEntry(w http.ResponseWriter, req *http.Request, user c
 		respondFileError(w, err, "add file center entry")
 		return
 	}
-	reply(w, http.StatusCreated, map[string]string{"id": id})
+	reply(w, status, map[string]string{"id": id})
 }
 
 func (s service) fileCenterUpload(w http.ResponseWriter, req *http.Request, user cases.Identity) {
 	params := req.URL.Query()
+	requestKey, ok := fileUploadKey(w, req, false)
+	if !ok {
+		return
+	}
 	if (req.ContentLength > fileLimit && s.filesConfig.bucket != nil) || (req.ContentLength > 0 && s.filesConfig.mounted != nil) {
-		s.uploadFileObject(w, req, user, params.Get("view"), params.Get("parent"), params.Get("name"))
+		s.uploadFileObject(w, req, user, params.Get("view"), params.Get("parent"), params.Get("name"), requestKey)
 		return
 	}
 	contents, err := io.ReadAll(http.MaxBytesReader(w, req.Body, fileLimit))
@@ -363,7 +379,12 @@ func (s service) fileCenterUpload(w http.ResponseWriter, req *http.Request, user
 		failure(w, http.StatusBadRequest, "请选择可读取的非空文件")
 		return
 	}
-	s.addCenterEntry(w, req, user, params.Get("view"), params.Get("parent"), params.Get("name"), "file", fileContent{Bytes: contents})
+	content := fileContent{Bytes: contents}
+	if requestKey != "" {
+		digest := sha256.Sum256(contents)
+		content.Digest = digest[:]
+	}
+	s.addCenterEntry(w, req, user, params.Get("view"), params.Get("parent"), params.Get("name"), "file", content, requestKey)
 }
 
 func (s service) fileCenterFolder(w http.ResponseWriter, req *http.Request, user cases.Identity) {
@@ -375,7 +396,7 @@ func (s service) fileCenterFolder(w http.ResponseWriter, req *http.Request, user
 	if !readJSON(w, req, &input) {
 		return
 	}
-	s.addCenterEntry(w, req, user, input.View, input.Parent, input.Name, "folder", fileContent{})
+	s.addCenterEntry(w, req, user, input.View, input.Parent, input.Name, "folder", fileContent{}, "")
 }
 
 func (s service) fileCenterFavorite(w http.ResponseWriter, req *http.Request, user cases.Identity) {
@@ -488,7 +509,7 @@ func (s service) fileCenterAction(w http.ResponseWriter, req *http.Request, user
 			if !facts.Allows(authorization.ManageFileEntry) {
 				return errFileScope
 			}
-			if err := applyFileAction(ctx, tx, user, entry, input.Action, input.Parent); err != nil {
+			if err := s.applyFileAction(ctx, tx, user, entry, input.Action, input.Parent); err != nil {
 				return err
 			}
 		}
@@ -506,7 +527,7 @@ const descendants = `WITH RECURSIVE tree(id,depth) AS (
     UNION ALL SELECT f.id,t.depth+1 FROM pilot_file f JOIN tree t ON f.parent_id=t.id WHERE f.deleted_at IS NULL
 )`
 
-func applyFileAction(ctx context.Context, tx pgx.Tx, user cases.Identity, entry fileEntry, action, parent string) error {
+func (s service) applyFileAction(ctx context.Context, tx pgx.Tx, user cases.Identity, entry fileEntry, action, parent string) error {
 	switch action {
 	case "trash":
 		var foreign bool
@@ -575,7 +596,7 @@ func applyFileAction(ctx context.Context, tx pgx.Tx, user cases.Identity, entry 
 				return err
 			}
 		} else {
-			if err := copyFileTree(ctx, tx, user, entry, parent, name); err != nil {
+			if err := s.copyFileTree(ctx, tx, user, entry, parent, name); err != nil {
 				return err
 			}
 		}
@@ -583,12 +604,14 @@ func applyFileAction(ctx context.Context, tx pgx.Tx, user cases.Identity, entry 
 	return audit(ctx, tx, user, "file_"+action, entry.ID)
 }
 
-func copyFileTree(ctx context.Context, tx pgx.Tx, user cases.Identity, entry fileEntry, parent, name string) error {
+func (s service) copyFileTree(ctx context.Context, tx pgx.Tx, user cases.Identity, entry fileEntry, parent, name string) error {
 	type node struct {
 		ID     string
 		Parent string
+		Size   int64
 	}
-	rows, err := tx.Query(ctx, descendants+`SELECT f.id::text,COALESCE(f.parent_id::text,'') FROM tree t
+	rows, err := tx.Query(ctx, descendants+`SELECT f.id::text,COALESCE(f.parent_id::text,''),
+	    COALESCE(f.object_size,octet_length(f.contents),0) FROM tree t
 	    JOIN pilot_file f ON f.id=t.id ORDER BY t.depth,f.id`, entry.ID)
 	if err != nil {
 		return err
@@ -597,7 +620,11 @@ func copyFileTree(ctx context.Context, tx pgx.Tx, user cases.Identity, entry fil
 	if err != nil {
 		return err
 	}
-	if err := storageCapacityFor(ctx, tx, user.Department, len(nodes)); err != nil {
+	var size int64
+	for _, node := range nodes {
+		size += node.Size
+	}
+	if err := s.checkDepartmentFileQuota(ctx, tx, user.Department, size); err != nil {
 		return err
 	}
 	copies := make(map[string]string, len(nodes))

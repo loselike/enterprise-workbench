@@ -56,6 +56,8 @@ ssh 47 "sed -n 's/^WB_DEMO_TEAM_A_TOKEN=//p' /opt/enterprise-workbench/.env"
 
 已部署的测试数据库升级时，先备份数据库，再按顺序执行尚未应用的 `migrations/` 脚本。新建 Compose 数据库会按顺序初始化全部迁移。
 
+文件中心和会话附件按部门使用字节配额。文件中心默认 10 GiB，包含回收站及历史版本，文件夹不占字节。会话附件默认 2 GiB，归入发送者所在部门。使用 `WB_DEPARTMENT_FILE_QUOTA_BYTES` 和 `WB_DEPARTMENT_CHAT_QUOTA_BYTES` 为所有部门设置各自适用的字节上限。已有部署在更新应用之前先应用 `0026_upload_receipts_and_chat_quota.sql`。该脚本新增回执和配额字段，既有文件不需要重传。
+
 ## 本地运行
 
 需要 Go 1.24、Node.js 22 或兼容版本，以及 PostgreSQL 16 的独立空数据库。运行以下命令前设置 `WB_DATABASE_URL` 和三个互不相同且不少于 16 字符的演示访问码环境变量。
@@ -84,6 +86,12 @@ psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0017_chat_group_managem
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0018_file_services.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0019_chat_file_storage.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0020_case_assignees.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0021_operational_workflows.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0022_performance_snapshot.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0023_cpms_import.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0024_cpms_case_workspace.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0025_chat_rules_and_send_requests.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0026_upload_receipts_and_chat_quota.sql
 WB_DEMO_PORT=18147 go run ./cmd/workbench
 ```
 

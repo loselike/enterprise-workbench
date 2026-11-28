@@ -3,6 +3,7 @@ package pilot
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"log"
@@ -26,6 +27,14 @@ type fileContent struct {
 	Bytes  []byte
 	Object string
 	Size   int64
+	Digest []byte
+}
+
+func (content fileContent) byteSize() int64 {
+	if content.Object != "" {
+		return content.Size
+	}
+	return int64(len(content.Bytes))
 }
 
 func (s service) openFileContent(ctx context.Context, content fileContent) (io.ReadCloser, error) {
@@ -65,27 +74,49 @@ func (s service) fileCenterConfig(w http.ResponseWriter, _ *http.Request, _ case
 	reply(w, http.StatusOK, map[string]any{"uploadLimit": limit, "officePreview": s.filesConfig.office != nil, "contentSearch": s.filesConfig.tika != ""})
 }
 
-func (s service) preflightFileDestination(ctx context.Context, user cases.Identity, space, parent, name string) error {
+func (s service) preflightFileDestination(ctx context.Context, user cases.Identity, space, parent, name, requestKey string, size int64) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		return s.checkFileDestination(ctx, tx, user, space, parent, name)
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared($1)", storageLock); err != nil {
+			return err
+		}
+		if requestKey != "" {
+			receipt, err := findUploadReceipt(ctx, tx, requestKey)
+			if err == nil {
+				if !receipt.matches(user.Department, space, parent, name) {
+					return errFileUploadConflict
+				}
+				return verifiedUploadReceipt(ctx, tx, user, receipt)
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
+		if err := s.checkFileDestination(ctx, tx, user, space, parent, name); err != nil {
+			return err
+		}
+		return s.checkDepartmentFileQuota(ctx, tx, user.Department, size)
 	})
 }
 
 func (s service) fileCenterUploadCheck(w http.ResponseWriter, req *http.Request, user cases.Identity) {
 	params := req.URL.Query()
+	requestKey, ok := fileUploadKey(w, req, false)
+	if !ok {
+		return
+	}
 	name := strings.TrimSpace(params.Get("name"))
 	if !validFilename(name) {
 		failure(w, http.StatusBadRequest, "请输入有效的名称")
 		return
 	}
-	if err := s.preflightFileDestination(req.Context(), user, params.Get("view"), params.Get("parent"), name); err != nil {
+	if err := s.preflightFileDestination(req.Context(), user, params.Get("view"), params.Get("parent"), name, requestKey, 0); err != nil {
 		respondFileError(w, err, "check file destination")
 		return
 	}
 	reply(w, http.StatusOK, struct{}{})
 }
 
-func (s service) uploadFileObject(w http.ResponseWriter, req *http.Request, user cases.Identity, space, parent, name string) {
+func (s service) uploadFileObject(w http.ResponseWriter, req *http.Request, user cases.Identity, space, parent, name, requestKey string) {
 	if req.ContentLength > largeFileLimit {
 		failure(w, http.StatusRequestEntityTooLarge, "单个文件最多 256 MB")
 		return
@@ -97,7 +128,7 @@ func (s service) uploadFileObject(w http.ResponseWriter, req *http.Request, user
 	}
 
 	ctx := req.Context()
-	if err := s.preflightFileDestination(ctx, user, space, parent, name); err != nil {
+	if err := s.preflightFileDestination(ctx, user, space, parent, name, requestKey, req.ContentLength); err != nil {
 		respondFileError(w, err, "check large file destination")
 		return
 	}
@@ -119,12 +150,31 @@ func (s service) uploadFileObject(w http.ResponseWriter, req *http.Request, user
 
 	length := req.ContentLength
 	counter := &io.LimitedReader{R: http.MaxBytesReader(w, req.Body, length), N: length}
-	content, err := s.stageFileObject(ctx, counter, length)
+	var body io.Reader = counter
+	digest := sha256.New()
+	if requestKey != "" {
+		body = io.TeeReader(body, digest)
+	}
+	content, err := s.stageFileObject(ctx, body, length)
 	if err != nil || counter.N != 0 {
 		unavailable(w, "store large file object")
 		return
 	}
-	s.addCenterEntry(w, req.WithContext(ctx), user, space, parent, name, "file", content)
+	if requestKey != "" {
+		content.Digest = digest.Sum(nil)
+	}
+	defer s.expireUncommittedFileObject(ctx, content.Object)
+	s.addCenterEntry(w, req.WithContext(ctx), user, space, parent, name, "file", content, requestKey)
+}
+
+func (s service) expireUncommittedFileObject(ctx context.Context, key string) {
+	// Successful commits have already removed the reservation.
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	if _, err := s.db.Exec(cleanup, `UPDATE pilot_pending_file_object
+		SET expires_at=LEAST(expires_at, now()-interval '1 second') WHERE object_key=$1`, key); err != nil {
+		log.Print("could not expire pending file object")
+	}
 }
 
 func (s service) reserveFileObject(ctx context.Context) (string, error) {

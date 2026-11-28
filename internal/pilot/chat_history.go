@@ -8,6 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"workbench.local/workbench/internal/cases"
 	"workbench.local/workbench/internal/pilot/chatstore"
 )
@@ -57,6 +59,32 @@ func (s service) chatHistory(w http.ResponseWriter, req *http.Request, user case
 		failure(w, http.StatusBadRequest, "请输入 120 字以内的有效关键词")
 		return
 	}
+	sender := strings.TrimSpace(query.Get("sender"))
+	if !utf8.ValidString(sender) || strings.ContainsRune(sender, 0) || utf8.RuneCountInString(sender) > 120 {
+		failure(w, http.StatusBadRequest, "请输入 120 字以内的有效发送人")
+		return
+	}
+	var from, until pgtype.Timestamptz
+	for _, bound := range []struct {
+		key string
+		at  *pgtype.Timestamptz
+	}{{"from", &from}, {"to", &until}} {
+		if raw := query.Get(bound.key); raw != "" {
+			at, err := time.ParseInLocation(time.DateOnly, raw, ruleTimeZone)
+			if err != nil || at.Year() < 1900 || at.Format(time.DateOnly) != raw {
+				failure(w, http.StatusBadRequest, "请输入有效的聊天记录日期")
+				return
+			}
+			if bound.key == "to" {
+				at = at.AddDate(0, 0, 1)
+			}
+			*bound.at = pgtype.Timestamptz{Time: at, Valid: true}
+		}
+	}
+	if from.Valid && until.Valid && !from.Time.Before(until.Time) {
+		failure(w, http.StatusBadRequest, "开始日期不得晚于结束日期")
+		return
+	}
 	var before int64
 	if raw := query.Get("before"); raw != "" {
 		var err error
@@ -69,6 +97,7 @@ func (s service) chatHistory(w http.ResponseWriter, req *http.Request, user case
 	rows, err := chatstore.New(s.db).SearchHistory(req.Context(), chatstore.SearchHistoryParams{
 		Scope: thread.storage, Thread: thread.messageThreadKey(), OnlySystem: thread.sqlKey == "system", VisibleAfter: thread.visibleAfter,
 		FilesOnly: files, FileKind: kind, Keyword: keyword, BeforeID: before,
+		SenderFilter: sender, SentFrom: from, SentUntil: until,
 	})
 	if err != nil {
 		unavailable(w, "search chat history")

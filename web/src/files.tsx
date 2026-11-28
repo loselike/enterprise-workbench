@@ -5,8 +5,9 @@ import { ChevronDown, ChevronRight, Clock, Copy, Download, Ellipsis, Eye, File a
 import { type Client, displayTime, downloadBlob, errorText, postJSON } from './api';
 import { FilePermissions, FileVersions, PDFReader, isPDF, type Permissions } from './modules/files/document';
 import { FileSearch } from './modules/files/file-search';
+import { FileUpload } from './modules/files/file-upload';
 import { FilePopover } from './modules/files/file-popover';
-import { collator, Empty, Modal, Notice, PageControls, SearchInput, SortHeading, Tabs, useRows, useWideDetail } from './ui';
+import { collator, Empty, Modal, Notice, PageControls, SearchInput, SortHeading, Tabs, useMediaQuery, useRows, useWideDetail } from './ui';
 import './modules/files/file-center.css';
 
 const OfficePreview = lazy(() => import('./modules/files/office-preview'));
@@ -92,6 +93,7 @@ export default function Files({ client, department, target, startUpload }: {
   client: Client; department: string; target?: string; startUpload: boolean;
 }) {
   const wideDetails = useWideDetail();
+  const compact = useMediaQuery('(max-width: 600px)');
   const [view, setView] = useState<View>('department');
   const [crumbs, setCrumbs] = useState<Crumb[]>([]);
   const [smbEntries, setSMBEntries] = useState<Entry[] | null>(null);
@@ -101,11 +103,14 @@ export default function Files({ client, department, target, startUpload }: {
   const [smb, setSMB] = useState<SMB>();
   const [filter, setFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState<FileType | ''>('');
-  const [layout, setLayout] = useState<'list' | 'grid'>('list');
+  const [layoutChoice, setLayout] = useState<'list' | 'grid'>();
+  const layout = layoutChoice ?? (compact ? 'grid' : 'list');
+  const [directoryOpen, setDirectoryOpen] = useState(false);
   const [pageSize, setPageSize] = useState(20);
   const [departmentExpanded, setDepartmentExpanded] = useState(true);
   const [rootFolders, setRootFolders] = useState<Crumb[]>([]);
   const [selected, setSelected] = useState(target);
+  const [focused, setFocused] = useState('');
   const [fileConfig, setFileConfig] = useState<FileConfig>();
   const [office, setOffice] = useState<Entry>();
   const [searchOpen, setSearchOpen] = useState(false);
@@ -129,7 +134,7 @@ export default function Files({ client, department, target, startUpload }: {
   const needle = useDeferredValue(filter.trim().toLowerCase());
   const path = '/file-center' + query({
     view, parent, q: needle, type: typeFilter, page: String(serverPage), size: String(pageSize),
-    sort: serverSort.key, direction: serverSort.order === 'ascending' ? 'asc' : 'desc',
+    sort: serverSort.key, direction: serverSort.order === 'ascending' ? 'asc' : 'desc', focus: focused,
   });
   const requestKey = path + '#' + revision;
   const pageData = serverResult?.key === requestKey ? serverResult.data : undefined;
@@ -199,6 +204,8 @@ export default function Files({ client, department, target, startUpload }: {
     if (next !== view || nextCrumbs.at(-1)?.id !== crumbs.at(-1)?.id) setSMBEntries(null);
     if (next !== 'smb') setSMB(undefined);
     setView(next); setCrumbs(nextCrumbs); setSelected(undefined); setSMBSelected(undefined); setPDF(undefined);
+    setFocused('');
+    setDirectoryOpen(false);
     if (next === 'department') setDepartmentExpanded(true);
     setChecked([]); setFilter(''); setTypeFilter(''); setNotice(''); setError(''); changePage(1);
   }
@@ -260,6 +267,7 @@ export default function Files({ client, department, target, startUpload }: {
   }
 
   function sortBy(key: SortKey) {
+    setFocused('');
     if (local) {
       localTable.sort(key);
     } else {
@@ -346,7 +354,9 @@ export default function Files({ client, department, target, startUpload }: {
         recorded={() => setAuditRevision(value => value + 1)} /> : <>
       <aside className="surface file-tree">
         <header className="section-header"><h2>文件导航</h2></header>
-        <nav aria-label="文件目录">
+        <button type="button" className="button file-directory-toggle" aria-expanded={directoryOpen} aria-controls="file-directory"
+          onClick={() => setDirectoryOpen(value => !value)}><FolderOpen size={16} />选择目录<ChevronDown size={14} /></button>
+        <nav id="file-directory" aria-label="文件目录" hidden={compact && !directoryOpen}>
           {views.map(({ id, text, Icon }) => <div className="file-nav-group" key={id}>
             <button className="file-nav-root" aria-current={view === id ? 'page' : undefined}
               aria-expanded={id === 'department' ? departmentExpanded : undefined}
@@ -406,7 +416,7 @@ export default function Files({ client, department, target, startUpload }: {
             </FilePopover>
           </div>
           <div className="file-toolbar-group file-toolbar-search">
-            <SearchInput label="按文件名搜索" value={filter} onChange={value => { setFilter(value); setChecked([]); changePage(1); }}
+            <SearchInput label="按文件名搜索" value={filter} onChange={value => { setFilter(value); setFocused(''); setChecked([]); changePage(1); }}
               placeholder="在当前目录搜索" />
             <button type="button" className="button" onClick={() => setSearchOpen(true)}><Search size={16} />跨目录搜索</button>
             <FilePopover label={typeFilter ? '筛选，当前类型 ' + typeLabels[typeFilter] : '筛选'}
@@ -415,7 +425,7 @@ export default function Files({ client, department, target, startUpload }: {
                 <span className="file-popover-note">文件类型</span>
                 {(['', ...Object.keys(typeLabels)] as (FileType | '')[]).map(type =>
                   <button key={type} className="button" aria-pressed={typeFilter === type}
-                    onClick={() => { setTypeFilter(type); setChecked([]); changePage(1); close(); }}>{type ? typeLabels[type] : '全部类型'}</button>)}
+                    onClick={() => { setTypeFilter(type); setFocused(''); setChecked([]); changePage(1); close(); }}>{type ? typeLabels[type] : '全部类型'}</button>)}
                 <button className="button file-filter-refresh" onClick={() => { close(); refresh(''); }}><RefreshCw size={16} />刷新目录</button>
               </>}
             </FilePopover>
@@ -443,8 +453,9 @@ export default function Files({ client, department, target, startUpload }: {
               <SortHeading order={table.order('modifiedAt')} onClick={() => sortBy('modifiedAt')}>修改时间</SortHeading>
               <th scope="col">操作</th>
             </tr></thead>
-            <tbody>{table.rows.map(row => <tr key={row.id} className={row.id === selected ? 'selected-row' : undefined}>
-              <td>{checkbox(row)}</td><td>{entryLink(row)}</td><td>{entryType(row)}</td>
+            <tbody>{table.rows.map(row => <tr key={row.id} className={row.id === (selected ?? focused) ? 'selected-row' : undefined}>
+              <td>{checkbox(row)}</td><td>{entryLink(row)}</td><td>{entryType(row)}
+                {view === 'received' && row.kind === 'file' && <span className="pill blue file-access-tag">{row.canDownload ? '可下载' : '禁止下载'}</span>}</td>
               <td>{row.kind === 'folder' ? '—' : fileSize(row.size)}</td>
               <td><span className="file-actor" title={row.modifiedBy}>{row.modifiedBy || '—'}</span></td>
               <td>{listTime.format(new Date(row.modifiedAt))}</td><td>{rowActions(row)}</td>
@@ -454,10 +465,12 @@ export default function Files({ client, department, target, startUpload }: {
             <label className="file-card-select"><input type="checkbox" checked={allOnPage}
               onChange={event => updateChecked(table.rows, event.target.checked)} />全选当前页</label>
             <ul className="file-cards" aria-label="文件列表">
-              {table.rows.map(row => <li key={row.id} className={row.id === selected ? 'selected-row' : undefined}>
+              {table.rows.map(row => <li key={row.id} className={row.id === (selected ?? focused) ? 'selected-row' : undefined}>
                 <div className="file-card-tools">{checkbox(row)}{rowActions(row)}</div>
                 {entryLink(row)}
                 <small>{entryType(row)}{row.kind === 'file' && ' · ' + fileSize(row.size)}</small>
+                <small><time dateTime={row.modifiedAt}>{listTime.format(new Date(row.modifiedAt))}</time></small>
+                {view === 'received' && row.kind === 'file' && <small>{row.canDownload ? '可下载' : '禁止下载'}</small>}
               </li>)}
             </ul>
           </>}
@@ -481,11 +494,21 @@ export default function Files({ client, department, target, startUpload }: {
         pdfVersion={pdfVersion} previewing={!!pdf} drawer={!wideDetails && !pdf} actions={!pdf && single && actions([single])} reload={refresh} refreshDocument={refreshDocument} download={row => void download([row])} />}
     </div>
     {searchOpen && <FileSearch client={client} contentSearch={fileConfig?.contentSearch ?? false}
-      close={() => setSearchOpen(false)} open={match => { setSearchOpen(false); setPDF(undefined); setTab('details'); setSMBSelected(undefined); setSelected(match.id); }} />}
+      close={() => setSearchOpen(false)} open={match => { setSearchOpen(false); setPDF(undefined); setTab('details'); setSMBSelected(undefined); setSelected(match.id); }}
+      locate={match => {
+        if (!match.locationIds) return;
+        setSearchOpen(false);
+        navigate(match.space, match.locationIds.map((id, index) => ({ id, name:match.location[index] })));
+        setFocused(match.id);
+      }} />}
     {office && <Suspense fallback={null}><OfficePreview client={client} id={office.id} name={office.name} close={() => setOffice(undefined)} /></Suspense>}
-    {modal === 'upload' && <CreateDialog kind="file" uploadLimit={view === 'smb' ? inlineFileLimit : fileConfig?.uploadLimit ?? inlineFileLimit} client={client} view={view} parent={parent} close={() => setModal(null)}
-      done={() => { setModal(null); setFilter(''); changePage(1); refresh('文件已上传。'); }} />}
-    {modal === 'folder' && <CreateDialog kind="folder" client={client} view={view} parent={parent} close={() => setModal(null)}
+    {modal === 'upload' && <FileUpload limit={view === 'smb' ? inlineFileLimit : fileConfig?.uploadLimit ?? inlineFileLimit}
+      inlineLimit={inlineFileLimit} client={client} view={view === 'department' || view === 'smb' ? view : 'personal'} parent={parent}
+      close={() => setModal(null)} uploaded={(count, closeDialog) => {
+        if (closeDialog) setModal(null);
+        setFilter(''); changePage(1); refresh(count + ' 个文件已上传。');
+      }} />}
+    {modal === 'folder' && <CreateFolder client={client} view={view} parent={parent} close={() => setModal(null)}
       done={() => { setModal(null); setFilter(''); changePage(1); refresh('已新建文件夹。'); }} />}
     {operation && <ActionDialog action={operation.action} client={client} entries={operation.items}
       close={() => setOperation(undefined)} submit={submitAction} />}
@@ -590,7 +613,7 @@ function FileDetails({ id, client, external, department, revision, close, reload
             <button className="button primary" disabled={!entry.canDownload} onClick={() => download(entry)}><Download size={16} />下载</button>
             {pdf && <button className="button" onClick={() => previewPDF(entry, 0)}><Eye size={16} />在线预览</button>}
             {previewOffice && entry.space !== 'smb' && officeTypes.test(entry.name) && <button className="button" onClick={() => previewOffice(entry)}><Eye size={16} />在线预览</button>}
-            {entry.size <= inlineFileLimit && textTypes.test(entry.name) && <button className="button" disabled={busy} onClick={() => void previewText(entry)}>
+            {entry.canDownload && entry.size <= inlineFileLimit && textTypes.test(entry.name) && <button className="button" disabled={busy} onClick={() => void previewText(entry)}>
               <Eye size={16} />{busy ? '读取中…' : '在线预览'}</button>}
           </div>}
           {actions && <div className="detail-actions">{actions}</div>}
@@ -636,44 +659,32 @@ function FileDetails({ id, client, external, department, revision, close, reload
   </aside>;
 }
 
-function CreateDialog({ kind, client, view, parent, close, done, uploadLimit = inlineFileLimit }: {
-  kind:Entry['kind']; client:Client; view:View; parent:string; uploadLimit?:number; close:()=>void; done:()=>void;
+function CreateFolder({ client, view, parent, close, done }: {
+  client:Client; view:View; parent:string; close:()=>void; done:()=>void;
 }) {
   const [error,setError] = useState('');
   const [busy,setBusy] = useState(false);
+
   async function submit(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form=new FormData(event.currentTarget);
-    setBusy(true);setError('');
+    const name = String(new FormData(event.currentTarget).get('name') ?? '').trim();
+    setBusy(true); setError('');
     try {
-      if (kind === 'folder') {
-        const name=String(form.get('name') ?? '').trim();
-        if (view === 'smb') await client.json('/file-center/smb' + query({path:parent,name,kind}),{method:'POST'});
-        else await client.json('/file-center/folders',postJSON({name,view,parent}));
-      } else {
-        const file=form.get('file');
-        if (!(file instanceof File) || !file.size || file.size > uploadLimit) throw new Error('请选择不超过 ' + (uploadLimit / (1024 * 1024)) + ' MB 的非空文件。');
-        const endpoint=view === 'smb' ? '/file-center/smb' + query({path:parent,name:file.name,kind})
-          : '/file-center/upload' + query({view,parent,name:file.name});
-        if (view !== 'smb' && file.size > inlineFileLimit) {
-          await client.json('/file-center/upload-check' + query({view,parent,name:file.name}), { method:'POST' });
-        }
-        await client.json(endpoint,{method:'POST',body:file});
-      }
+      if (view === 'smb') await client.json('/file-center/smb' + query({path:parent,name,kind:'folder'}),{method:'POST'});
+      else await client.json('/file-center/folders',postJSON({name,view,parent}));
       done();
-    } catch (cause) {setError(errorText(cause));}
-    finally {setBusy(false);}
+    } catch (cause) { setError(errorText(cause)); }
+    finally { setBusy(false); }
   }
 
-  return <Modal title={kind === 'folder' ? '新建文件夹' : view === 'department' ? '上传部门文件' : '上传文件'}
-    close={() => {if (!busy) close();}}>
+  return <Modal title="新建文件夹" close={close} closeDisabled={busy}>
     <form className="modal-form" onSubmit={submit}>
-      {kind === 'folder' ? <label className="field">文件夹名称<input name="name" maxLength={180} required disabled={busy} /></label>
-        : <><label className="field">选择文件<input type="file" name="file" disabled={busy} required /></label>
-          <p className="muted">单个文件最多 {uploadLimit / (1024 * 1024)} MB。</p></>}
+      <label className="field">文件夹名称<input name="name" maxLength={180} required disabled={busy} /></label>
       {error && <Notice>{error}</Notice>}
-      <div className="detail-actions"><button className="button" type="button" onClick={close} disabled={busy}>取消</button>
-        <button className="button primary" disabled={busy}>{kind === 'folder' ? '新建' : '上传'}</button></div>
+      <div className="detail-actions">
+        <button className="button" type="button" onClick={close} disabled={busy}>取消</button>
+        <button className="button primary" disabled={busy}>新建</button>
+      </div>
     </form>
   </Modal>;
 }

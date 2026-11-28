@@ -1,7 +1,11 @@
 import { useEffect } from 'react';
 
+export type LiveStatus = 'connecting' | 'live' | 'polling';
+
 export function useVisiblePolling(load: (signal: AbortSignal) => Promise<void>, interval: number,
-  { enabled = true, refresh = 0, eventURL }: { enabled?: boolean; refresh?: number; eventURL?: string } = {},
+  { enabled = true, refresh = 0, eventURL, onLiveStatus }: {
+    enabled?: boolean; refresh?: number; eventURL?: string; onLiveStatus?: (status: LiveStatus) => void;
+  } = {},
 ) {
   useEffect(() => {
     if (!enabled) return;
@@ -50,9 +54,11 @@ export function useVisiblePolling(load: (signal: AbortSignal) => Promise<void>, 
         return;
       }
       if (eventURL && !events) {
+        onLiveStatus?.('connecting');
         events = new EventSource(eventURL);
-        events.addEventListener('ready', update);
+        events.addEventListener('ready', () => { onLiveStatus?.('live'); update(); });
         events.addEventListener('update', update);
+        events.addEventListener('error', () => { onLiveStatus?.('polling'); update(); });
       }
       void poll();
     }
@@ -63,5 +69,5 @@ export function useVisiblePolling(load: (signal: AbortSignal) => Promise<void>, 
       document.removeEventListener('visibilitychange', syncVisibility);
       stop();
     };
-  }, [load, interval, enabled, refresh, eventURL]);
+  }, [load, interval, enabled, refresh, eventURL, onLiveStatus]);
 }

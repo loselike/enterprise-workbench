@@ -141,6 +141,7 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 		r.Post("/api/file-center/{id}/office", authDepartment(s.openOfficeDocument))
 	}
 	r.Post("/api/file-center/upload", authDepartment(s.fileCenterUpload))
+	r.Get("/api/file-center/upload-receipt", authDepartment(s.fileCenterUploadReceipt))
 	r.Post("/api/file-center/upload-check", authDepartment(s.fileCenterUploadCheck))
 	r.Post("/api/file-center/folders", authDepartment(s.fileCenterFolder))
 	r.Post("/api/file-center/download", authDepartment(s.bulkFileContent))

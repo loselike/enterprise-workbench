@@ -20,6 +20,8 @@ type fileMatch struct {
 	Kind        string   `json:"kind"`
 	Space       string   `json:"space"`
 	Location    []string `json:"location"`
+	LocationIDs []string `json:"locationIds"`
+	CanLocate   bool     `json:"canLocate"`
 	MatchedName bool     `json:"matchedName"`
 }
 
@@ -46,7 +48,7 @@ func (s service) fileCenterSearch(w http.ResponseWriter, req *http.Request, user
 		SELECT x.file_id, false FROM pilot_file_search_text x JOIN pilot_file f ON f.id=x.file_id AND f.version_no=x.version_no
 		WHERE $5 AND f.department=$1 AND f.deleted_at IS NULL AND x.body IS NOT NULL AND lower(x.body) LIKE lower($3) ESCAPE '!'
 	), visible AS (
-		SELECT f.id,f.name,f.kind,f.space,f.parent_id,f.modified_at,bool_or(m.by_name) AS by_name
+		SELECT f.id,f.name,f.kind,f.space,f.parent_id,f.uploaded_by,f.modified_at,bool_or(m.by_name) AS by_name
 		FROM matches m JOIN pilot_file f ON f.id=m.id
 		CROSS JOIN LATERAL pilot_file_access(f.id,$1,$2) access
 		WHERE access.level<>'deny'
@@ -61,7 +63,11 @@ func (s service) fileCenterSearch(w http.ResponseWriter, req *http.Request, user
 		CROSS JOIN LATERAL pilot_file_access(f.id,$1,$2) access WHERE access.level<>'deny'
 	)
 	SELECT v.id::text,v.name,v.kind,v.space,
-		ARRAY(SELECT a.name FROM ancestors a WHERE a.item_id=v.id ORDER BY a.depth DESC), v.by_name
+		ARRAY(SELECT a.name FROM ancestors a WHERE a.item_id=v.id ORDER BY a.depth DESC),
+		ARRAY(SELECT a.id::text FROM ancestors a WHERE a.item_id=v.id ORDER BY a.depth DESC),
+		CASE WHEN v.parent_id IS NULL THEN v.space='department' OR v.uploaded_by=$2
+		     ELSE EXISTS(SELECT 1 FROM ancestors a WHERE a.item_id=v.id AND a.parent_id IS NULL)
+		END, v.by_name
 	FROM visible v ORDER BY v.by_name DESC,v.modified_at DESC,v.id`,
 		user.Department, user.Name, pattern, limit, s.filesConfig.tika != "")
 	if err != nil {

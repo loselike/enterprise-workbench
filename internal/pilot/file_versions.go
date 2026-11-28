@@ -136,6 +136,9 @@ func (s service) setPDFVersion(w http.ResponseWriter, req *http.Request, user ca
 		if err != nil {
 			return err
 		}
+		if err := s.checkDepartmentFileQuota(ctx, tx, user.Department, content.byteSize()); err != nil {
+			return err
+		}
 		if err := queries.ArchiveCurrentPDF(ctx, fileID); err != nil {
 			return err
 		}

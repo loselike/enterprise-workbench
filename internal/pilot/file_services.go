@@ -17,14 +17,17 @@ type FileServiceSettings struct {
 	S3Endpoint, S3Bucket, S3AccessKey, S3SecretKey string
 	OfficeURL, OfficeSourceURL, OfficeSecret       string
 	TikaURL, MountedDirectory                      string
+	DepartmentFileQuota, DepartmentChatQuota       string
 }
 
 type FileServices struct {
-	bucket  *objectstore.Bucket
-	mounted *objectstore.Mounted
-	office  *officeSettings
-	tika    string
-	slots   chan struct{}
+	bucket              *objectstore.Bucket
+	mounted             *objectstore.Mounted
+	office              *officeSettings
+	tika                string
+	slots               chan struct{}
+	departmentFileBytes int64
+	departmentChatBytes int64
 }
 
 func serviceURL(raw string, browser bool) (*url.URL, error) {
@@ -41,6 +44,14 @@ func serviceURL(raw string, browser bool) (*url.URL, error) {
 }
 
 func NewFileServices(settings FileServiceSettings) (FileServices, error) {
+	fileQuota, err := quotaSetting(settings.DepartmentFileQuota, "WB_DEPARTMENT_FILE_QUOTA_BYTES", defaultDepartmentFileBytes)
+	if err != nil {
+		return FileServices{}, err
+	}
+	chatQuota, err := quotaSetting(settings.DepartmentChatQuota, "WB_DEPARTMENT_CHAT_QUOTA_BYTES", defaultDepartmentChatBytes)
+	if err != nil {
+		return FileServices{}, err
+	}
 	bucket, err := objectstore.New(settings.S3Endpoint, settings.S3Bucket, settings.S3AccessKey, settings.S3SecretKey)
 	if err != nil {
 		return FileServices{}, err
@@ -49,7 +60,8 @@ func NewFileServices(settings FileServiceSettings) (FileServices, error) {
 	if err != nil {
 		return FileServices{}, err
 	}
-	config := FileServices{bucket: bucket, mounted: mounted, slots: make(chan struct{}, 3)}
+	config := FileServices{bucket: bucket, mounted: mounted, slots: make(chan struct{}, 3),
+		departmentFileBytes: fileQuota, departmentChatBytes: chatQuota}
 	if settings.TikaURL != "" {
 		root, err := serviceURL(settings.TikaURL, false)
 		if err != nil {

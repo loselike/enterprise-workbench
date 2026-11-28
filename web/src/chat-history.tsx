@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Archive, ChevronRight, Clapperboard, File, FileText, Image, MessageCircle, Presentation, Sheet } from 'lucide-react';
+import { Archive, ChevronRight, Clapperboard, File, FileText, Image, MessageCircle, Presentation, Sheet, SlidersHorizontal } from 'lucide-react';
 import { type Client, displayTime, errorText } from './api';
 import { Empty, Notice, SearchInput } from './ui';
 
@@ -37,6 +37,10 @@ export function ChatHistory({ client, path, identity, view, focusSearch, activeI
 }) {
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState('');
+  const [advanced, setAdvanced] = useState(false);
+  const [sender, setSender] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [results, setResults] = useState<Results | null>(null);
   const [failure, setFailure] = useState<{ filter: string; message: string }>();
   const [loadingMore, setLoadingMore] = useState(false);
@@ -46,15 +50,21 @@ export function ChatHistory({ client, path, identity, view, focusSearch, activeI
   const keyword = query.trim();
   const params = new URLSearchParams({ view: files ? 'files' : 'messages', q: keyword });
   if (files && kind) params.set('type', kind);
+  if (sender.trim()) params.set('sender', sender.trim());
+  if (from) params.set('from', from);
+  if (to) params.set('to', to);
+  const filtered = Boolean(sender.trim() || from || to);
+  const invalidDates = Boolean(from && to && from > to);
   const filter = path + '/history?' + params.toString();
   const visible = results?.filter === filter ? results : null;
-  const error = failure?.filter === filter ? failure.message : '';
+  const error = invalidDates ? '开始日期不得晚于结束日期' : failure?.filter === filter ? failure.message : '';
 
   useEffect(() => {
     const request = new AbortController();
     controller.current = request;
     setLoadingMore(false);
     setFailure(undefined);
+    if (invalidDates) return;
     const timer = window.setTimeout(async () => {
       try {
         const page = await client.json<HistoryPage>(filter, { signal: request.signal });
@@ -62,9 +72,9 @@ export function ChatHistory({ client, path, identity, view, focusSearch, activeI
       } catch (cause) {
         if (!request.signal.aborted) setFailure({ filter, message: errorText(cause) });
       }
-    }, keyword ? 220 : 0);
+    }, keyword || sender ? 220 : 0);
     return () => { window.clearTimeout(timer); request.abort(); };
-  }, [client, filter, keyword, retry]);
+  }, [client, filter, keyword, sender, invalidDates, retry]);
 
   async function loadMore() {
     const request = controller.current;
@@ -89,11 +99,20 @@ export function ChatHistory({ client, path, identity, view, focusSearch, activeI
         <option value="">全部类型</option>
         {Object.entries(fileTypes).map(([key, type]) => <option key={key} value={key}>{type.label}</option>)}
       </select>}
+      <button type="button" className="button" aria-expanded={advanced} onClick={() => setAdvanced(value => !value)}>
+        <SlidersHorizontal size={15} />{filtered ? '筛选已启用' : '按人或日期筛选'}
+      </button>
+      {advanced && <div className="chat-history-advanced">
+        <label className="field">发送人<input value={sender} maxLength={120} onChange={event => setSender(event.target.value)} /></label>
+        <label className="field">起始日期<input type="date" value={from} onChange={event => setFrom(event.target.value)} /></label>
+        <label className="field">结束日期<input type="date" value={to} onChange={event => setTo(event.target.value)} /></label>
+        {filtered && <button className="text-button" type="button" onClick={() => { setSender(''); setFrom(''); setTo(''); }}>清除筛选</button>}
+      </div>}
     </div>
     {jumpError && <Notice>{jumpError}</Notice>}
-    {error && <Notice>{error} {!visible && <button className="text-button" onClick={() => setRetry(value => value + 1)}>重试</button>}</Notice>}
+    {error && <Notice>{error} {!visible && !invalidDates && <button className="text-button" onClick={() => setRetry(value => value + 1)}>重试</button>}</Notice>}
     {!visible && !error && <Empty loading>{files ? '正在读取文件…' : '正在读取聊天记录…'}</Empty>}
-    {visible?.rows.length === 0 && <Empty>{keyword || kind ? (files ? '没有匹配的文件' : '没有匹配的消息') : (files ? '暂无共享文件' : '暂无聊天记录')}</Empty>}
+    {visible?.rows.length === 0 && <Empty>{keyword || kind || filtered ? (files ? '没有匹配的文件' : '没有匹配的消息') : (files ? '暂无共享文件' : '暂无聊天记录')}</Empty>}
     {visible && <ul className="chat-records chat-history-results">{visible.rows.map(item => {
       const file = item.fileKind ? fileTypes[item.fileKind] : undefined;
       const Icon = file && (files || !item.snippet) ? file.icon : MessageCircle;

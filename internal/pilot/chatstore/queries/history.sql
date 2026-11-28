@@ -30,6 +30,9 @@ WHERE m.department = sqlc.arg(scope)::text
   AND (sqlc.arg(before_id)::bigint = 0 OR m.id < sqlc.arg(before_id)::bigint)
   AND (NOT sqlc.arg(files_only)::boolean OR a.message_id IS NOT NULL)
   AND (sqlc.arg(file_kind)::text = '' OR category.kind = sqlc.arg(file_kind)::text)
+  AND (sqlc.arg(sender_filter)::text = '' OR strpos(lower(m.sender), lower(sqlc.arg(sender_filter)::text)) > 0)
+  AND (sqlc.narg(sent_from)::timestamptz IS NULL OR m.created_at >= sqlc.narg(sent_from))
+  AND (sqlc.narg(sent_until)::timestamptz IS NULL OR m.created_at < sqlc.narg(sent_until))
   AND (sqlc.arg(keyword)::text = ''
        OR strpos(lower(m.sender), lower(sqlc.arg(keyword)::text)) > 0
        OR strpos(lower(coalesce(a.name, '')), lower(sqlc.arg(keyword)::text)) > 0

@@ -103,6 +103,7 @@ func main() {
 		S3AccessKey: os.Getenv("WB_FILE_S3_ACCESS_KEY"), S3SecretKey: os.Getenv("WB_FILE_S3_SECRET_KEY"),
 		OfficeURL: os.Getenv("WB_FILE_OFFICE_URL"), OfficeSourceURL: os.Getenv("WB_FILE_OFFICE_SOURCE_URL"),
 		OfficeSecret: os.Getenv("WB_FILE_OFFICE_SECRET"), TikaURL: os.Getenv("WB_FILE_TIKA_URL"), MountedDirectory: os.Getenv("WB_FILE_MOUNT_DIRECTORY"),
+		DepartmentFileQuota: os.Getenv("WB_DEPARTMENT_FILE_QUOTA_BYTES"), DepartmentChatQuota: os.Getenv("WB_DEPARTMENT_CHAT_QUOTA_BYTES"),
 	})
 	if err != nil {
 		log.Fatal(err)
