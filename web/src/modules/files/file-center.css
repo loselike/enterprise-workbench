@@ -308,9 +308,12 @@
 }
 .office-first-page {
   z-index: 1; overflow: auto; max-height: min(760px, calc(100dvh - 100px));
-  padding: 12px; background: var(--surface);
+  padding: 12px; background: var(--canvas);
 }
-.office-first-page img { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; margin: auto; }
+.office-first-page img {
+  display: block; width: auto; height: auto; max-width: 100%; margin: auto;
+  box-shadow: var(--shadow);
+}
 .office-preview > .office-loading-with-page { align-self: end; margin-bottom: 12px; border-radius: var(--radius); }
 .office-loading-with-page .empty-state { min-height: auto; padding: 8px 16px; }
 .office-preview-frame { min-width: 0; min-height: 0; }
