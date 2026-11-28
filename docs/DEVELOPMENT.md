@@ -60,6 +60,10 @@ PDF 版本数据访问定义位于 `internal/files/store/queries`，修改 SQL �
 - 经授权部署时记录源码提交、版本标签、部署包 SHA-256 和目标环境。发布后分别核验健康和业务流程，以部署记录定位可回退的版本。
 - 仓库保存源码、迁移、部署配置模板和合成测试数据。凭证、业务原始文件、采集资料和测试产物留在各自的存储位置。
 
+## ONLYOFFICE 静态资源
+
+`deploy/onlyoffice.caddy` 支持按版本交付预压缩的 SDK、字体引擎和常用字体。使用 Python 3 和 Brotli 命令行工具运行 `deploy/prepare-office-assets.py <文档服务容器名> <资源版本段> <新目录>`。版本段取自该实例 `/web-apps/apps/documenteditor/main/index.html` 返回的重定向地址。将输出目录设为 `WB_FILE_OFFICE_ASSETS_DIRECTORY`，通过 `compose.office-assets.yaml` 把资源以只读方式挂载到文档代理。更新文档服务或字体后，在同一次发布中重新生成资源。
+
 ## 首页、月度业绩导入与监控
 
 - 首页「我的待办」按当前登录工号和部门读取本人当前归属案件。正式模式下，`WB_ANNOUNCEMENT_PUBLISHER_CODE` 指定具有系统管理员角色的公司公告发布人。已读状态按工号记录。
