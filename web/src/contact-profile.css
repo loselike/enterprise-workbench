@@ -1,0 +1,14 @@
+.contact-facts { display: grid; gap: 9px; padding-block: 8px; border-block: 1px solid var(--line); font-size: var(--text-compact); }
+.contact-facts > div { display: flex; justify-content: space-between; gap: 8px; }
+.contact-facts dt { color: var(--quiet); }
+
+.contact-profile { padding: 13px 15px 16px; }
+.contact-profile .directory-person-header { gap: 11px; }
+.contact-profile .directory-person-header .avatar { width: 54px; height: 54px; }
+.contact-profile .directory-person-header h3 { margin-bottom: 3px; }
+.contact-profile .contact-facts > div { align-items: center; min-height: 30px; }
+.contact-profile .contact-facts dt { display: flex; align-items: center; gap: 8px; }
+.contact-profile .contact-facts dt svg { color: #355687; }
+.contact-profile > .button { min-height: 38px; }
+.contact-profile > .button.primary:enabled { color: var(--primary-hover); background: #e2edff; border-color: #dce8fc; }
+.contact-profile > .button.primary:hover:enabled { background: #d7e6ff; }

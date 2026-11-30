@@ -2,11 +2,26 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ChevronLeft, ChevronRight, MessageSquare, UsersRound, ZoomIn, ZoomOut } from 'lucide-react';
 import { type Client, errorText, postJSON } from './api';
 import { departmentName, useDirectory } from './directory-data';
+import { ContactProfile } from './contact-profile';
 import { Empty, Modal, Notice, SearchInput, collator } from './ui';
 
 export type Candidate = { code: string; name: string; department: string; job: string };
 export const matchesPerson = (keyword: string, ...parts: string[]) =>
   keyword.trim().toLowerCase().split(/\s+/).every(term => parts.some(part => part.toLowerCase().includes(term)));
+
+export function ChatContactProfile({ client, sender, close, open }: {
+  client: Client; sender: string; close: () => void; open: (key: string) => void;
+}) {
+  const { data, error, reload } = useDirectory(client);
+  const employee = data?.people.find(person => person.name === sender);
+  return <Modal title="联系人资料" close={close} id="chat-contact-profile">
+    {error ? <div className="pane-inset">
+      <Notice>{error}</Notice>
+      <button type="button" className="text-button" onClick={reload}>重试</button>
+    </div> : employee ? <ContactProfile employee={employee} onChat={open} startPrivate />
+      : data ? <Empty>通讯录中暂无可查看的资料</Empty> : <Empty loading>正在读取联系人资料…</Empty>}
+  </Modal>;
+}
 
 export function StartPrivateChat({ client, close, open }: {
   client: Client; close: () => void; open: (thread: string) => void;

@@ -4,7 +4,7 @@ import { ArrowDown, ArrowLeft, AtSign, Bell, BellOff, Check, CheckCheck, Chevron
   Reply, Search, Send, Smile, SquareCheck, SquarePen, Star, UsersRound, X } from 'lucide-react';
 import { type Client, errorText, postJSON } from './api';
 import { departmentName, type ChatAccess } from './directory-data';
-import { ChatAttachmentPreview, CreateChatGroup, StartPrivateChat } from './chat-dialogs';
+import { ChatAttachmentPreview, ChatContactProfile, CreateChatGroup, StartPrivateChat } from './chat-dialogs';
 import { ChatHistory, chatFileSize } from './chat-history';
 import { ChatGroupDetails } from './chat-group-details';
 import { Empty, Notice, SearchInput, Tabs } from './ui';
@@ -223,7 +223,7 @@ export default function Messaging({ client, identity, department, target, initia
       refresh={reloadThreads} favorite={favorites.includes(active.key)} toggleFavorite={() => toggleFavorite(active.key)}
       muted={muted.includes(active.key)} toggleMuted={() => toggleMuted(active.key)}
       mobileConversation={mobileConversation} backToThreads={() => { setShowDetails(false); setMobileConversation(false); }}
-      groups={groups} openThread={openThread} access={access} /> : <div className="chat-content">
+      groups={groups} openThread={openThread} openPrivateChat={selectNewThread} access={access} /> : <div className="chat-content">
       <Empty loading={!threads && !error}>{!threads && !error ? '正在读取会话…' : '请从左侧选择会话'}</Empty>
     </div>}
     {newConversation === 'private' && <StartPrivateChat client={client} close={() => setNewConversation(undefined)} open={selectNewThread} />}
@@ -240,14 +240,16 @@ function ThreadIcon({ thread, size = 18 }: { thread: Thread; size?: number }) {
 }
 
 function Conversation({ client, thread, identity, department, target, showDetails, setDetails, refresh,
-  favorite, toggleFavorite, muted, toggleMuted, mobileConversation, backToThreads, groups, openThread, access }: {
+  favorite, toggleFavorite, muted, toggleMuted, mobileConversation, backToThreads, groups, openThread, openPrivateChat, access }: {
   client: Client; thread: Thread; identity: string; department: string; target?: string;
   showDetails: boolean; setDetails: (visible: boolean) => void; refresh: () => void;
   favorite: boolean; toggleFavorite: () => void; groups: Thread[]; openThread: (key: string) => void;
+  openPrivateChat: (key: string) => void;
   muted: boolean; toggleMuted: () => void; mobileConversation: boolean; backToThreads: () => void;
   access?: ChatAccess;
 }) {
   const [page, setPage] = useState<ChatPage | null>(null);
+  const [profileSender, setProfileSender] = useState<string>();
   const [older, setOlder] = useState<ChatMessage[]>([]);
   const [reply, setReply] = useState<ChatMessage>();
   const [detailTab, setDetailTab] = useState<DetailTab>('info');
@@ -277,6 +279,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
   const outgoing = thread.kind !== 'system' && !thread.rosterOnly;
   const readPeerCount = thread.members.filter(member => member.name !== identity).length;
   const contact = thread.contact;
+  const showSenderProfiles = thread.kind === 'group' && !thread.rosterOnly;
   const peerDepartment = contact ? departmentName(contact.department) : department;
   const subtitle = thread.kind === 'system' ? '来自工作台 · 只读'
     : thread.kind === 'group' ? (thread.key === 'department' ? department : '群聊') + ' · ' + thread.members.length + ' 位成员'
@@ -508,6 +511,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
             Date.parse(row.createdAt) - Date.parse(previous.createdAt) <= 5 * 60 * 1000);
           return <MessageRow key={row.id} client={client} path={path} row={row} own={row.sender === identity}
             access={access} grouped={grouped}
+            onProfile={showSenderProfiles && row.sender !== '工作台' ? () => setProfileSender(row.sender) : undefined}
             date={sameDay ? undefined : dateLabel(row.createdAt)} selected={selected === String(row.id)} peers={readPeerCount}
             onReply={outgoing && thread.canReply && row.sender !== identity ? () => setReply(row) : undefined} />;
         })}
@@ -524,6 +528,8 @@ function Conversation({ client, thread, identity, department, target, showDetail
           refresh();
         }} /> : <div className="chat-readonly"><Bell size={15} />{thread.kind === 'system' ? '系统通知为只读' : thread.rosterOnly ? '已启用的群成员可从自己的会话列表发消息' : '当前通信规则禁止发送和回复'}</div>}
     </div>
+    {profileSender && <ChatContactProfile client={client} sender={profileSender} close={() => setProfileSender(undefined)}
+      open={openPrivateChat} />}
     {showDetails && <aside id="conversation-details" className="chat-info" aria-label="会话详情">
       <header className="section-header"><Tabs items={thread.rosterOnly ? details.slice(0, 1) : details} value={detailTab} onChange={setDetailTab}
         label="会话详情视图" /><button className="icon-button push-end" aria-label="关闭会话信息" title="收起会话信息" onClick={closeDetails}><X size={16} /></button></header>
@@ -572,9 +578,9 @@ function inlineMentions(body: string, names: string[]) {
   return { content, badges: unique.filter(name => !found.has(name)) };
 }
 
-function MessageRow({ row, own, date, client, path, selected, peers, onReply, access, grouped }: {
+function MessageRow({ row, own, date, client, path, selected, peers, onReply, onProfile, access, grouped }: {
   row: ChatMessage; own: boolean; date?: string; client: Client; path: string; selected: boolean; peers: number;
-  onReply?: () => void; access?: ChatAccess; grouped: boolean;
+  onReply?: () => void; onProfile?: () => void; access?: ChatAccess; grouped: boolean;
 }) {
   const [preview, setPreview] = useState(false);
   const [error, setError] = useState('');
@@ -589,7 +595,10 @@ function MessageRow({ row, own, date, client, path, selected, peers, onReply, ac
   return <li id={'message-' + row.id} className={classes} tabIndex={-1}>
     {date && <div className="chat-date"><span>{date}</span></div>}
     <div className={'chat-message' + (own ? ' own' : '')}>
-      {!grouped && !own && <span className="avatar message-avatar" aria-hidden="true">{Array.from(row.sender)[0]}</span>}
+      {!grouped && !own && (onProfile ? <button type="button" className="avatar message-avatar" aria-haspopup="dialog"
+        aria-label={'查看' + row.sender + '的资料'} title={'查看' + row.sender + '的资料'} onClick={onProfile}>
+        {Array.from(row.sender)[0]}
+      </button> : <span className="avatar message-avatar" aria-hidden="true">{Array.from(row.sender)[0]}</span>)}
       <div className="message-body">
         <div className={grouped && !own ? 'sr-only' : 'message-meta'}>
           <strong className={own ? 'sr-only' : undefined}>{own ? '我' : row.sender}</strong>
