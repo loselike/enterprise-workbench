@@ -934,6 +934,27 @@ if "--write" in sys.argv:
     request(center + "/upload?view=department&parent=" + folder + "&name=case-center.txt", token_a, b"duplicate", 409)
     request(center + "?view=department&parent=" + folder, token_b, expected=404)
     assert request(center + "/" + cent_file + "/content", token_a2) == b"file center"
+    file_detail = center + "/" + cent_file
+    assert request(file_detail, token_a)["file"]["canMove"]
+    assert not request(file_detail, token_a2)["file"]["canMove"]
+    targets = request(center + "?view=department&parent=" + folder + "&page=1&size=20&sort=name&direction=asc", token_a2)["items"]
+    shared_target = next(row for row in targets if row["id"] == subfolder)
+    assert shared_target["canReceive"] and not shared_target["canManage"]
+    read_only = request(center + "/folders", token_a, {
+        "view": "department", "parent": "", "name": "移动权限验收"
+    }, 201)["id"]
+    request(center + "/" + read_only + "/permissions", token_a, {
+        "inherit": False, "download": True, "print": True, "watermark": False,
+        "grants": [{"type": "person", "subject": "E002", "level": "read"}]
+    }, method="PUT")
+    assert request(center + "/" + read_only, token_a)["file"]["canReceive"]
+    assert not request(center + "/" + read_only, token_a2)["file"]["canReceive"]
+    peer_file = request(center + "/upload?view=department&name=move-permissions.txt", token_a2, b"move", 201)["id"]
+    assert request(center + "/" + peer_file, token_a2)["file"]["canMove"]
+    request(center + "/actions", token_a2, {"action": "move", "ids": [peer_file], "parent": read_only}, 403)
+    assert request(center + "/" + peer_file, token_a2)["file"]["parent"] == ""
+    print("通过：文件移动来源与目标权限匹配，共享目录可写及只读目标拒绝")
+
     request(center + "/" + cent_file + "/content", token_b, expected=404)
     def preview_fixture(name, data):
         return center + "/" + request(

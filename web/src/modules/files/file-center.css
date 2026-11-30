@@ -188,6 +188,19 @@
   font-weight: var(--weight-semibold);
 }
 
+.file-center .file-link[draggable=true] { cursor: grab; }
+.file-center .file-link[draggable=true]:active { cursor: grabbing; }
+.file-main tr.file-drop-target {
+  background: #dceaff;
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.file-cards li.file-drop-target {
+  background: #dceaff;
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
 .file-center .file-link span:last-child { min-width: 0; }
 
 .file-center .file-icon {
