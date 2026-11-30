@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react';
 import { ArrowLeftRight, Ban, Building2, ChevronDown, ChevronRight, Folder, MessageSquare, MoreHorizontal, MoreVertical,
-  Phone, Plus, Search, Shield, UserRound, Wifi } from 'lucide-react';
+  Plus, Search, UserRound } from 'lucide-react';
 import { type Client, errorText } from './api';
 import { departmentName, put, useDirectory, type DirectoryState, type Employee } from './directory-data';
 import { Matrix, PolicyDialog, Presets, maskLabel } from './communication-permissions';
 import { Empty, Modal, Notice, SearchInput, useWideDetail } from './ui';
 import { ChatAccessEditor } from './chat-access';
+import { ContactIdentity, ContactProfile } from './contact-profile';
 import './directory.css';
 
 export function ContactDirectory({ client, onChat, onManageContacts }: {
@@ -77,7 +78,7 @@ export default function Directory({ client, data, error, reload: refresh, permis
 
   const contactDetails = selected && permissions ? <PersonDetail key={selected.code + ':' + selected.mask + ':' + selected.policySource}
     client={client} employee={selected} editable={Boolean(canEdit && selected.code !== data.self)} manageChatAccess={Boolean(canEdit)} reload={reload} />
-    : selected ? <ContactDetail employee={selected} onChat={onChat} /> : <Empty>暂无可查看的人员</Empty>;
+    : selected ? <ContactProfile employee={selected} onChat={onChat} /> : <Empty>暂无可查看的人员</Empty>;
 
   return <>
     {(error || saved) && <div className="directory-feedback">{error ? <Notice>{error}</Notice> : <Notice tone="success">{saved}</Notice>}</div>}
@@ -259,26 +260,5 @@ function PersonDetail({ client, employee, editable, manageChatAccess, reload }: 
     </> : <p className="muted">当前账号 <Ban size={12} /></p>}
     {employee.chatAccess && <ChatAccessEditor key={JSON.stringify(employee.chatAccess)} client={client}
       code={employee.code} access={employee.chatAccess} editable={manageChatAccess} reload={reload} />}
-  </div>;
-}
-
-function ContactIdentity({ employee }: { employee: Employee }) {
-  return <div className="directory-person-header"><span className="avatar profile-avatar">{employee.name.slice(-2)}</span>
-      <div><h3>{employee.name}</h3><small>{[employee.code, departmentName(employee.department), employee.job].filter(Boolean).join(' · ')}</small></div>
-  </div>;
-}
-
-function ContactDetail({ employee, onChat }: { employee: Employee; onChat?: (key: string) => void }) {
-  return <div className="pane-inset directory-person contact-profile">
-    <ContactIdentity employee={employee} />
-    <dl className="contact-facts">
-      <div><dt><Phone size={16} aria-hidden="true" />联系方式</dt><dd>{employee.extension ? '分机 ' + employee.extension : '—'}</dd></div>
-      <div><dt><Wifi size={16} aria-hidden="true" />在线状态</dt><dd><span className={'presence-dot' + (employee.online ? ' online' : '')} />{employee.online ? '在线' : '离线'}</dd></div>
-      {employee.chatKey && <div><dt><Shield size={16} aria-hidden="true" />通信权限</dt><dd>{maskLabel(employee.mask)}</dd></div>}
-    </dl>
-    {employee.chatKey && <button className="button primary" disabled={!employee.mask} onClick={() => onChat?.(employee.chatKey)}>
-      <MessageSquare size={15} />打开会话
-    </button>}
-    {employee.chatKey && !employee.mask && <p className="muted">暂不可发起会话</p>}
   </div>;
 }

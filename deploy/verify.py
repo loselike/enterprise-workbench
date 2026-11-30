@@ -672,14 +672,58 @@ if "--write" in sys.argv:
     request("/api/chat/direct", token_b, expected=404, extra_headers=conditional)
     summary = next(row for row in request("/api/chat", token_a2) if row["key"] == "direct")
     assert summary["mentions"] > 0 and summary["unread"] > 0
+    notifications = "/api/notifications"
+    request(notifications, expected=401)
+
+    def notification_thread(token, key):
+        return next((row for row in request(notifications, token)["threads"] if row["key"] == key), None)
+
+    def notification_message(token, message_id):
+        return next((row for row in request(notifications, token)["items"]
+                     if row.get("messageId") == str(message_id)), None)
+
+    def set_notification_mode(token, thread, mode, **options):
+        return request("/api/chat/" + thread + "/notification-mode", token, {"mode": mode, **options}, method="PUT")
+
+    initial_prefs = {"banner": True, "desktop": False, "sound": False, "quietStart": "", "quietEnd": ""}
+    assert request(notifications, token_a2)["preferences"] == initial_prefs
+    custom_prefs = {**initial_prefs, "banner": False, "sound": True, "quietStart": "22:00", "quietEnd": "08:00"}
+    prefs_path = notifications + "/preferences"
+    request(prefs_path, token_a2, {**custom_prefs, "quietEnd": "22:00"}, expected=400, method="PUT")
+    request(prefs_path, token_a2, {**custom_prefs, "quietStart": "9:00"}, expected=400, method="PUT")
+    assert request(prefs_path, token_a2, custom_prefs, method="PUT") == custom_prefs
+    assert request(notifications, extra_headers=sign_in_cookie(token_a2))["preferences"] == custom_prefs
+    assert request(notifications, token_a)["preferences"] == initial_prefs
+    request(prefs_path, token_a2, initial_prefs, method="PUT")
+
+    assert notification_thread(token_a2, "direct")["mode"] == "all"
+    assert notification_thread(token_a2, "department")["mode"] == "mentions"
+    assert notification_message(token_a2, chat["id"])["category"] == "mention"
+    assert notification_message(token_a, chat["id"]) is None
+    assert notification_message(token_b, chat["id"]) is None
+    request("/api/chat/department/notification-mode", token_a, {"mode": "invalid"}, expected=400, method="PUT")
+    request("/api/chat/direct/notification-mode", token_b, {"mode": "all"}, expected=404, method="PUT")
+    set_notification_mode(token_a2, "direct", "mute")
+    assert notification_message(token_a2, chat["id"]) is None
+    muted_thread = notification_thread(token_a2, "direct")
+    assert muted_thread["mode"] == "mute" and muted_thread["unread"] >= 1 and muted_thread["mentions"] >= 1
+    assert notification_thread(token_a, "direct")["mode"] == "all"
+    set_notification_mode(token_a2, "direct", "mentions")
+    set_notification_mode(token_a2, "direct", "mute", legacy=True)
+    assert notification_thread(token_a2, "direct")["mode"] == "mentions"
+    assert notification_message(token_a2, chat["id"])["category"] == "mention"
+    set_notification_mode(token_a2, "direct", "all")
     request("/api/chat/direct/read", token_a2, {"through": chat["id"]})
+    assert notification_message(token_a2, chat["id"]) is None
     after_read = request("/api/chat/direct", token_a, extra_headers=conditional)
     assert next(row for row in after_read["rows"] if row["id"] == chat["id"])["readBy"] == 1
     request("/api/chat/system", token_a, payload, 403, form_headers)
-    def post_chat(path, token, content, expected=201, reply_to=None, request_key=None):
+    def post_chat(path, token, content, expected=201, reply_to=None, request_key=None, mention=None):
         form = f"--{boundary}\r\nContent-Disposition: form-data; name=\"body\"\r\n\r\n{content}\r\n"
         if reply_to is not None:
             form += f"--{boundary}\r\nContent-Disposition: form-data; name=\"replyTo\"\r\n\r\n{reply_to}\r\n"
+        if mention is not None:
+            form += f"--{boundary}\r\nContent-Disposition: form-data; name=\"mention\"\r\n\r\n{mention}\r\n"
         headers = form_headers if request_key is None else {**form_headers, "Idempotency-Key": request_key}
         return request(path, token, (form + f"--{boundary}--\r\n").encode(), expected, headers)
 
@@ -749,6 +793,20 @@ if "--write" in sys.argv:
     group_thread = "/api/chat/" + created_group
     assert any(row["key"] == created_group for row in request("/api/chat", token_a2))
     assert all(row["key"] != created_group for row in request("/api/chat", token_b))
+    pin_path = group_thread + "/pin"
+    request(pin_path, payload={"pinned": True}, expected=401, method="PUT")
+    request(pin_path, token_a2, {}, expected=400, method="PUT")
+    request(pin_path, token_b, {"pinned": True}, expected=404, method="PUT")
+    assert request(pin_path, token_a2, {"pinned": True}, method="PUT") == {"pinned": True}
+    pinned = next(row for row in request("/api/chat", token_a2) if row["key"] == created_group)["pinnedAt"]
+    request(pin_path, token_a2, {"pinned": True}, method="PUT")
+    assert next(row for row in request("/api/chat", extra_headers=sign_in_cookie(token_a2))
+                if row["key"] == created_group)["pinnedAt"] == pinned
+    assert "pinnedAt" not in next(row for row in request("/api/chat", token_a) if row["key"] == created_group)
+    request(pin_path, token_a2, {"pinned": False}, method="PUT")
+    assert "pinnedAt" not in next(row for row in request("/api/chat", token_a2) if row["key"] == created_group)
+    print("通过：会话置顶按账号隔离、跨会话持久化、重复提交和权限校验")
+
     request(group_thread, token_b, expected=404)
     post_chat(group_thread, token_b, "非群成员不可发言", 404)
     group_message = request(group_thread, token_a, image_form, 201, form_headers)
@@ -769,6 +827,50 @@ if "--write" in sys.argv:
     post_chat(group_thread, token_a, "已有群继续可用")
     assert any(row["action"] == "chat_attachment_preview" for row in request(operations + "?q=chat_attachment_preview", token_a)["items"])
     print("通过：聊天附件预览与原件下载分离、渲染水印、群聊权限与成员隔离")
+
+    request(policy_path, token_a, {"target": "E001", **default_access, "createGroup": True}, method="PUT")
+    notification_group_key = request(group_path, token_a, {**group, "title": "通知验收群"}, 201)["key"]
+    notification_group_path = "/api/chat/" + notification_group_key
+    request(policy_path, token_a, {"target": "E001", **default_access}, method="PUT")
+    plain_group = post_chat(notification_group_path, token_a, "群内普通消息提醒验收")
+    mention_group = post_chat(notification_group_path, token_a, "群内提及提醒验收", mention="演示员工 A2")
+    assert notification_message(token_a2, plain_group["id"]) is None
+    assert notification_message(token_a2, mention_group["id"])["category"] == "mention"
+    assert notification_thread(token_b, notification_group_key) is None
+    set_notification_mode(token_a2, notification_group_key, "all")
+    assert notification_message(token_a2, plain_group["id"])["category"] == "group"
+
+    group_announcement = notification_group_path + "/notification-announcement"
+    group_management = notification_group_path + "/group-management"
+    def current_group_announcement(token):
+        return next((row for row in request(notifications, token)["items"]
+                     if row["category"] == "group-announcement" and row["thread"] == notification_group_key), None)
+
+    request(group_management, token_a, {"announcement": "群公告通知验收"}, method="PUT")
+    first = current_group_announcement(token_a2)
+    assert first["preview"] == "群公告通知验收"
+    assert current_group_announcement(token_b) is None
+    request(group_announcement, token_b, {"revision": first["createdAt"]}, expected=404, method="PUT")
+    set_notification_mode(token_a2, notification_group_key, "mute")
+    assert current_group_announcement(token_a2) is None
+    set_notification_mode(token_a2, notification_group_key, "mentions")
+    assert current_group_announcement(token_a2)["key"] == first["key"]
+    request(group_management, token_a, {"announcement": "已更新的群公告"}, method="PUT")
+    request(group_announcement, token_a2, {"revision": first["createdAt"]}, expected=409, method="PUT")
+    revised = current_group_announcement(token_a2)
+    assert revised["key"] != first["key"] and revised["preview"] == "已更新的群公告"
+    request(group_announcement, token_a2, {"revision": revised["createdAt"]}, method="PUT")
+    assert current_group_announcement(token_a2) is None
+
+    members = group_management + "/members"
+    request(members, token_a, {"action": "remove", "members": ["E002"]})
+    request(group_management, token_a, {"announcement": "重新入群前的群公告"}, method="PUT")
+    request(members, token_a, {"action": "invite", "members": ["E002"]})
+    assert current_group_announcement(token_a2) is None
+    assert notification_message(token_a2, mention_group["id"]) is None
+    request(group_management, token_a, {"announcement": "重新入群后的群公告"}, method="PUT")
+    assert current_group_announcement(token_a2)["preview"] == "重新入群后的群公告"
+    print("通过：两账号提醒偏好持久化和隔离、私聊与群聊三档提醒、静音保留未读、群公告与重新入群可见范围")
 
     old_body = "旧消息定位验收 %_ " + "历史分案材料已归档，交接清单与审核结果已复核。 " * 8 + "完整历史命中"
     old_message = post_chat(group_thread, token_a, old_body)
@@ -908,12 +1010,18 @@ if "--write" in sys.argv:
     issued = request(announcements, token_a, sample, expected=201)
     assert request(announcements, token_b)["items"][0]["id"] == issued["id"]
     assert not request(announcements, token_a2)["items"][0]["read"]
+    company_key = "company:" + issued["id"]
+    assert any(row["key"] == company_key and row["preview"] == sample["body"]
+               for row in request(notifications, token_a2)["items"])
+    assert all(row["key"] != company_key for row in request(notifications, token_a)["items"])
     mark = announcements + "/" + issued["id"] + "/read"
     request(mark, token_a2, method="PUT", expected=204)
     request(mark, token_a2, method="PUT", expected=204)
     request(announcements + "/not-an-id/read", token_a2, method="PUT", expected=404)
     assert request(announcements, token_a2)["items"][0]["read"]
     assert not request(announcements, token_b)["items"][0]["read"]
+    assert all(row["key"] != company_key for row in request(notifications, token_a2)["items"])
+    assert any(row["key"] == company_key for row in request(notifications, token_b)["items"])
     assert request("/api/home/tasks", token_a2) == {"items": [], "hasNext": False}
     accounts = request(admin_users, token_a)["items"]
     assert any(permission["id"] == "accounts" and permission["state"] == "生效" for permission in accounts[0]["permissions"])

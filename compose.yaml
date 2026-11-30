@@ -40,6 +40,8 @@ services:
       - ./migrations/0025_chat_rules_and_send_requests.sql:/docker-entrypoint-initdb.d/27-chat-rules-and-send-requests.sql:ro
       - ./migrations/0026_upload_receipts_and_chat_quota.sql:/docker-entrypoint-initdb.d/28-upload-receipts-and-chat-quota.sql:ro
       - ./migrations/0027_file_policy_revisions_and_index_leases.sql:/docker-entrypoint-initdb.d/29-file-policy-revisions-and-index-leases.sql:ro
+      - ./migrations/0030_notification_preferences.sql:/docker-entrypoint-initdb.d/30-notification-preferences-schema.sql:ro
+      - ./migrations/0031_chat_pins.sql:/docker-entrypoint-initdb.d/31-chat-pins-schema.sql:ro
     networks: [database]
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "workbench", "-d", "workbench"]

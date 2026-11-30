@@ -4,7 +4,9 @@ import { createChatDrafts } from './chat-drafts';
 import { Bell, BriefcaseBusiness, ChartNoAxesColumnIncreasing, ChevronDown, ChevronRight, FolderOpen, House, Layers3,
   KeyRound, LogOut, MessageSquare, RefreshCw, Search, Settings } from 'lucide-react';
 import { ApiError, createClient, defaultPerformanceMonth, errorText, postJSON, type Client } from './api';
-import { WorkspaceSearch, WorkspaceUpdates } from './workspace-tools';
+import { WorkspaceSearch } from './workspace-tools';
+import { actionableUnread, NotificationBanner, NotificationCenter, NotificationSettings, notificationDestination,
+  useWorkbenchNotifications, type NotificationItem } from './notifications';
 import { Empty, Notice } from './ui';
 import { PasswordChange } from './password-change';
 import { workspaceHref, workspaceLocation, type AppDestination } from './workspace-location';
@@ -39,30 +41,6 @@ export function departmentName(department: string) {
   return department;
 }
 
-function DepartmentNotifications({ client, showCount, open, onOpen }: {
-  client: Client; showCount: boolean; open: boolean; onOpen: () => void;
-}) {
-  const [count, setCount] = useState(0);
-  useEffect(() => {
-    if (!showCount || open) return;
-    const controller = new AbortController();
-    client.json<{ key: string; unread: number }[]>('/chat', { signal: controller.signal })
-      .then(rows => {
-        if (!controller.signal.aborted) setCount(rows.find(row => row.key === 'department')?.unread ?? 0);
-      })
-      .catch(() => { if (!controller.signal.aborted) setCount(0); });
-    return () => controller.abort();
-  }, [client, showCount, open]);
-  return <button type="button" className="icon-button department-notifications" aria-label="部门消息通知" title="部门消息通知"
-    aria-describedby={showCount && count > 0 ? 'department-notification-count' : undefined} onClick={onOpen}>
-    <Bell size={19} aria-hidden="true" />
-    {showCount && count > 0 && <>
-      <span className="notification-count" aria-hidden="true">{count > 99 ? '99+' : count}</span>
-      <span id="department-notification-count" className="sr-only">{count} 条未读部门消息</span>
-    </>}
-  </button>;
-}
-
 function App() {
   const [session, setSession] = useState<Session | null>();
   const [restoreAttempt, setRestoreAttempt] = useState(0);
@@ -75,7 +53,30 @@ function App() {
 
   const searchButton = useRef<HTMLButtonElement>(null);
   const [homeMonth, setHomeMonth] = useState(defaultPerformanceMonth);
-  const [dialog, setDialog] = useState<'search' | 'updates' | 'password' | null>(null);
+  const [dialog, setDialog] = useState<'search' | 'updates' | 'notification-settings' | 'password' | null>(null);
+  const [notificationItem, setNotificationItem] = useState<NotificationItem>();
+  const lastChat = useRef<{ client: Client; key: string }>(undefined);
+
+  const navigate = (next: AppDestination) => {
+    const entry = crypto.randomUUID();
+    if (session && next.module === 'messages' && next.chatThread) lastChat.current = { client: session.client, key: next.chatThread };
+    historyEntries.current.set(entry, next);
+    window.history.pushState({ workbenchEntry: entry }, '', workspaceHref(next));
+    const page = { ...next, entry };
+    setDestination(page);
+    if (next.module === 'cases') setCaseDestination(page);
+    setDialog(null);
+  };
+  const notifications = useWorkbenchNotifications(session && !session.identity.mustChangePassword ? session.client : undefined, navigate);
+  useEffect(() => {
+    if (!session) return;
+    function show(event: Event) {
+      setNotificationItem((event as CustomEvent<NotificationItem>).detail);
+      setDialog('updates');
+    }
+    window.addEventListener('workbench:open-notifications', show);
+    return () => window.removeEventListener('workbench:open-notifications', show);
+  }, [session]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -150,6 +151,7 @@ function App() {
     const page = workspaceLocation(window.location.hash);
     setDestination(page);
     setCaseDestination(page.module === 'cases' ? page : null);
+    lastChat.current = undefined;
     setHomeMonth(defaultPerformanceMonth()); setDialog(null); setSignOutError(''); setSession(next);
   }} onUnauthorized={rejected => setSession(current => current?.client === rejected ? null : current)} />;
 
@@ -182,15 +184,22 @@ function App() {
   const module = destination.module === 'admin' && !mayManage ? 'home' : destination.module;
   const title = module === 'home' ? '首页工作台' : module === 'files' ? '文件共享' : module === 'admin' ? '系统管理' : navigation.find(item => item.key === module)?.title;
   const department = departmentName(identity.department);
-  const navigate = (next: AppDestination) => {
-    const entry = crypto.randomUUID();
-    historyEntries.current.set(entry, next);
-    window.history.pushState({ workbenchEntry: entry }, '', workspaceHref(next));
-    const page = { ...next, entry };
-    setDestination(page);
-    if (next.module === 'cases') setCaseDestination(page);
-    setDialog(null);
-  };
+  const inbox = notifications.snapshot;
+  const unreadConversations = inbox?.threads.filter(thread => actionableUnread(thread, thread.mode) > 0).length ?? 0;
+  const hasSilentUnread = inbox?.threads.some(thread => thread.unread > 0 && !actionableUnread(thread, thread.mode)) ?? false;
+  function openChat() {
+    if (module === 'messages' && !destination.view) return;
+    navigate({ module: 'messages', chatThread: lastChat.current?.client === client ? lastChat.current.key : undefined });
+  }
+  function openAlert(item: NotificationItem) {
+    notifications.dismiss();
+    if (item.messageId) navigate(notificationDestination(item));
+    else {
+      setNotificationItem(item);
+      setDialog('updates');
+    }
+  }
+
 
   return (
     <div className={'workspace' + (module === 'messages' ? ' messaging-shell' : '')}>
@@ -207,7 +216,17 @@ function App() {
           <House size={18} aria-hidden="true" />首页工作台
         </button>
         <nav aria-label="业务模块" className="main-navigation">
-          {navigation.map(({ key, title, icon: Icon }) => <button key={key}
+          {navigation.map(({ key, title, icon: Icon }) => key === 'messages' ? <div key={key} className="chat-nav-entry">
+            <button aria-current={module === key ? 'page' : undefined}
+              className={unreadConversations || hasSilentUnread ? 'chat-nav-with-unread' : undefined} onClick={openChat}>
+              <Icon size={18} aria-hidden="true" /><span>{title}</span>
+            </button>
+            {(unreadConversations > 0 || hasSilentUnread) && <button type="button" className="chat-nav-unread"
+              aria-label={unreadConversations ? unreadConversations + ' 个未读会话，查看未读' : '有静默未读会话，查看未读'}
+              onClick={() => navigate({ module: 'messages', view: 'messages-unread' })}>
+              {unreadConversations > 0 ? <span>{unreadConversations > 99 ? '99+' : unreadConversations}</span> : <i />}
+            </button>}
+          </div> : <button key={key}
             aria-current={module === key ? 'page' : undefined}
             onClick={() => { if (key !== module) navigate(key === 'cases' ? { module: key, view: caseDestination?.view, caseBatch: caseDestination?.caseBatch } : { module: key }); }}>
             <Icon size={18} aria-hidden="true" /><span>{title}</span>
@@ -227,8 +246,11 @@ function App() {
           <Search size={16} aria-hidden="true" /><span>{module === 'files' ? '搜索文件、案件、消息' : '搜索案件、文件、消息'}</span><kbd aria-hidden="true">Ctrl / ⌘ K</kbd>
         </button>
         <div className="top-actions">
-          <DepartmentNotifications key={identity.name} client={client} showCount={module === 'home' || module === 'messages'}
-            open={dialog === 'updates'} onOpen={() => setDialog('updates')} />
+          <button type="button" className="icon-button department-notifications" aria-label="通知中心" title="通知中心"
+            aria-haspopup="dialog" onClick={() => { setNotificationItem(undefined); notifications.refresh(); setDialog('updates'); }}>
+            <Bell size={19} aria-hidden="true" />
+            {Boolean(inbox?.items.length) && <span className="notification-count" aria-hidden="true">{inbox?.items.length}</span>}
+          </button>
           <details className="profile">
             <summary aria-label="个人菜单">
               <span className="avatar profile-avatar">{identity.name.slice(-2)}</span>
@@ -243,6 +265,11 @@ function App() {
                 profile?.querySelector('summary')?.focus({ preventScroll: true });
                 setDialog('password');
               }}><KeyRound size={15} />修改密码</button>}
+              <button className="button" onClick={event => {
+                event.currentTarget.closest('details')?.removeAttribute('open');
+                setDialog('notification-settings');
+                notifications.refresh();
+              }}><Bell size={15} />消息通知设置</button>
               <button className="button" disabled={signingOut} onClick={() => void signOut()}>
                 <LogOut size={15} />{signingOut ? '正在退出…' : '退出登录'}
               </button>
@@ -255,7 +282,9 @@ function App() {
         <Suspense fallback={<Empty loading>正在加载模块…</Empty>} key={destination.entry}>
           {module === 'home' && <Home client={client} name={identity.name} department={department} month={homeMonth} onMonth={setHomeMonth} navigate={navigate} />}
           {module === 'messages' && <Messaging client={client} identity={identity.name} department={department} target={destination.item}
-            initialThread={destination.chatThread} auditReader={identity.auditReader} drafts={chatDrafts}
+            initialThread={destination.chatThread} unreadOnly={destination.view === 'messages-unread'}
+            initialInfo={destination.view === 'messages-info'} inbox={inbox} onNotificationChange={notifications.refresh}
+            onOpenThread={key => { lastChat.current = { client, key }; }} auditReader={identity.auditReader} drafts={chatDrafts}
             onManageContacts={identity.systemAdmin ? () => navigate({ module: 'admin' }) : undefined} />}
           {module === 'files' && <Files client={client} department={department} target={destination.item} startUpload={destination.view === 'files-upload'} />}
           {module === 'performance' && <Performance client={client} department={department} canSelectDepartment={identity.canSelectPerformanceDepartment ?? false} initialView={destination.view} initialMonth={destination.month} />}
@@ -270,7 +299,14 @@ function App() {
       </main>
       {dialog === 'password' && <PasswordChange client={client} onChange={changedPassword} onClose={() => setDialog(null)} />}
       {dialog === 'search' && <WorkspaceSearch client={client} close={() => setDialog(null)} navigate={navigate} />}
-      {dialog === 'updates' && <WorkspaceUpdates client={client} close={() => setDialog(null)} navigate={navigate} />}
+      {dialog === 'updates' && <NotificationCenter client={client} snapshot={inbox} error={notifications.error}
+        close={() => setDialog(null)} refresh={notifications.refresh} initialItem={notificationItem} navigate={navigate}
+        settings={() => setDialog('notification-settings')} />}
+      {dialog === 'notification-settings' && (inbox
+        ? <NotificationSettings client={client} preferences={inbox.preferences} close={() => setDialog(null)} changed={notifications.refresh} />
+        : <NotificationCenter client={client} error={notifications.error} close={() => setDialog(null)} refresh={notifications.refresh}
+          navigate={navigate} settings={notifications.refresh} />)}
+      {!dialog && notifications.toast && <NotificationBanner item={notifications.toast} close={notifications.dismiss} open={openAlert} />}
     </div>
   );
 }

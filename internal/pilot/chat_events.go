@@ -81,7 +81,8 @@ func (s service) inboxTargets(ctx context.Context, user cases.Identity) (map[ope
 	if err != nil {
 		return nil, err
 	}
-	targets := make(map[openim.Target]struct{}, len(threads))
+	targets := make(map[openim.Target]struct{}, len(threads)+1)
+	targets[openim.Target{Storage: "workbench", Thread: "announcement"}] = struct{}{}
 	for _, thread := range threads {
 		if thread.LiveMessages {
 			targets[openim.Target{Storage: thread.storage, Thread: thread.sqlKey}] = struct{}{}
@@ -92,6 +93,8 @@ func (s service) inboxTargets(ctx context.Context, user cases.Identity) (map[ope
 
 func (s service) inboxCanReceive(ctx context.Context, user cases.Identity, event openim.Event) bool {
 	switch event.Thread {
+	case "announcement":
+		return event.Storage == "workbench"
 	case "department":
 		return event.Storage == user.Department
 	case "group":
@@ -100,7 +103,7 @@ func (s service) inboxCanReceive(ctx context.Context, user cases.Identity, event
 			return false
 		}
 		groups, err := s.groupThreads(ctx, user, id)
-		return err == nil && len(groups) == 1 && event.MessageID > groups[0].visibleAfter
+		return err == nil && len(groups) == 1 && (event.MessageID == 0 || event.MessageID > groups[0].visibleAfter)
 	case "direct":
 		policies, err := loadPolicies(ctx, s.db)
 		if err != nil {

@@ -1,5 +1,5 @@
 export type Module = 'messages' | 'files' | 'cases' | 'performance';
-export type WorkbenchView = 'files-upload' | 'cases-import' | 'cases-unassigned' | 'cases-batches' | 'cases-assignment'
+export type WorkbenchView = 'messages-unread' | 'messages-info' | 'files-upload' | 'cases-import' | 'cases-unassigned' | 'cases-batches' | 'cases-assignment'
   | 'performance-commission' | 'performance-history' | 'performance-assignments' | 'performance-repayments';
 export type Destination = { module: Module | 'home'; item?: string; view?: WorkbenchView; month?: string; caseBatch?: string; chatThread?: string };
 export type AppDestination = Omit<Destination, 'module'> & { module: Destination['module'] | 'admin' };
@@ -7,6 +7,8 @@ export type AppDestination = Omit<Destination, 'module'> & { module: Destination
 const routes: Readonly<Record<string, AppDestination>> = {
   home: { module: 'home' },
   messages: { module: 'messages' },
+  'messages/unread': { module: 'messages', view: 'messages-unread' },
+  'messages/info': { module: 'messages', view: 'messages-info' },
   files: { module: 'files' },
   cases: { module: 'cases' },
   'cases/pending': { module: 'cases', view: 'cases-unassigned' },
@@ -22,12 +24,27 @@ const routes: Readonly<Record<string, AppDestination>> = {
 };
 
 export function workspaceLocation(hash: string): AppDestination {
-  const route = hash.slice(1);
-  return Object.hasOwn(routes, route) ? { ...routes[route] } : { module: 'home' };
+  const [route, query] = hash.slice(1).split('?', 2);
+  if (!Object.hasOwn(routes, route)) return { module: 'home' };
+  const destination = { ...routes[route] };
+  if (destination.module === 'messages' && query) {
+    const params = new URLSearchParams(query);
+    const thread = params.get('thread');
+    const item = params.get('item');
+    if (thread && /^(?:department|system|direct|peer-[a-zA-Z0-9_-]{1,120}|group-[a-fA-F0-9-]{36})$/.test(thread)) {
+      destination.chatThread = thread;
+      if (item && /^[1-9][0-9]{0,18}$/.test(item)) destination.item = item;
+    }
+  }
+  return destination;
 }
 
 export function workspaceHref(destination: AppDestination) {
   const route = Object.entries(routes).find(([, value]) =>
     value.module === destination.module && value.view === destination.view);
-  return '#' + (route?.[0] ?? destination.module);
+  const hash = '#' + (route?.[0] ?? destination.module);
+  if (destination.module !== 'messages' || !destination.chatThread) return hash;
+  const query = new URLSearchParams({ thread: destination.chatThread });
+  if (destination.item) query.set('item', destination.item);
+  return hash + '?' + query;
 }
