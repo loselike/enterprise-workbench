@@ -47,6 +47,10 @@ def sign_in_cookie(token):
         assert not cookie["path"] and not cookie["domain"]
         return {"Cookie": f"{cookie.key}={cookie.value}"}
 
+def set_file_permissions(path, token, policy):
+    revision = request(path, token)["permissions"]["revision"]
+    return request(path + "/permissions", token, policy, extra_headers={"If-Match": revision}, method="PUT")
+
 
 def fixture_workbook(template, rows):
     sheet = '<?xml version="1.0" encoding="UTF-8"?>' + (
@@ -956,10 +960,10 @@ if "--write" in sys.argv:
     read_only = request(center + "/folders", token_a, {
         "view": "department", "parent": "", "name": "移动权限验收"
     }, 201)["id"]
-    request(center + "/" + read_only + "/permissions", token_a, {
+    set_file_permissions(center + "/" + read_only, token_a, {
         "inherit": False, "download": True, "print": True, "watermark": False,
         "grants": [{"type": "person", "subject": "E002", "level": "read"}]
-    }, method="PUT")
+    })
     assert request(center + "/" + read_only, token_a)["file"]["canReceive"]
     assert not request(center + "/" + read_only, token_a2)["file"]["canReceive"]
     peer_file = request(center + "/upload?view=department&name=move-permissions.txt", token_a2, b"move", 201)["id"]
@@ -984,12 +988,12 @@ if "--write" in sys.argv:
     assert request(csv_file + "/content", token_a) == csv_data
     permission = {"inherit": False, "download": False, "print": False, "watermark": False,
                   "grants": [{"type": "person", "subject": "E002", "level": "read"}]}
-    request(csv_file + "/permissions", token_a, permission, method="PUT")
+    set_file_permissions(csv_file, token_a, permission)
     preview = request(csv_file + "/preview", token_a2)
     assert not preview["canDownload"] and preview["rows"] == expected_rows
     request(csv_file + "/content", token_a2, expected=403)
     assert any(event["action"] == "file_view" for event in request(csv_file, token_a)["activity"])
-    request(csv_file + "/permissions", token_a, {**permission, "grants": []}, method="PUT")
+    set_file_permissions(csv_file, token_a, {**permission, "grants": []})
     request(csv_file + "/preview", token_a2, expected=404)
 
     tsv_file = preview_fixture("preview.tsv", "部门\t城市\n财务\t重庆\n".encode("gb18030"))
@@ -1007,9 +1011,9 @@ if "--write" in sys.argv:
     protected_file = request(
         center + "/upload?view=department&parent=" + watermarked_folder + "&name=protected.csv", token_a, b"id\n1", 201
     )["id"]
-    request(center + "/" + watermarked_folder + "/permissions", token_a, {
+    set_file_permissions(center + "/" + watermarked_folder, token_a, {
         **permission, "watermark": True
-    }, method="PUT")
+    })
     # Folder policies watermark PDFs only; their download restriction applies to CSV as well.
     protected = request(center + "/" + protected_file + "/preview", token_a2)
     assert protected["rows"] == [["id"], ["1"]] and not protected["canDownload"]
