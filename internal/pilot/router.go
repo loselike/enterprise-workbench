@@ -113,7 +113,11 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Put("/api/directory/people/permissions", auth(s.setPersonCommunication))
 	r.Put("/api/directory/rules/{kind}", auth(s.saveCommunicationRule))
 	r.Delete("/api/directory/rules/{kind}", auth(s.deleteCommunicationRule))
+	r.Get("/api/notifications", auth(s.notifications))
+	r.Put("/api/notifications/preferences", auth(s.saveNotificationPreferences))
 	r.Get("/api/chat", auth(s.chatThreads))
+	r.Put("/api/chat/{thread}/notification-mode", auth(s.saveChatNotificationMode))
+	r.Put("/api/chat/{thread}/notification-announcement", auth(s.readGroupNotificationAnnouncement))
 	r.Get("/api/chat/search", auth(s.searchConversations))
 	r.Get("/api/chat/access", auth(s.ownChatAccess))
 	r.Get("/api/chat/group-candidates", auth(s.chatGroupCandidates))
@@ -121,6 +125,7 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Put("/api/directory/people/chat-access", auth(s.setChatAccess))
 	r.Get("/api/chat/{thread}", auth(s.chatMessages))
 	if s.chatDelivery != nil {
+		r.Get("/api/chat/events", auth(s.chatInboxEvents))
 		r.Get("/api/chat/{thread}/events", auth(s.chatEvents))
 		r.Post("/api/openim/callback/callbackAfterSendSingleMsgCommand", s.chatDelivery.Callback)
 	}

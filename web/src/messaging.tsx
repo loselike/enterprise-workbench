@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowDown, ArrowLeft, AtSign, Bell, BellOff, Check, CheckCheck, ChevronDown, ChevronRight, Clipboard,
+import { ArrowDown, ArrowLeft, AtSign, Bell, Check, CheckCheck, ChevronDown, ChevronRight, Clipboard,
   Download, Eye, FileText, Folder, FolderPlus, Image, ImagePlus, Maximize2, Minimize2, MoreHorizontal,
   Reply, Search, Send, Smile, SquareCheck, SquarePen, Star, UsersRound, X } from 'lucide-react';
 import { type Client, errorText, postJSON } from './api';
@@ -8,6 +8,8 @@ import { ChatAttachmentPreview, CreateChatGroup, StartPrivateChat } from './chat
 import { ChatHistory, chatFileSize } from './chat-history';
 import { ChatGroupDetails } from './chat-group-details';
 import { Empty, Notice, SearchInput, Tabs } from './ui';
+import { actionableUnread, ConversationNotificationSettings, notificationModes, NotificationThreadIcon, saveNotificationMode,
+  type NotificationMode, type NotificationSnapshot } from './notifications';
 import { useVisiblePolling } from './use-visible-polling';
 import type { Message } from './workspace-tools';
 
@@ -58,30 +60,53 @@ function saveChatPreference(key: string, values: string[]) {
   }
 }
 
-export default function Messaging({ client, identity, department, target, initialThread, onThreadChange }: {
+export default function Messaging({ client, identity, department, target, initialThread, onThreadChange, unreadOnly, initialInfo, inbox, onNotificationChange }: {
   client: Client; identity: string; department: string; target?: string; initialThread?: string;
   onThreadChange: (key: string) => void;
+  unreadOnly: boolean; initialInfo: boolean; inbox?: NotificationSnapshot; onNotificationChange: () => void;
 }) {
   const [threads, setThreads] = useState<Thread[] | null>(null);
   const [access, setAccess] = useState<ChatAccess>();
   const [newConversation, setNewConversation] = useState<'private' | 'group'>();
   const newConversationMenu = useRef<HTMLDetailsElement>(null);
-  const [threadKey, setThreadKey] = useState(initialThread ?? 'department');
+  const [threadKey, setThreadKey] = useState(initialThread ?? (unreadOnly ? '' : 'department'));
   const [mobileConversation, setMobileConversation] = useState(Boolean(initialThread || target));
-  const [filter, setFilter] = useState<Filter>('all');
+  const [filter, setFilter] = useState<Filter>(unreadOnly ? 'unread' : 'all');
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
-  const [showDetails, setShowDetails] = useState(false);
+  const [showDetails, setShowDetails] = useState(initialInfo);
   const [refresh, setRefresh] = useState(0);
   const identityKey = JSON.stringify([department, identity]);
   const favoriteKey = 'workbench.chat.favorites.v1.' + identityKey;
   const mutedKey = 'workbench.chat.muted.v1.' + identityKey;
   const [favorites, setFavorites] = useState(() => loadChatPreference(favoriteKey));
-  const [muted, setMuted] = useState(() => loadChatPreference(mutedKey));
-  const reloadThreads = useCallback(() => setRefresh(value => value + 1), []);
+  const [legacyMuted, setLegacyMuted] = useState(() => loadChatPreference(mutedKey));
+  const allowed = inbox?.threads;
+  const modeByThread = new Map(allowed?.map(thread => [thread.key, thread.mode]));
+  const reloadThreads = useCallback(() => { setRefresh(value => value + 1); onNotificationChange(); }, [onNotificationChange]);
+  const laggingPreferences = useRef(false);
+  useEffect(() => {
+    if (!allowed || laggingPreferences.current) return;
+    const migrate = legacyMuted.filter(key => allowed.some(thread => thread.key === key));
+    if (!migrate.length) return;
+    laggingPreferences.current = true;
+    void Promise.allSettled(migrate.map(key => saveNotificationMode(client, key, 'mute', true))).then(results => {
+      laggingPreferences.current = false;
+      const copied = migrate.filter((_, index) => results[index].status === 'fulfilled');
+      if (!copied.length) return;
+      const uncopied = legacyMuted.filter(key => !copied.includes(key));
+      saveChatPreference(mutedKey, uncopied);
+      setLegacyMuted(uncopied);
+      onNotificationChange();
+    });
+  }, [allowed, client, legacyMuted, mutedKey, onNotificationChange]);
+
+  function modeFor(thread: Thread): NotificationMode {
+    return modeByThread.get(thread.key) ?? (legacyMuted.includes(thread.key) ? 'mute' : thread.kind === 'group' ? 'mentions' : 'all');
+  }
   const needle = useDeferredValue(search.trim().toLowerCase());
   const active = threads?.find(row => row.key === threadKey);
-  const unread = threads?.reduce((sum, thread) => sum + (muted.includes(thread.key) ? 0 : thread.unread), 0) ?? 0;
+  const unread = threads?.filter(thread => !thread.rosterOnly && thread.kind !== 'system' && actionableUnread(thread, modeFor(thread)) > 0).length ?? 0;
   const list = (threads ?? []).filter(thread =>
     (filter === 'all' || (filter === 'unread' && thread.unread > 0) ||
       (filter === 'mentions' && thread.mentions > 0) || (filter === 'groups' && thread.kind === 'group') ||
@@ -124,12 +149,6 @@ export default function Messaging({ client, identity, department, target, initia
     const next = favorites.includes(key) ? favorites.filter(item => item !== key) : [...favorites, key];
     setFavorites(next);
     saveChatPreference(favoriteKey, next);
-  }
-
-  function toggleMuted(key: string) {
-    const next = muted.includes(key) ? muted.filter(item => item !== key) : [...muted, key];
-    setMuted(next);
-    saveChatPreference(mutedKey, next);
   }
 
   useEffect(() => {
@@ -186,7 +205,7 @@ export default function Messaging({ client, identity, department, target, initia
       <div className="chat-search"><SearchInput label="搜索会话、联系人或群组" value={search} onChange={setSearch}
         placeholder="搜索会话、联系人、群组" /></div>
       <Tabs items={filters.map(item => item.id === 'unread' && unread > 0
-        ? { ...item, text: <>未读 <span className="unread-badge" aria-label={unread + ' 条未读消息'}>{Math.min(unread, 99)}{unread > 99 ? '+' : ''}</span></> }
+        ? { ...item, text: <>未读 <span className="unread-badge" aria-label={unread + ' 个未读会话'}>{Math.min(unread, 99)}{unread > 99 ? '+' : ''}</span></> }
         : item)} value={filter} onChange={setFilter} label="会话筛选" />
       {error && <div className="pane-inset"><Notice>{error}</Notice></div>}
       {!threads && !error && <Empty loading>正在读取会话…</Empty>}
@@ -208,9 +227,9 @@ export default function Messaging({ client, identity, department, target, initia
                   <span className="conversation-markers">
                     {favorites.includes(thread.key) && <Star size={12} className="favorite-mark" aria-hidden="true" />}
                     {thread.mentions > 0 && <AtSign size={13} aria-label="有人提醒你" />}
-                    {thread.unread > 0 && (muted.includes(thread.key)
-                      ? <span className="muted-unread" aria-label={thread.unread + ' 条未读，提示已隐藏'} />
-                      : <span className="unread-badge" aria-label={thread.unread + ' 条未读'}>{Math.min(thread.unread, 99)}{thread.unread > 99 ? '+' : ''}</span>)}
+                    {thread.unread > 0 && (!actionableUnread(thread, modeFor(thread))
+                      ? <span className="muted-unread" aria-label={thread.unread + ' 条静默未读'} />
+                      : <span className="unread-badge" aria-label={actionableUnread(thread, modeFor(thread)) + ' 条提醒'}>{Math.min(actionableUnread(thread, modeFor(thread)), 99)}{actionableUnread(thread, modeFor(thread)) > 99 ? '+' : ''}</span>)}
                   </span>
                 </span>
               </span>
@@ -221,7 +240,7 @@ export default function Messaging({ client, identity, department, target, initia
     {active ? <Conversation key={active.key} client={client} thread={active} identity={identity} department={department}
       target={active.key === (initialThread ?? 'department') ? target : undefined} showDetails={showDetails} setDetails={setShowDetails}
       refresh={reloadThreads} favorite={favorites.includes(active.key)} toggleFavorite={() => toggleFavorite(active.key)}
-      muted={muted.includes(active.key)} toggleMuted={() => toggleMuted(active.key)}
+      notificationMode={modeFor(active)} onNotificationChange={onNotificationChange}
       mobileConversation={mobileConversation} backToThreads={() => { setShowDetails(false); setMobileConversation(false); }}
       groups={groups} openThread={openThread} access={access} /> : <div className="chat-content">
       <Empty loading={!threads && !error}>{!threads && !error ? '正在读取会话…' : '请从左侧选择会话'}</Empty>
@@ -240,14 +259,15 @@ function ThreadIcon({ thread, size = 18 }: { thread: Thread; size?: number }) {
 }
 
 function Conversation({ client, thread, identity, department, target, showDetails, setDetails, refresh,
-  favorite, toggleFavorite, muted, toggleMuted, mobileConversation, backToThreads, groups, openThread, access }: {
+  favorite, toggleFavorite, notificationMode, onNotificationChange, mobileConversation, backToThreads, groups, openThread, access }: {
   client: Client; thread: Thread; identity: string; department: string; target?: string;
   showDetails: boolean; setDetails: (visible: boolean) => void; refresh: () => void;
   favorite: boolean; toggleFavorite: () => void; groups: Thread[]; openThread: (key: string) => void;
-  muted: boolean; toggleMuted: () => void; mobileConversation: boolean; backToThreads: () => void;
+  notificationMode: NotificationMode; onNotificationChange: () => void; mobileConversation: boolean; backToThreads: () => void;
   access?: ChatAccess;
 }) {
   const [page, setPage] = useState<ChatPage | null>(null);
+  const [showNotificationSettings, setShowNotificationSettings] = useState(false);
   const [older, setOlder] = useState<ChatMessage[]>([]);
   const [reply, setReply] = useState<ChatMessage>();
   const [detailTab, setDetailTab] = useState<DetailTab>('info');
@@ -459,8 +479,9 @@ function Conversation({ client, thread, identity, department, target, showDetail
           <button ref={detailsButton} className="icon-button" aria-expanded={showDetails && detailTab === 'info'} aria-label="会话信息栏"
             aria-controls={showDetails ? 'conversation-details' : undefined} title="会话信息"
             onClick={() => { if (showDetails && detailTab === 'info') closeDetails(); else openRoster(); }}><UsersRound size={20} /></button>
-          <button className="icon-button chat-mute-shortcut" aria-label="隐藏此会话的未读提示" title={muted ? '恢复未读提示' : '隐藏未读提示'}
-            aria-pressed={muted} onClick={toggleMuted}><BellOff size={19} /></button>
+          {outgoing && <button className="icon-button chat-mute-shortcut" aria-haspopup="dialog"
+            aria-label="会话提醒" title={notificationModes.find(option => option.id === notificationMode)?.text}
+            onClick={() => setShowNotificationSettings(true)}><NotificationThreadIcon mode={notificationMode} /></button>}
           <details ref={more} className="chat-more" onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
           }} onKeyDown={event => {
@@ -477,9 +498,10 @@ function Conversation({ client, thread, identity, department, target, showDetail
               {!thread.rosterOnly && <button type="button" onClick={() => { setDetailTab('files'); setDetails(true); if (more.current) more.current.open = false; }}>
                 <Folder size={16} />查看共享文件
               </button>}
-              <button type="button" onClick={() => { toggleMuted(); if (more.current) more.current.open = false; }}>
-                <BellOff size={16} />{muted ? '恢复未读提示' : '隐藏未读提示'}
-              </button>
+              {outgoing && <button type="button" onClick={() => {
+                if (more.current) { more.current.open = false; more.current.querySelector('summary')?.focus(); }
+                setShowNotificationSettings(true);
+              }}><NotificationThreadIcon mode={notificationMode} />会话提醒</button>}
             </div>
           </details>
         </div>
@@ -488,7 +510,8 @@ function Conversation({ client, thread, identity, department, target, showDetail
       {historyWindow && <div className="chat-history-location">
         <span>正在查看历史消息</span><button className="text-button" onClick={returnToLatest}><ArrowDown size={14} />回到最新消息</button>
       </div>}
-      <ol className="chat-messages" ref={scroller} aria-label="聊天消息" aria-live="polite" tabIndex={0} onScroll={event => {
+      <ol className="chat-messages" ref={scroller} aria-label="聊天消息" aria-live="polite" tabIndex={0}
+        data-notification-thread={!historyWindow && !pendingAnchor.current && page && !thread.rosterOnly ? thread.key : undefined} onScroll={event => {
         const area = event.currentTarget;
         atBottom.current = area.scrollHeight - area.scrollTop - area.clientHeight < 72;
         if (atBottom.current) { setPendingLatest(false); markRead(); }
@@ -524,6 +547,8 @@ function Conversation({ client, thread, identity, department, target, showDetail
           refresh();
         }} /> : <div className="chat-readonly"><Bell size={15} />{thread.kind === 'system' ? '系统通知为只读' : thread.rosterOnly ? '已启用的群成员可从自己的会话列表发消息' : '当前通信规则禁止发送和回复'}</div>}
     </div>
+    {showNotificationSettings && <ConversationNotificationSettings client={client} title={thread.title}
+      thread={thread.key} mode={notificationMode} changed={onNotificationChange} close={() => setShowNotificationSettings(false)} />}
     {showDetails && <aside id="conversation-details" className="chat-info" aria-label="会话详情">
       <header className="section-header"><Tabs items={thread.rosterOnly ? details.slice(0, 1) : details} value={detailTab} onChange={setDetailTab}
         label="会话详情视图" /><button className="icon-button push-end" aria-label="关闭会话信息" title="收起会话信息" onClick={closeDetails}><X size={16} /></button></header>

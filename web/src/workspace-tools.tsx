@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { ChevronRight, FileText, MessageSquare, BriefcaseBusiness } from 'lucide-react';
-import { displayTime, errorText, type Client } from './api';
+import { displayTime, type Client } from './api';
 import { Empty, Modal, Notice, SearchInput } from './ui';
 import type { Destination } from './main';
 import { fileMatchPath, type FileMatch } from './modules/files/file-search';
@@ -112,28 +112,5 @@ export function WorkspaceSearch({ client, close, navigate }: {
         })}
       </div>}
     </div>
-  </Modal>;
-}
-
-export function WorkspaceUpdates({ client, close, navigate }: {
-  client: Client; close: () => void; navigate: (target: Destination) => void;
-}) {
-  const [rows, setRows] = useState<Message[] | null>(null);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    const controller = new AbortController();
-    client.json<Message[]>('/messages', { signal: controller.signal })
-      .then(rows => { if (!controller.signal.aborted) setRows(rows.slice(-8).reverse()); })
-      .catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
-    return () => controller.abort();
-  }, [client]);
-  return <Modal title="最近部门消息" close={close}>
-    {error && <Notice>{error}</Notice>}
-    {!error && !rows && <Empty loading>正在读取部门消息…</Empty>}
-    {rows?.length === 0 && <Empty>暂无部门消息</Empty>}
-    {rows && rows.length > 0 && <Results navigate={navigate} results={rows.map(row => ({
-      title: row.body, description: row.sender + ' · ' + displayTime(row.createdAt),
-      target: { module: 'messages', item: String(row.id) },
-    }))} />}
   </Modal>;
 }
