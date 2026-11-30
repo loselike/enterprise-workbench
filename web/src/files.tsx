@@ -87,9 +87,10 @@ function entryType(entry: Entry) {
 
 function FileIcon({ entry }: { entry: Entry }) {
   const type = fileType(entry);
-  const Icon = type === 'folder' ? Folder : type === 'spreadsheet' ? FileSpreadsheet
+  const delimited = type === 'other' && /\.(csv|tsv)$/i.test(entry.name);
+  const Icon = type === 'folder' ? Folder : type === 'spreadsheet' || delimited ? FileSpreadsheet
     : type === 'word' || type === 'pdf' ? FileText : FileOutline;
-  return <span className={'file-icon file-kind-' + type}>
+  return <span className={'file-icon file-kind-' + (delimited ? 'delimited' : type)}>
     <Icon size={type === 'folder' ? 22 : 20} aria-hidden="true" />
   </span>;
 }
@@ -400,7 +401,7 @@ export default function Files({ client, department, target, startUpload }: {
 
   function entryClass(row: Entry) {
     if (dropFolder === row.id) return 'file-drop-target';
-    return row.id === selected ? 'selected-row' : undefined;
+    return row.id === (selected ?? focused) ? 'selected-row' : undefined;
   }
 
   function entryLink(row: Entry) {
@@ -528,9 +529,13 @@ export default function Files({ client, department, target, startUpload }: {
           </div>
           <div className="file-toolbar-group file-layout-toggle" role="group" aria-label="文件显示方式">
             <button type="button" className="icon-button" aria-label="列表视图" title="列表视图" aria-pressed={layout === 'list'}
-              onClick={() => { setLayout('list'); fileList.current?.scrollTo({ top: 0 }); }}><List size={19} aria-hidden="true" /></button>
+              onClick={() => { setLayout('list'); fileList.current?.scrollTo({ top: 0 }); }}>
+              <List size={17} aria-hidden="true" /><span>列表</span>
+            </button>
             <button type="button" className="icon-button" aria-label="网格视图" title="网格视图" aria-pressed={layout === 'grid'}
-              onClick={() => { setLayout('grid'); fileList.current?.scrollTo({ top: 0 }); }}><LayoutGrid size={18} aria-hidden="true" /></button>
+              onClick={() => { setLayout('grid'); fileList.current?.scrollTo({ top: 0 }); }}>
+              <LayoutGrid size={17} aria-hidden="true" /><span>网格</span>
+            </button>
           </div>
         </div>
         {(movingFile || notice || error) && <div className="file-feedback">
@@ -567,9 +572,12 @@ export default function Files({ client, department, target, startUpload }: {
               {table.rows.map(row => <li key={row.id} className={entryClass(row)} {...folderDropEvents(row)}>
                 <div className="file-card-tools">{checkbox(row)}{rowActions(row)}</div>
                 {entryLink(row)}
-                <small>{entryType(row)}{row.kind === 'file' && ' · ' + fileSize(row.size)}</small>
-                <small><time dateTime={row.modifiedAt}>{listTime.format(new Date(row.modifiedAt))}</time></small>
-                {view === 'received' && row.kind === 'file' && <small>{row.canDownload ? '可下载' : '禁止下载'}</small>}
+                <div className="file-card-meta">
+                  <span className="file-card-type">{entryType(row)}</span>
+                  {row.kind === 'file' && <span>{fileSize(row.size)}</span>}
+                  {view === 'received' && row.kind === 'file' && <span className="pill blue">{row.canDownload ? '可下载' : '禁止下载'}</span>}
+                  {row.modifiedAt && <time dateTime={row.modifiedAt}>{listTime.format(new Date(row.modifiedAt))}</time>}
+                </div>
               </li>)}
             </ul>
           </>}
