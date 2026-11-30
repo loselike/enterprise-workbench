@@ -5,8 +5,9 @@ import { Bell, BriefcaseBusiness, ChartNoAxesColumnIncreasing, ChevronDown, Chev
   KeyRound, LogOut, MessageSquare, RefreshCw, Search, Settings, UserRound } from 'lucide-react';
 import { ApiError, createClient, defaultPerformanceMonth, errorText, postJSON, type Client } from './api';
 import { WorkspaceSearch } from './workspace-tools';
-import { actionableUnread, NotificationBanner, NotificationCenter, NotificationSettings, notificationDestination,
+import { actionableUnread, NotificationBanner, NotificationSettings, notificationDestination,
   useWorkbenchNotifications, type NotificationItem } from './notifications';
+import { NotificationCenter } from './notification-center';
 import { Empty, Notice } from './ui';
 import { PasswordChange } from './password-change';
 import { PersonalCenter } from './personal-center';
@@ -53,6 +54,7 @@ function App() {
   const historyEntries = useRef(new Map<string, AppDestination>());
 
   const searchButton = useRef<HTMLButtonElement>(null);
+  const notificationButton = useRef<HTMLButtonElement>(null);
   const [homeMonth, setHomeMonth] = useState(defaultPerformanceMonth);
   const [dialog, setDialog] = useState<'search' | 'updates' | 'notification-settings' | 'password' | 'profile' | null>(null);
   const [notificationItem, setNotificationItem] = useState<NotificationItem>();
@@ -193,6 +195,8 @@ function App() {
   const title = module === 'home' ? '首页工作台' : module === 'files' ? '文件共享' : module === 'admin' ? '系统管理' : navigation.find(item => item.key === module)?.title;
   const department = departmentName(identity.department);
   const inbox = notifications.snapshot;
+  const pendingNotifications = inbox?.pendingTotal ?? 0;
+  const showNotifications = dialog === 'updates' || (dialog === 'notification-settings' && !inbox);
   const unreadConversations = inbox?.threads.filter(thread => actionableUnread(thread, thread.mode) > 0).length ?? 0;
   const hasSilentUnread = inbox?.threads.some(thread => thread.unread > 0 && !actionableUnread(thread, thread.mode)) ?? false;
   function openChat() {
@@ -254,11 +258,25 @@ function App() {
           <Search size={16} aria-hidden="true" /><span>{module === 'files' ? '搜索文件、案件、消息' : '搜索案件、文件、消息'}</span><kbd aria-hidden="true">Ctrl / ⌘ K</kbd>
         </button>
         <div className="top-actions">
-          <button type="button" className="icon-button department-notifications" aria-label="通知中心" title="通知中心"
-            aria-haspopup="dialog" onClick={() => { setNotificationItem(undefined); notifications.refresh(); setDialog('updates'); }}>
+          <button ref={notificationButton} type="button" className="icon-button department-notifications" aria-label="通知中心" title="通知中心"
+            aria-haspopup="dialog" aria-expanded={showNotifications} aria-controls={showNotifications ? 'notification-center' : undefined}
+            aria-describedby={pendingNotifications ? 'notification-badge-description' : undefined}
+            onClick={() => {
+              setNotificationItem(undefined);
+              if (!showNotifications) notifications.refresh();
+              setDialog(showNotifications ? null : 'updates');
+            }}>
             <Bell size={19} aria-hidden="true" />
-            {Boolean(inbox?.items.length) && <span className="notification-count" aria-hidden="true">{inbox?.items.length}</span>}
+            {pendingNotifications > 0 && <>
+              <span className="notification-count" aria-hidden="true">{pendingNotifications > 99 ? '99+' : pendingNotifications}</span>
+              <span id="notification-badge-description" className="sr-only">{pendingNotifications} 条待处理提醒</span>
+            </>}
           </button>
+          {showNotifications && <NotificationCenter key={notificationItem?.key ?? 'inbox'} anchor={notificationButton}
+            client={client} snapshot={inbox} initialItem={dialog === 'updates' ? notificationItem : undefined}
+            settingsError={dialog === 'notification-settings' ? notifications.error : undefined}
+            close={() => setDialog(current => current === dialog ? null : current)} refresh={notifications.refresh} navigate={navigate}
+            settings={() => setDialog('notification-settings')} />}
           <details className="profile">
             <summary aria-label="个人菜单">
               <span className="avatar profile-avatar">{identity.name.slice(-2)}</span>
@@ -308,13 +326,8 @@ function App() {
       {dialog === 'profile' && <PersonalCenter client={client} onClose={() => setDialog(null)} />}
       {dialog === 'password' && <PasswordChange client={client} onChange={changedPassword} onClose={() => setDialog(null)} />}
       {dialog === 'search' && <WorkspaceSearch client={client} close={() => setDialog(null)} navigate={navigate} />}
-      {dialog === 'updates' && <NotificationCenter client={client} snapshot={inbox} error={notifications.error}
-        close={() => setDialog(null)} refresh={notifications.refresh} initialItem={notificationItem} navigate={navigate}
-        settings={() => setDialog('notification-settings')} />}
-      {dialog === 'notification-settings' && (inbox
-        ? <NotificationSettings client={client} preferences={inbox.preferences} close={() => setDialog(null)} changed={notifications.refresh} />
-        : <NotificationCenter client={client} error={notifications.error} close={() => setDialog(null)} refresh={notifications.refresh}
-          navigate={navigate} settings={notifications.refresh} />)}
+      {dialog === 'notification-settings' && inbox &&
+        <NotificationSettings client={client} preferences={inbox.preferences} close={() => setDialog(null)} changed={notifications.refresh} />}
       {!dialog && notifications.toast && <NotificationBanner item={notifications.toast} close={notifications.dismiss} open={openAlert} />}
     </div>
   );
