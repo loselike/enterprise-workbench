@@ -60,6 +60,17 @@ PDF 版本数据访问定义位于 `internal/files/store/queries`，修改 SQL �
 - 经授权部署时记录源码提交、版本标签、部署包 SHA-256 和目标环境。发布后分别核验健康和业务流程，以部署记录定位可回退的版本。
 - 仓库保存源码、迁移、部署配置模板和合成测试数据。凭证、业务原始文件、采集资料和测试产物留在各自的存储位置。
 
+### 复杂变更的 planned 流程试点
+
+跨模块、权限和数据规则改动可试用 spec-superflow 2.1.0 的 `planned` 流程。试点示例见[短提案](../changes/spec-superflow-planned-pilot/proposal.md)和[任务清单](../changes/spec-superflow-planned-pilot/tasks.md)。
+
+1. 在独立分支的 `changes/<变更名>/` 写 `proposal.md` 和 `tasks.md`。提案写清目标、范围和可验证的验收条件。任务采用 `- [ ] 1 任务描述` 的格式，编号后紧跟空格。权限变更写清人员、部门、资源和允许或拒绝的行为。
+2. 确认具体范围后，用固定版本的 CLI 执行 `ssf workflow start <变更目录> --path planned --confirm --reason "<已确认的范围>"`。实现任务并勾选完成项。CLI 可通过 `npx --yes --package spec-superflow@2.1.0 ssf` 按需调用。
+3. 审查从开工提交到实施提交的 Git 变更。将审查意见写入变更目录的 `.superpowers/sdd/reviews/final.md`，审查通过后执行 `ssf execution review <变更目录> --wave final --base <开工提交> --head <实施提交> --report .superpowers/sdd/reviews/final.md --verdict pass`。
+4. 用 `ssf workflow complete <变更目录> --verification-command './scripts/verify-local.sh'` 运行工作台的本机验收。若有模块定向验证，将命令、退出码和结果一并写入 `acceptance.md`，注明审查基线和实施提交、未验证项及目标环境。权限变更的验收要覆盖允许与拒绝两个方向。
+
+在 PR 附验收记录，按现有版本管理流程合并。部署另按授权和目标环境核验。试点目录保留人工可读的提案、任务和验收记录，CLI 生成的本地状态和审查材料沿用该目录的忽略规则。
+
 ## 首页、月度业绩导入与监控
 
 - 首页「我的待办」按当前登录工号和部门读取本人当前归属案件。正式模式下，`WB_ANNOUNCEMENT_PUBLISHER_CODE` 指定具有系统管理员角色的公司公告发布人。已读状态按工号记录。
