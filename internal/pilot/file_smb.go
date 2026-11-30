@@ -105,6 +105,14 @@ func (s service) smbList(w http.ResponseWriter, req *http.Request, user cases.Id
 }
 
 func (s service) smbDownload(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	s.smbContent(w, req, user, false)
+}
+
+func (s service) smbPreview(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	s.smbContent(w, req, user, true)
+}
+
+func (s service) smbContent(w http.ResponseWriter, req *http.Request, user cases.Identity, preview bool) {
 	mount := authorizedMount(user)
 	relative, ok := smbRelative(req.URL.Query().Get("path"))
 	if !ok || relative == "." {
@@ -135,6 +143,26 @@ func (s service) smbDownload(w http.ResponseWriter, req *http.Request, user case
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		failure(w, http.StatusNotFound, "共享文件不存在")
+		return
+	}
+	if preview {
+		format := textPreviewFormat(info.Name())
+		if format == "" {
+			respondFileError(w, errUnsupportedTextPreview, "preview SMB file")
+			return
+		}
+		result, err := readTextFilePreview(file, info.Size(), format)
+		if err != nil {
+			unavailable(w, "preview SMB file")
+			return
+		}
+		if err := audit(req.Context(), s.db, user, "smb_view", relative); err != nil {
+			unavailable(w, "audit SMB preview")
+			return
+		}
+		result.CanDownload = true
+		w.Header().Set("Cache-Control", "no-store")
+		reply(w, http.StatusOK, result)
 		return
 	}
 	if err := audit(req.Context(), s.db, user, "smb_download", relative); err != nil {

@@ -227,6 +227,7 @@ func (s service) setGroupManagement(w http.ResponseWriter, req *http.Request, us
 		}
 	}
 	ctx := req.Context()
+	var groupID string
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		state, err := s.loadGroupManagement(ctx, tx, chi.URLParam(req, "thread"), true)
 		if err != nil {
@@ -244,6 +245,7 @@ func (s service) setGroupManagement(w http.ResponseWriter, req *http.Request, us
 			state.id, input.Title, input.Announcement, user.Name, input.MembersInvite); err != nil {
 			return err
 		}
+		groupID = state.id
 		for _, change := range []struct {
 			set    bool
 			action string
@@ -259,6 +261,9 @@ func (s service) setGroupManagement(w http.ResponseWriter, req *http.Request, us
 	if err != nil {
 		groupManagementError(w, err)
 		return
+	}
+	if input.Announcement != nil {
+		s.publishChatUpdate("group:"+groupID, "group", 0)
 	}
 	reply(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -388,9 +393,9 @@ func inviteGroupMembers(ctx context.Context, tx pgx.Tx, user cases.Identity, sta
 		    SELECT $1::uuid,$2 WHERE NOT EXISTS(SELECT 1 FROM workbench_chat_group_roster WHERE group_id=$1::uuid AND code=$2)`, state.id, code); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO pilot_chat_group_member_policy(group_id,person_code,visible_after)
-		    VALUES($1::uuid,$2,$3) ON CONFLICT(group_id,person_code)
-		    DO UPDATE SET removed=false,is_admin=false,visible_after=excluded.visible_after`, state.id, code, cutoff); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO pilot_chat_group_member_policy(group_id,person_code,visible_after,joined_at)
+		    VALUES($1::uuid,$2,$3,clock_timestamp()) ON CONFLICT(group_id,person_code)
+		    DO UPDATE SET removed=false,is_admin=false,visible_after=excluded.visible_after,joined_at=excluded.joined_at`, state.id, code, cutoff); err != nil {
 			return err
 		}
 		if !state.imported && department != state.department {

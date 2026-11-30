@@ -96,6 +96,17 @@ with stream("/api/chat/direct", a2) as active:
     assert_update(active)
     assert any(row["id"] == dm["id"] for row in request("/api/chat/direct", a2)["rows"])
 
+with stream("/api/chat", None, 401):
+    pass
+with stream("/api/chat", a2) as inbox:
+    send(department, "OpenIM 会话列表订阅 部门 " + uuid.uuid4().hex)
+    assert_update(inbox)
+    send("/api/chat/direct", "OpenIM 会话列表订阅 私聊 " + uuid.uuid4().hex)
+    assert_update(inbox)
+    membership = send(group, "OpenIM 会话列表订阅 群聊 " + uuid.uuid4().hex)
+    assert_update(inbox)
+    assert any(row["id"] == membership["id"] for row in request(group, a2)["rows"])
+
 with stream(group, a2) as active:
     marker_before = "OpenIM 群成员 " + uuid.uuid4().hex
     before_remove = send(group, marker_before)
@@ -118,5 +129,20 @@ with stream(group, a2) as active:
     after_join = send(group, "OpenIM 重新入群后的消息 " + uuid.uuid4().hex)
     assert_update(active)
     assert any(row["id"] == after_join["id"] for row in request(group, a2)["rows"])
+
+with stream("/api/chat", None, 401):
+    pass
+with stream("/api/chat", a2) as inbox:
+    direct = send("/api/chat/direct", "OpenIM 全站未读 " + uuid.uuid4().hex)
+    assert_update(inbox)
+    assert any(row.get("messageId") == str(direct["id"]) for row in request("/api/notifications", a2)["items"])
+    request(group + "/group-management", a, {"announcement": "OpenIM 群公告提醒"}, method="PUT")
+    assert_update(inbox)
+    assert any(row["category"] == "group-announcement" and row["preview"] == "OpenIM 群公告提醒"
+               for row in request("/api/notifications", a2)["items"])
+    announcement = request("/api/home/announcements", a, {"title": "OpenIM 公司公告", "body": "全站提醒验收"}, status=201)
+    assert_update(inbox)
+    assert any(row["key"] == "company:" + announcement["id"] for row in request("/api/notifications", a2)["items"])
+print("通过：全站 SSE 私聊、群公告和公司公告的实时更新")
 
 print("通过：真实 OpenIM 回调、两账号消息同步、跨部门隔离、移出群断开推送、入群历史边界")

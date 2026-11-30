@@ -75,17 +75,21 @@ export function useRows<T, K extends string>(rows: T[], initial: K, compare: (a:
 }
 
 export function useWideDetail() {
-  const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1400px)').matches);
+  return useMediaQuery('(min-width: 1400px)');
+}
+
+export function useMediaQuery(query: string) {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
 
   useEffect(() => {
-    const media = window.matchMedia('(min-width: 1400px)');
-    const update = () => setWide(media.matches);
+    const media = window.matchMedia(query);
+    const update = () => setMatches(media.matches);
     media.addEventListener('change', update);
     update();
     return () => media.removeEventListener('change', update);
-  }, []);
+  }, [query]);
 
-  return wide;
+  return matches;
 }
 
 export function Modal({ title, children, close, variant, initialFocus, id, titleIcon, closeLabel = '关闭', closeDisabled }: {

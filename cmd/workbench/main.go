@@ -56,10 +56,12 @@ func main() {
 	err = pool.QueryRow(check, `SELECT to_regclass('workbench_announcement_read') IS NOT NULL
 		AND to_regclass('workbench_performance_snapshot') IS NOT NULL
 		AND to_regclass('cpms_import_file') IS NOT NULL
-		AND to_regclass('case_workspace_record') IS NOT NULL`).Scan(&schemaReady)
+		AND to_regclass('case_workspace_record') IS NOT NULL
+		AND to_regclass('workbench_notification_preferences') IS NOT NULL
+		AND to_regclass('workbench_chat_pin') IS NOT NULL`).Scan(&schemaReady)
 	cancel()
 	if err != nil || !schemaReady {
-		log.Fatal("workbench database unavailable or missing migration 0024")
+		log.Fatal("workbench database unavailable or missing migration 0031")
 	}
 	if len(os.Args) > 1 && os.Args[1] == "identity" {
 		if mode != "formal" {
@@ -102,7 +104,9 @@ func main() {
 		S3Endpoint: os.Getenv("WB_FILE_S3_ENDPOINT"), S3Bucket: os.Getenv("WB_FILE_S3_BUCKET"),
 		S3AccessKey: os.Getenv("WB_FILE_S3_ACCESS_KEY"), S3SecretKey: os.Getenv("WB_FILE_S3_SECRET_KEY"),
 		OfficeURL: os.Getenv("WB_FILE_OFFICE_URL"), OfficeSourceURL: os.Getenv("WB_FILE_OFFICE_SOURCE_URL"),
-		OfficeSecret: os.Getenv("WB_FILE_OFFICE_SECRET"), TikaURL: os.Getenv("WB_FILE_TIKA_URL"), MountedDirectory: os.Getenv("WB_FILE_MOUNT_DIRECTORY"),
+		OfficeConverterURL: os.Getenv("WB_FILE_OFFICE_CONVERTER_URL"),
+		OfficeSecret:       os.Getenv("WB_FILE_OFFICE_SECRET"), TikaURL: os.Getenv("WB_FILE_TIKA_URL"), MountedDirectory: os.Getenv("WB_FILE_MOUNT_DIRECTORY"),
+		DepartmentFileQuota: os.Getenv("WB_DEPARTMENT_FILE_QUOTA_BYTES"), DepartmentChatQuota: os.Getenv("WB_DEPARTMENT_CHAT_QUOTA_BYTES"),
 	})
 	if err != nil {
 		log.Fatal(err)

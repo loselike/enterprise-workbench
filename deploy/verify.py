@@ -7,7 +7,7 @@ import os
 import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from http.cookies import SimpleCookie
 from xml.etree import ElementTree
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -46,6 +46,10 @@ def sign_in_cookie(token):
         assert int(cookie["max-age"]) == 30 * 24 * 60 * 60
         assert not cookie["path"] and not cookie["domain"]
         return {"Cookie": f"{cookie.key}={cookie.value}"}
+
+def set_file_permissions(path, token, policy):
+    revision = request(path, token)["permissions"]["revision"]
+    return request(path + "/permissions", token, policy, extra_headers={"If-Match": revision}, method="PUT")
 
 
 def fixture_workbook(template, rows):
@@ -261,6 +265,10 @@ if os.getenv("WB_TEST_SMB_FIXTURE"):
     request(center + "/smb/content?path=../smb-outside/probe.txt", token_a, expected=400)
     assert not request(center + "/smb", token_b)["configured"]
     request(center + "/smb/content?path=probe.txt", token_b, expected=404)
+    smb_preview = center + "/smb/preview?path="
+    assert request(smb_preview + "probe.txt", token_a)["text"] == "fixture smb-a"
+    request(smb_preview + "probe.txt", token_b, expected=404)
+    request(smb_preview + "../smb-outside/probe.txt", token_a, expected=400)
     if "--write" in sys.argv:
         request(center + "/smb?name=case-fixture&kind=folder", token_a, b"", 201)
         request(center + "/smb?path=case-fixture&name=uploaded.txt", token_a, b"new smb", 201)
@@ -279,6 +287,19 @@ if "--write" in sys.argv:
     cookie_a = sign_in_cookie(token_a)
     cookie_a2 = sign_in_cookie(token_a2)
     assert request("/api/me", extra_headers=cookie_a)["systemAdmin"]
+    profile_path = "/api/me/profile"
+    request(profile_path, expected=401)
+    owner = request(profile_path, extra_headers=cookie_a)
+    peer = request(profile_path + "?code=E001", extra_headers=cookie_a2)
+    assert set(owner) == {"code", "name", "login", "department", "job", "extension", "roles"}
+    assert (owner["code"], owner["name"], owner["department"], owner["job"], owner["extension"]) == (
+        "E001", "演示员工 A1", "A 部门", "部门主管", "6101"
+    )
+    assert "系统管理员" in owner["roles"] and owner["login"] == ""
+    assert peer == {
+        "code": "E002", "name": "演示员工 A2", "login": "", "department": "A 部门",
+        "job": "案件专员", "extension": "6102", "roles": ["普通员工"],
+    }
     assert request("/api/cases/case-a/trace", extra_headers=cookie_a)["batch"]["sourceBatchCode"] == "DEMO-BATCH-A"
     request("/api/me", "invalid-pilot-code", expected=401, extra_headers=cookie_a)
     for path in ("/api/directory/presence", "/api/logout"):
@@ -672,14 +693,58 @@ if "--write" in sys.argv:
     request("/api/chat/direct", token_b, expected=404, extra_headers=conditional)
     summary = next(row for row in request("/api/chat", token_a2) if row["key"] == "direct")
     assert summary["mentions"] > 0 and summary["unread"] > 0
+    notifications = "/api/notifications"
+    request(notifications, expected=401)
+
+    def notification_thread(token, key):
+        return next((row for row in request(notifications, token)["threads"] if row["key"] == key), None)
+
+    def notification_message(token, message_id):
+        return next((row for row in request(notifications, token)["items"]
+                     if row.get("messageId") == str(message_id)), None)
+
+    def set_notification_mode(token, thread, mode, **options):
+        return request("/api/chat/" + thread + "/notification-mode", token, {"mode": mode, **options}, method="PUT")
+
+    initial_prefs = {"banner": True, "desktop": False, "sound": False, "quietStart": "", "quietEnd": ""}
+    assert request(notifications, token_a2)["preferences"] == initial_prefs
+    custom_prefs = {**initial_prefs, "banner": False, "sound": True, "quietStart": "22:00", "quietEnd": "08:00"}
+    prefs_path = notifications + "/preferences"
+    request(prefs_path, token_a2, {**custom_prefs, "quietEnd": "22:00"}, expected=400, method="PUT")
+    request(prefs_path, token_a2, {**custom_prefs, "quietStart": "9:00"}, expected=400, method="PUT")
+    assert request(prefs_path, token_a2, custom_prefs, method="PUT") == custom_prefs
+    assert request(notifications, extra_headers=sign_in_cookie(token_a2))["preferences"] == custom_prefs
+    assert request(notifications, token_a)["preferences"] == initial_prefs
+    request(prefs_path, token_a2, initial_prefs, method="PUT")
+
+    assert notification_thread(token_a2, "direct")["mode"] == "all"
+    assert notification_thread(token_a2, "department")["mode"] == "mentions"
+    assert notification_message(token_a2, chat["id"])["category"] == "mention"
+    assert notification_message(token_a, chat["id"]) is None
+    assert notification_message(token_b, chat["id"]) is None
+    request("/api/chat/department/notification-mode", token_a, {"mode": "invalid"}, expected=400, method="PUT")
+    request("/api/chat/direct/notification-mode", token_b, {"mode": "all"}, expected=404, method="PUT")
+    set_notification_mode(token_a2, "direct", "mute")
+    assert notification_message(token_a2, chat["id"]) is None
+    muted_thread = notification_thread(token_a2, "direct")
+    assert muted_thread["mode"] == "mute" and muted_thread["unread"] >= 1 and muted_thread["mentions"] >= 1
+    assert notification_thread(token_a, "direct")["mode"] == "all"
+    set_notification_mode(token_a2, "direct", "mentions")
+    set_notification_mode(token_a2, "direct", "mute", legacy=True)
+    assert notification_thread(token_a2, "direct")["mode"] == "mentions"
+    assert notification_message(token_a2, chat["id"])["category"] == "mention"
+    set_notification_mode(token_a2, "direct", "all")
     request("/api/chat/direct/read", token_a2, {"through": chat["id"]})
+    assert notification_message(token_a2, chat["id"]) is None
     after_read = request("/api/chat/direct", token_a, extra_headers=conditional)
     assert next(row for row in after_read["rows"] if row["id"] == chat["id"])["readBy"] == 1
     request("/api/chat/system", token_a, payload, 403, form_headers)
-    def post_chat(path, token, content, expected=201, reply_to=None, request_key=None):
+    def post_chat(path, token, content, expected=201, reply_to=None, request_key=None, mention=None):
         form = f"--{boundary}\r\nContent-Disposition: form-data; name=\"body\"\r\n\r\n{content}\r\n"
         if reply_to is not None:
             form += f"--{boundary}\r\nContent-Disposition: form-data; name=\"replyTo\"\r\n\r\n{reply_to}\r\n"
+        if mention is not None:
+            form += f"--{boundary}\r\nContent-Disposition: form-data; name=\"mention\"\r\n\r\n{mention}\r\n"
         headers = form_headers if request_key is None else {**form_headers, "Idempotency-Key": request_key}
         return request(path, token, (form + f"--{boundary}--\r\n").encode(), expected, headers)
 
@@ -749,6 +814,20 @@ if "--write" in sys.argv:
     group_thread = "/api/chat/" + created_group
     assert any(row["key"] == created_group for row in request("/api/chat", token_a2))
     assert all(row["key"] != created_group for row in request("/api/chat", token_b))
+    pin_path = group_thread + "/pin"
+    request(pin_path, payload={"pinned": True}, expected=401, method="PUT")
+    request(pin_path, token_a2, {}, expected=400, method="PUT")
+    request(pin_path, token_b, {"pinned": True}, expected=404, method="PUT")
+    assert request(pin_path, token_a2, {"pinned": True}, method="PUT") == {"pinned": True}
+    pinned = next(row for row in request("/api/chat", token_a2) if row["key"] == created_group)["pinnedAt"]
+    request(pin_path, token_a2, {"pinned": True}, method="PUT")
+    assert next(row for row in request("/api/chat", extra_headers=sign_in_cookie(token_a2))
+                if row["key"] == created_group)["pinnedAt"] == pinned
+    assert "pinnedAt" not in next(row for row in request("/api/chat", token_a) if row["key"] == created_group)
+    request(pin_path, token_a2, {"pinned": False}, method="PUT")
+    assert "pinnedAt" not in next(row for row in request("/api/chat", token_a2) if row["key"] == created_group)
+    print("通过：会话置顶按账号隔离、跨会话持久化、重复提交和权限校验")
+
     request(group_thread, token_b, expected=404)
     post_chat(group_thread, token_b, "非群成员不可发言", 404)
     group_message = request(group_thread, token_a, image_form, 201, form_headers)
@@ -770,6 +849,50 @@ if "--write" in sys.argv:
     assert any(row["action"] == "chat_attachment_preview" for row in request(operations + "?q=chat_attachment_preview", token_a)["items"])
     print("通过：聊天附件预览与原件下载分离、渲染水印、群聊权限与成员隔离")
 
+    request(policy_path, token_a, {"target": "E001", **default_access, "createGroup": True}, method="PUT")
+    notification_group_key = request(group_path, token_a, {**group, "title": "通知验收群"}, 201)["key"]
+    notification_group_path = "/api/chat/" + notification_group_key
+    request(policy_path, token_a, {"target": "E001", **default_access}, method="PUT")
+    plain_group = post_chat(notification_group_path, token_a, "群内普通消息提醒验收")
+    mention_group = post_chat(notification_group_path, token_a, "群内提及提醒验收", mention="演示员工 A2")
+    assert notification_message(token_a2, plain_group["id"]) is None
+    assert notification_message(token_a2, mention_group["id"])["category"] == "mention"
+    assert notification_thread(token_b, notification_group_key) is None
+    set_notification_mode(token_a2, notification_group_key, "all")
+    assert notification_message(token_a2, plain_group["id"])["category"] == "group"
+
+    group_announcement = notification_group_path + "/notification-announcement"
+    group_management = notification_group_path + "/group-management"
+    def current_group_announcement(token):
+        return next((row for row in request(notifications, token)["items"]
+                     if row["category"] == "group-announcement" and row["thread"] == notification_group_key), None)
+
+    request(group_management, token_a, {"announcement": "群公告通知验收"}, method="PUT")
+    first = current_group_announcement(token_a2)
+    assert first["preview"] == "群公告通知验收"
+    assert current_group_announcement(token_b) is None
+    request(group_announcement, token_b, {"revision": first["createdAt"]}, expected=404, method="PUT")
+    set_notification_mode(token_a2, notification_group_key, "mute")
+    assert current_group_announcement(token_a2) is None
+    set_notification_mode(token_a2, notification_group_key, "mentions")
+    assert current_group_announcement(token_a2)["key"] == first["key"]
+    request(group_management, token_a, {"announcement": "已更新的群公告"}, method="PUT")
+    request(group_announcement, token_a2, {"revision": first["createdAt"]}, expected=409, method="PUT")
+    revised = current_group_announcement(token_a2)
+    assert revised["key"] != first["key"] and revised["preview"] == "已更新的群公告"
+    request(group_announcement, token_a2, {"revision": revised["createdAt"]}, method="PUT")
+    assert current_group_announcement(token_a2) is None
+
+    members = group_management + "/members"
+    request(members, token_a, {"action": "remove", "members": ["E002"]})
+    request(group_management, token_a, {"announcement": "重新入群前的群公告"}, method="PUT")
+    request(members, token_a, {"action": "invite", "members": ["E002"]})
+    assert current_group_announcement(token_a2) is None
+    assert notification_message(token_a2, mention_group["id"]) is None
+    request(group_management, token_a, {"announcement": "重新入群后的群公告"}, method="PUT")
+    assert current_group_announcement(token_a2)["preview"] == "重新入群后的群公告"
+    print("通过：两账号提醒偏好持久化和隔离、私聊与群聊三档提醒、静音保留未读、群公告与重新入群可见范围")
+
     old_body = "旧消息定位验收 %_ " + "历史分案材料已归档，交接清单与审核结果已复核。 " * 8 + "完整历史命中"
     old_message = post_chat(group_thread, token_a, old_body)
     for index in range(55):
@@ -779,6 +902,15 @@ if "--write" in sys.argv:
     search = request(history + "?q=" + quote("完整历史命中"), token_a2)
     assert len(search["rows"]) == 1 and search["rows"][0]["id"] == old_message["id"]
     assert "完整历史命中" in search["rows"][0]["snippet"] and search["nextBefore"] is None
+    shanghai = timezone(timedelta(hours=8))
+    sent_on = datetime.fromisoformat(search["rows"][0]["createdAt"]).astimezone(shanghai).date()
+    sender = quote(search["rows"][0]["sender"])
+    filtered_history = history + "?q=" + quote("完整历史命中") + "&sender=" + sender
+    assert request(filtered_history + f"&from={sent_on}&to={sent_on}", token_a2) == search
+    assert request(filtered_history + f"&from={sent_on + timedelta(days=1)}", token_a2)["rows"] == []
+    assert request(history + "?sender=" + quote("不存在的发送人"), token_a2)["rows"] == []
+    request(history + "?from=2026-11-28&to=2026-11-27", token_a2, expected=400)
+    request(filtered_history, token_b, expected=404)
     across = "/api/chat/search?q=" + quote("完整历史命中")
     matches = request(across, token_a2)
     assert [(hit["id"], hit["thread"]) for hit in matches] == [(old_message["id"], created_group)]
@@ -819,7 +951,77 @@ if "--write" in sys.argv:
     request(center + "/upload?view=department&parent=" + folder + "&name=case-center.txt", token_a, b"duplicate", 409)
     request(center + "?view=department&parent=" + folder, token_b, expected=404)
     assert request(center + "/" + cent_file + "/content", token_a2) == b"file center"
+    file_detail = center + "/" + cent_file
+    assert request(file_detail, token_a)["file"]["canMove"]
+    assert not request(file_detail, token_a2)["file"]["canMove"]
+    targets = request(center + "?view=department&parent=" + folder + "&page=1&size=20&sort=name&direction=asc", token_a2)["items"]
+    shared_target = next(row for row in targets if row["id"] == subfolder)
+    assert shared_target["canReceive"] and not shared_target["canManage"]
+    read_only = request(center + "/folders", token_a, {
+        "view": "department", "parent": "", "name": "移动权限验收"
+    }, 201)["id"]
+    set_file_permissions(center + "/" + read_only, token_a, {
+        "inherit": False, "download": True, "print": True, "watermark": False,
+        "grants": [{"type": "person", "subject": "E002", "level": "read"}]
+    })
+    assert request(center + "/" + read_only, token_a)["file"]["canReceive"]
+    assert not request(center + "/" + read_only, token_a2)["file"]["canReceive"]
+    peer_file = request(center + "/upload?view=department&name=move-permissions.txt", token_a2, b"move", 201)["id"]
+    assert request(center + "/" + peer_file, token_a2)["file"]["canMove"]
+    request(center + "/actions", token_a2, {"action": "move", "ids": [peer_file], "parent": read_only}, 403)
+    assert request(center + "/" + peer_file, token_a2)["file"]["parent"] == ""
+    print("通过：文件移动来源与目标权限匹配，共享目录可写及只读目标拒绝")
+
     request(center + "/" + cent_file + "/content", token_b, expected=404)
+    def preview_fixture(name, data):
+        return center + "/" + request(
+            center + "/upload?view=department&parent=" + folder + "&name=" + quote(name), token_a, data, 201
+        )["id"]
+
+    csv_data = ('名称,摘要,来源\r\n甲,"有逗号,有换行\r\n和""双引号""",渠道\r\n乙,简表\r\n').encode("utf-8-sig")
+    csv_file = preview_fixture("preview.csv", csv_data)
+    expected_rows = [["名称", "摘要", "来源"], ["甲", '有逗号,有换行\n和"双引号"', "渠道"], ["乙", "简表"]]
+    request(csv_file + "/preview", expected=401)
+    request(csv_file + "/preview", token_b, expected=404)
+    preview = request(csv_file + "/preview", token_a)
+    assert preview == {"format": "csv", "rows": expected_rows, "columns": 3, "truncated": False, "canDownload": True}
+    assert request(csv_file + "/content", token_a) == csv_data
+    permission = {"inherit": False, "download": False, "print": False, "watermark": False,
+                  "grants": [{"type": "person", "subject": "E002", "level": "read"}]}
+    set_file_permissions(csv_file, token_a, permission)
+    preview = request(csv_file + "/preview", token_a2)
+    assert not preview["canDownload"] and preview["rows"] == expected_rows
+    request(csv_file + "/content", token_a2, expected=403)
+    assert any(event["action"] == "file_view" for event in request(csv_file, token_a)["activity"])
+    set_file_permissions(csv_file, token_a, {**permission, "grants": []})
+    request(csv_file + "/preview", token_a2, expected=404)
+
+    tsv_file = preview_fixture("preview.tsv", "部门\t城市\n财务\t重庆\n".encode("gb18030"))
+    assert request(tsv_file + "/preview", token_a)["rows"] == [["部门", "城市"], ["财务", "重庆"]]
+    broken_file = preview_fixture("broken.csv", b'id,value\n1,un"escaped\n')
+    broken = request(broken_file + "/preview", token_a)
+    assert broken["malformed"] and broken["format"] == "text" and 'un"escaped' in broken["text"]
+    large_file = preview_fixture("large.csv", b'id,value\n1,complete\n2,"' + b"x" * (520 * 1024) + b'"\n')
+    large = request(large_file + "/preview", token_a)
+    assert large["truncated"] and large["rows"] == [["id", "value"], ["1", "complete"]]
+    assert request(center + "/" + cent_file + "/preview", token_a)["text"] == "file center"
+    watermarked_folder = request(center + "/folders", token_a, {
+        "view": "department", "parent": folder, "name": "水印范围验收"
+    }, 201)["id"]
+    protected_file = request(
+        center + "/upload?view=department&parent=" + watermarked_folder + "&name=protected.csv", token_a, b"id\n1", 201
+    )["id"]
+    set_file_permissions(center + "/" + watermarked_folder, token_a, {
+        **permission, "watermark": True
+    })
+    # Folder policies watermark PDFs only; their download restriction applies to CSV as well.
+    protected = request(center + "/" + protected_file + "/preview", token_a2)
+    assert protected["rows"] == [["id"], ["1"]] and not protected["canDownload"]
+    request(center + "/" + protected_file + "/content", token_a2, expected=403)
+
+    raw_file = preview_fixture("non-preview.bin", b"not supported")
+    request(raw_file + "/preview", token_a, expected=415)
+    print("通过：CSV/TSV 列解析、中文编码、文本回退、有限读取、预览审计及只读权限")
     request(center + "/" + cent_file + "/favorite", token_a, {"favorite":True}, method="PUT")
     assert cent_file in {row["id"] for row in request(center + "?view=favorites", token_a)}
     assert cent_file in {row["id"] for row in request(center + "?view=recent", token_a2)}
@@ -834,6 +1036,7 @@ if "--write" in sys.argv:
     nested_search = center + "/search?q=case-center.txt"
     nested = next(row for row in request(nested_search, token_a2) if row["id"] == cent_file)
     assert nested["location"] == item["location"] and nested["matchedName"]
+    assert nested["canLocate"] and nested["locationIds"] == [folder, subfolder]
     assert request(nested_search, token_b) == []
     assert [row["id"] for row in request(center + "/search?q=" + quote("验证子目录"), token_a2)] == [subfolder]
     request(center + "/actions", token_a, {"action":"copy","ids":[cent_file],"parent":folder})
@@ -849,18 +1052,44 @@ if "--write" in sys.argv:
     request(center + "/" + personal + "/content", token_a2, expected=404)
     private_search = center + "/search?q=private-center.txt"
     assert request(private_search, token_a2) == []
-    request(center + "/" + personal + "/shares", token_a, {"members":["E002"]}, method="PUT")
-    assert [row["id"] for row in request(private_search, token_a2)] == [personal]
-    request(center + "/" + personal + "/shares", token_a, {"members":["E003"]}, expected=403, method="PUT")
+    personal_path = center + "/" + personal
+    initial = request(personal_path, token_a)["permissions"]["revision"]
+    request(personal_path + "/shares", token_a, {"members":["E002"]}, expected=428, method="PUT")
+    request(personal_path + "/shares", token_a, {"members":["E002"]}, extra_headers={"If-Match":initial}, method="PUT")
+    shared_hit, = request(private_search, token_a2)
+    assert shared_hit["id"] == personal and not shared_hit["canLocate"] and shared_hit["locationIds"] == []
+    shared_revision = request(personal_path, token_a)["permissions"]["revision"]
+    request(personal_path + "/shares", token_a, {"members":["E003"]}, expected=403,
+            extra_headers={"If-Match":shared_revision}, method="PUT")
     assert request(center + "/" + personal + "/content", token_a2) == b"private"
     request(center + "/" + personal + "/content", token_b, expected=404)
     assert personal in {row["id"] for row in request(center + "?view=shared", token_a)}
     assert personal in {row["id"] for row in request(center + "?view=received", token_a2)}
-    request(center + "/" + personal + "/shares", token_a, {"members":[]}, method="PUT")
+    request(personal_path + "/shares", token_a, {"members":[]}, extra_headers={"If-Match":shared_revision}, method="PUT")
+    request(personal_path + "/shares", token_a, {"members":["E002"]}, expected=412,
+            extra_headers={"If-Match":shared_revision}, method="PUT")
     request(center + "/" + personal + "/content", token_a2, expected=404)
     assert request(private_search, token_a2) == []
     assert any(event["action"]=="file_move" for event in request(center + "/" + cent_file, token_a)["activity"])
     print("通过：文件夹、上传下载、收藏、访问记录、批量下载、跨目录搜索及授权撤销、移动复制和回收恢复")
+
+    folder_path = center + "/" + folder
+    file_path = center + "/" + cent_file
+    inherited_revision = request(file_path, token_a)["permissions"]["revision"]
+    base_revision = request(folder_path, token_a)["permissions"]["revision"]
+    policy = {"inherit":False,"download":False,"print":False,"watermark":False,
+              "grants":[{"type":"person","subject":"E002","level":"read"}]}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: request(folder_path + "/permissions", token_a, policy,
+            expected=(200,412), extra_headers={"If-Match":base_revision}, method="PUT"), range(2)))
+    assert sum(result.get("ok") is True for result in results) == 1
+    request(file_path + "/permissions", token_a, policy, expected=412,
+            extra_headers={"If-Match":inherited_revision}, method="PUT")
+    request(center + "/download", token_a2, {"ids":[cent_file]}, expected=403)
+    request(folder_path + "/permissions", token_a, {"inherit":True},
+            extra_headers={"If-Match":request(folder_path, token_a)["permissions"]["revision"]}, method="PUT")
+    assert request(file_path + "/content", token_a2) == b"file center"
+    print("通过：两会话并发授权仅一次提交成功、继承修订校验、旧协作面板拒绝、批量下载遵循授权")
 
     announcements = "/api/home/announcements"
     request(announcements, expected=401)
@@ -872,12 +1101,18 @@ if "--write" in sys.argv:
     issued = request(announcements, token_a, sample, expected=201)
     assert request(announcements, token_b)["items"][0]["id"] == issued["id"]
     assert not request(announcements, token_a2)["items"][0]["read"]
+    company_key = "company:" + issued["id"]
+    assert any(row["key"] == company_key and row["preview"] == sample["body"]
+               for row in request(notifications, token_a2)["items"])
+    assert all(row["key"] != company_key for row in request(notifications, token_a)["items"])
     mark = announcements + "/" + issued["id"] + "/read"
     request(mark, token_a2, method="PUT", expected=204)
     request(mark, token_a2, method="PUT", expected=204)
     request(announcements + "/not-an-id/read", token_a2, method="PUT", expected=404)
     assert request(announcements, token_a2)["items"][0]["read"]
     assert not request(announcements, token_b)["items"][0]["read"]
+    assert all(row["key"] != company_key for row in request(notifications, token_a2)["items"])
+    assert any(row["key"] == company_key for row in request(notifications, token_b)["items"])
     assert request("/api/home/tasks", token_a2) == {"items": [], "hasNext": False}
     accounts = request(admin_users, token_a)["items"]
     assert any(permission["id"] == "accounts" and permission["state"] == "生效" for permission in accounts[0]["permissions"])
@@ -1039,5 +1274,81 @@ if "--write" in sys.argv:
     assert request(params + "&page=99", token_a2)["page"] == 2
     assert request(params + "&page=1&q=page-01&type=other", token_a2)["items"][0]["id"] == staged["page-01.txt"]
     assert request(params + "&page=1&type=word", token_a2)["total"] == 0
+    focused_path = params + "&focus=" + staged["page-21.txt"]
+    focused = request(focused_path + "&page=1", token_a2)
+    remaining = request(focused_path + "&page=2", token_a2)
+    assert focused["items"][0]["id"] == staged["page-21.txt"]
+    assert len({row["id"] for row in focused["items"] + remaining["items"]}) == focused["total"] == 22
+    request(params + "&page=1&focus=invalid", token_a2, expected=400)
     request(params + "&page=1", token_b, expected=404)
     print("通过：文件目录服务端排序、跨页不重复、文件类型及名称筛选、跨部门拒绝")
+
+    department_chat = "/api/chat/department"
+    anchor = post_chat(department_chat, token_a, "断线补齐起点")["id"]
+    request(department_chat + "/read", token_a, {"through": anchor})
+    delivered = [
+        post_chat(department_chat, token_a2, f"断线补齐 {index}")["id"]
+        for index in range(55)
+    ]
+    snapshot = request(department_chat, token_a)
+    assert snapshot["readThrough"] == anchor and snapshot["earlierUnread"]
+    assert [row["id"] for row in snapshot["rows"]] == delivered[-50:]
+    catchup = department_chat + f"?until={delivered[-1]}&after="
+    first = request(catchup + str(anchor), token_a)
+    rest = request(catchup + str(first["rows"][-1]["id"]), token_a)
+    assert first["more"] and not rest["more"]
+    assert [row["id"] for row in first["rows"] + rest["rows"]] == delivered
+    request(department_chat + f"?after={anchor}&before={delivered[-1]}", token_a, expected=400)
+    assert request(department_chat, token_a)["readThrough"] == anchor
+    request(department_chat + "/read", token_a, {"through": delivered[-1]})
+    assert request(department_chat, token_a)["readThrough"] == delivered[-1]
+    print("通过：两个账号跨页补齐 55 条消息，前向游标范围，读取消息与更新已读分离")
+
+    upload_key = str(uuid.uuid4())
+    receipt = center + "/upload-receipt?request=" + upload_key
+    target = center + f"/upload?view=department&parent={paged_folder}&name=receipt.txt&request={upload_key}"
+    request(receipt, token_a, expected=404)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        committed, replayed = pool.map(lambda _: request(target, token_a, b"exact file bytes", (200, 201)), range(2))
+    assert committed == replayed == request(receipt, token_a)
+    request(receipt, token_a2, expected=404)
+    request(target, token_a, b"different body", 409)
+    request(target.replace("receipt.txt", "other.txt"), token_a, b"exact file bytes", 409)
+    request(target.replace(upload_key, str(uuid.uuid4())), token_a, b"exact file bytes", 409)
+    assert request(params + "&page=1&q=receipt.txt", token_a2)["total"] == 1
+    print("通过：上传回执按账号隔离、并发重试返回原文件、变更内容和目录冲突被拒绝")
+
+    versioned = request(center + "/upload?view=department&name=history-test.txt",
+                        token_a, b"original", 201)["id"]
+    item_path = center + "/" + versioned
+    versions_path = item_path + "/versions"
+    def condition(current):
+        return {"If-Match":f'"v{current}"'}
+    assert request(versions_path, token_a2)[0]["number"] == 1
+    request(versions_path, token_a2, b"forbidden", 403, condition(1))
+    request(versions_path, token_b, expected=404)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = list(pool.map(lambda _: request(versions_path, token_a, b"revision 2",
+            (200,412), condition(1)), range(2)))
+    assert [result["version"] for result in attempts if result.get("ok")] == [2]
+    assert request(item_path + "/content?version=1", token_a2) == b"original"
+    request(versions_path + "/1/restore", token_a, b"", 412, condition(1))
+    assert request(versions_path + "/1/restore", token_a, b"", 200, condition(2))["version"] == 3
+    assert request(item_path + "/content", token_a2) == b"original"
+    assert request(item_path + "/content?version=2", token_a2) == b"revision 2"
+    for number in range(4,53):
+        assert request(versions_path, token_a, f"revision {number}".encode(), 200, condition(number-1))["version"] == number
+    latest = request(versions_path, token_a2)
+    earlier = request(versions_path + "?before=" + str(latest[-1]["number"]), token_a2)
+    assert len(latest) == 50
+    assert [row["number"] for row in latest + earlier] == list(range(52,0,-1))
+    assert request(item_path + "/content?version=1", token_a2) == b"original"
+    restrict = {"inherit":False,"download":False,"print":False,"watermark":False,
+                "grants":[{"type":"person","subject":"E002","level":"read"}]}
+    request(item_path + "/permissions", token_a, restrict, method="PUT",
+            extra_headers={"If-Match":request(item_path, token_a)["permissions"]["revision"]})
+    assert request(versions_path, token_a2)[0]["number"] == 52
+    request(item_path + "/content?version=1", token_a2, expected=403)
+    request(versions_path + "/1/restore", token_a2, b"", 403, condition(52))
+    assert any(row["action"] == "file_version_restore" for row in request(item_path, token_a)["activity"])
+    print("通过：普通文件 52 个版本及分页、并发写保护、历史恢复生成新版本、历史下载遵循当前权限")

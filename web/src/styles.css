@@ -202,10 +202,6 @@ tbody td.reference { font-weight: var(--weight-semibold); }
 .facts dd { overflow-wrap: anywhere; font-weight: var(--weight-semibold); }
 .detail-actions, .assignment-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .assignment-form select { flex: 1 1 120px; }
-.text-preview {
-  max-height: 260px; overflow: auto; margin: 0; padding: 8px; border: 1px solid var(--border); background: #f5f7fc;
-  border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere;
-}
 .timeline { list-style: none; padding: 0; }
 .timeline li { display: grid; grid-template-columns: 25px minmax(0, 1fr); gap: 8px; padding: 0 0 11px; position: relative; }
 .timeline li:not(:last-child)::after { position: absolute; width: 1px; background: var(--border); left: 11px; top: 25px; bottom: 0; content: ""; }

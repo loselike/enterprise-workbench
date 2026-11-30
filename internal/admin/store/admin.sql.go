@@ -529,6 +529,51 @@ func (q *Queries) LockManagedAccount(ctx context.Context, arg LockManagedAccount
 	return i, err
 }
 
+const personalProfile = `-- name: PersonalProfile :one
+SELECT p.code, p.name, d.name AS department, p.job, p.extension,
+       COALESCE(w.username, '')::text AS login, p.communication_admin, p.performance_rule_admin,
+       p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader
+FROM pilot_directory_person p
+JOIN workbench_department d ON d.id = p.department
+LEFT JOIN workbench_password w ON w.account_code = p.code
+WHERE p.code = $1 AND p.account_enabled
+`
+
+type PersonalProfileRow struct {
+	Code                       string
+	Name                       string
+	Department                 string
+	Job                        string
+	Extension                  string
+	Login                      string
+	CommunicationAdmin         bool
+	PerformanceRuleAdmin       bool
+	PerformanceSettlementAdmin bool
+	CaseAssignee               bool
+	SystemAdmin                bool
+	AuditReader                bool
+}
+
+func (q *Queries) PersonalProfile(ctx context.Context, code string) (PersonalProfileRow, error) {
+	row := q.db.QueryRow(ctx, personalProfile, code)
+	var i PersonalProfileRow
+	err := row.Scan(
+		&i.Code,
+		&i.Name,
+		&i.Department,
+		&i.Job,
+		&i.Extension,
+		&i.Login,
+		&i.CommunicationAdmin,
+		&i.PerformanceRuleAdmin,
+		&i.PerformanceSettlementAdmin,
+		&i.CaseAssignee,
+		&i.SystemAdmin,
+		&i.AuditReader,
+	)
+	return i, err
+}
+
 const recordAccountChange = `-- name: RecordAccountChange :exec
 INSERT INTO pilot_audit (department, actor, action, target, source_ip, account_change)
 VALUES ($1, $2, 'admin_account_changed', $3,

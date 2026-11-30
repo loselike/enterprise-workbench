@@ -1,0 +1,14 @@
+.personal-center-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--layout-gap);
+  padding: var(--space);
+  border-radius: var(--radius);
+  background: var(--canvas);
+  font-size: var(--text-section);
+  overflow-wrap: anywhere;
+}
+.personal-center-identity .profile-avatar { width: 2.5rem; height: 2.5rem; flex: 0 0 auto; }
+.personal-center .facts { padding: var(--layout-gap); }
+.personal-center-roles { display: flex; flex-wrap: wrap; gap: 4px; }
+.personal-center-error .button { justify-self: start; }

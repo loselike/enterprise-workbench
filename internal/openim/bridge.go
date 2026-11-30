@@ -55,6 +55,7 @@ type Bridge struct {
 	mu          sync.Mutex
 	pending     map[string]pendingEvent
 	subscribers map[Target]map[chan int64]struct{}
+	inboxes     map[chan Event]map[Target]struct{}
 	listeners   int
 
 	// Accessed only by the worker.
@@ -84,6 +85,7 @@ func New(ctx context.Context, address, admin, secret string) (*Bridge, error) {
 		},
 		queue: make(chan Event, capacity), pending: make(map[string]pendingEvent),
 		subscribers: make(map[Target]map[chan int64]struct{}),
+		inboxes:     make(map[chan Event]map[Target]struct{}),
 	}
 	go bridge.run()
 	return bridge, nil
@@ -125,6 +127,28 @@ func (b *Bridge) Subscribe(target Target) (<-chan int64, func(), bool) {
 	}, true
 }
 
+// SubscribeInbox uses a single listener for a user's visible conversations.
+func (b *Bridge) SubscribeInbox(targets map[Target]struct{}) (<-chan Event, func(map[Target]struct{}), func(), bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.listeners >= capacity {
+		return nil, nil, nil, false
+	}
+	ch := make(chan Event, 1)
+	b.inboxes[ch] = targets
+	b.listeners++
+	return ch, func(current map[Target]struct{}) {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			b.inboxes[ch] = current
+		}, func() {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			delete(b.inboxes, ch)
+			b.listeners--
+		}, true
+}
+
 func (b *Bridge) Callback(w http.ResponseWriter, req *http.Request) {
 	var callback struct {
 		Command string `json:"callbackCommand"`
@@ -152,6 +176,16 @@ func (b *Bridge) Callback(w http.ResponseWriter, req *http.Request) {
 			default:
 			}
 			ch <- event.event.MessageID
+		}
+		for ch, targets := range b.inboxes {
+			if _, ok := targets[event.event.Target]; !ok {
+				continue
+			}
+			select {
+			case <-ch:
+			default:
+			}
+			ch <- event.event
 		}
 	}
 	b.mu.Unlock()

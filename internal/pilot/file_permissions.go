@@ -2,6 +2,8 @@ package pilot
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net"
 	"net/http"
@@ -18,8 +20,10 @@ import (
 )
 
 var (
-	errRestrictedTransfer = errors.New("restricted file transfer")
-	errIndividualDownload = errors.New("single file download required")
+	errRestrictedTransfer     = errors.New("restricted file transfer")
+	errIndividualDownload     = errors.New("single file download required")
+	errPolicyRevisionRequired = errors.New("file access revision required")
+	errPolicyChanged          = errors.New("file access changed")
 )
 
 type auditIPKey struct{}
@@ -72,6 +76,7 @@ type fileAccess struct {
 	Level     string `json:"level"`
 	PolicyID  string `json:"-"`
 	Source    string `json:"source,omitempty"`
+	Revision  string `json:"revision,omitempty"`
 	CanManage bool   `json:"canManage"`
 }
 
@@ -95,10 +100,10 @@ func loadFileAccess(ctx context.Context, tx pgx.Tx, id string, user cases.Identi
 func readFilePermissions(ctx context.Context, tx pgx.Tx, id string, user cases.Identity, canManage bool) (fileAccess, error) {
 	result, err := loadFileAccess(ctx, tx, id, user)
 	result.CanManage = canManage
-	if err != nil || result.PolicyID == "" {
+	if err != nil {
 		return result, err
 	}
-	if result.Inherit {
+	if result.Inherit && result.PolicyID != "" {
 		var owner bool
 		if err := tx.QueryRow(ctx, `SELECT name,uploaded_by=$2 FROM pilot_file WHERE id=$1::uuid`, result.PolicyID, user.Name).Scan(&result.Source, &owner); err != nil {
 			return result, err
@@ -110,12 +115,75 @@ func readFilePermissions(ctx context.Context, tx pgx.Tx, id string, user cases.I
 	if !result.CanManage {
 		return result, nil
 	}
+	result.Revision, err = filePolicyRevision(ctx, tx, id, result.PolicyID)
+	if err != nil || result.PolicyID == "" {
+		return result, err
+	}
 	rows, err := tx.Query(ctx, `SELECT subject_type,subject,level FROM pilot_file_grant
 		WHERE file_id=$1::uuid ORDER BY subject_type,subject`, result.PolicyID)
 	if err == nil {
 		result.Grants, err = pgx.CollectRows(rows, pgx.RowToStructByPos[fileGrant])
 	}
 	return result, err
+}
+
+func filePolicyRevision(ctx context.Context, tx pgx.Tx, id, policy string) (string, error) {
+	var revision, inherited string
+	err := tx.QueryRow(ctx, `SELECT COALESCE(f.access_revision::text,''), COALESCE(p.access_revision::text,'')
+		FROM pilot_file f LEFT JOIN pilot_file p ON p.id=NULLIF($2,'')::uuid WHERE f.id=$1::uuid`,
+		id, policy).Scan(&revision, &inherited)
+	if err != nil {
+		return "", err
+	}
+	hash := sha256.Sum256([]byte(id + ":" + revision + ":" + policy + ":" + inherited))
+	return `"` + hex.EncodeToString(hash[:]) + `"`, nil
+}
+
+func requireFilePolicyRevision(req *http.Request, current string) error {
+	match := strings.TrimSpace(req.Header.Get("If-Match"))
+	switch {
+	case match == "":
+		return errPolicyRevisionRequired
+	case match != current || current == "":
+		return errPolicyChanged
+	default:
+		return nil
+	}
+}
+
+type filePolicyAudit struct {
+	Policy        filePermissions `json:"policy"`
+	PolicyID      string          `json:"policySource,omitempty"`
+	Collaborators []string        `json:"collaborators"`
+}
+
+func filePolicySnapshot(ctx context.Context, tx pgx.Tx, id string, access fileAccess) (filePolicyAudit, error) {
+	rows, err := tx.Query(ctx, `SELECT p.code FROM pilot_file_share s
+		JOIN pilot_directory_person p ON p.name=s.member WHERE s.file_id=$1::uuid ORDER BY p.code`, id)
+	if err != nil {
+		return filePolicyAudit{}, err
+	}
+	members, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	return filePolicyAudit{Policy: access.filePermissions, PolicyID: access.PolicyID, Collaborators: members}, err
+}
+
+func recordFilePolicyChange(req *http.Request, tx pgx.Tx, user cases.Identity, id, action string, before filePolicyAudit) error {
+	ctx := req.Context()
+	if _, err := tx.Exec(ctx, `UPDATE pilot_file SET access_revision=gen_random_uuid() WHERE id=$1::uuid`, id); err != nil {
+		return err
+	}
+	access, err := readFilePermissions(ctx, tx, id, user, true)
+	if err != nil {
+		return err
+	}
+	after, err := filePolicySnapshot(ctx, tx, id, access)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO pilot_audit (department, actor, action, target, source_ip, file_access_change)
+		VALUES ($1,$2,$3,$4,NULLIF($5,'')::inet,jsonb_build_object('before',$6::jsonb,'after',$7::jsonb))`,
+		user.Department, user.Name, action, id, sourceIP(ctx), before, after)
+	return err
 }
 
 func (s service) saveFilePermissions(w http.ResponseWriter, req *http.Request, user cases.Identity) {
@@ -141,25 +209,25 @@ func (s service) saveFilePermissions(w http.ResponseWriter, req *http.Request, u
 		if !facts.Allows(authorization.ManageFilePolicy) {
 			return errFileScope
 		}
-		// Resolve the effective ancestor before evaluating whether it may be replaced.
-		access, err := loadFileAccess(ctx, tx, id, user)
+		access, err := readFilePermissions(ctx, tx, id, user, entry.CanManage)
 		if err != nil {
 			return err
 		}
-		if owner := access.PolicyID; owner != "" && owner != id {
-			facts.InheritedPolicy = true
-			if err := tx.QueryRow(ctx, "SELECT uploaded_by=$2 FROM pilot_file WHERE id=$1::uuid", owner, user.Name).Scan(&facts.PolicyOwner); err != nil {
-				return err
-			}
-			if !facts.Allows(authorization.ManageFilePolicy) {
-				return errFileScope
-			}
+		if !access.CanManage {
+			return errFileScope
+		}
+		if err := requireFilePolicyRevision(req, access.Revision); err != nil {
+			return err
+		}
+		before, err := filePolicySnapshot(ctx, tx, id, access)
+		if err != nil {
+			return err
 		}
 		if input.Inherit {
 			if _, err := tx.Exec(ctx, "DELETE FROM pilot_file_policy WHERE file_id=$1::uuid", id); err != nil {
 				return err
 			}
-			return audit(ctx, tx, user, "file_permissions", id)
+			return recordFilePolicyChange(req, tx, user, id, "file_permissions", before)
 		}
 		if input.Watermark && entry.Kind == "file" && !isPDFName(entry.Name) {
 			return errUnsupportedPDF
@@ -199,7 +267,7 @@ func (s service) saveFilePermissions(w http.ResponseWriter, req *http.Request, u
 				return err
 			}
 		}
-		return audit(ctx, tx, user, "file_permissions", id)
+		return recordFilePolicyChange(req, tx, user, id, "file_permissions", before)
 	})
 	if err != nil {
 		s.recordFileFailure(req, user, id, "file_permissions", err)

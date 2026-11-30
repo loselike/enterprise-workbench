@@ -61,6 +61,7 @@ var auditActionLabels = map[string]string{
 	"file_restore":                    "从回收站恢复",
 	"file_version_upload":             "上传文件版本",
 	"file_version_restore":            "恢复文件版本",
+	"smb_view":                        "预览共享目录文件",
 	"smb_download":                    "下载共享目录文件",
 	"smb_upload":                      "上传共享目录文件",
 	"smb_folder_create":               "创建共享目录文件夹",

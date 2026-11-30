@@ -56,6 +56,8 @@ ssh 47 "sed -n 's/^WB_DEMO_TEAM_A_TOKEN=//p' /opt/enterprise-workbench/.env"
 
 已部署的测试数据库升级时，先备份数据库，再按顺序执行尚未应用的 `migrations/` 脚本。新建 Compose 数据库会按顺序初始化全部迁移。
 
+文件中心和会话附件按部门使用字节配额。文件中心默认 10 GiB，包含回收站及历史版本，文件夹不占字节。会话附件默认 2 GiB，归入发送者所在部门。使用 `WB_DEPARTMENT_FILE_QUOTA_BYTES` 和 `WB_DEPARTMENT_CHAT_QUOTA_BYTES` 为所有部门设置各自适用的字节上限。已有部署在更新应用之前先应用 `0026_upload_receipts_and_chat_quota.sql`。该脚本新增回执和配额字段，既有文件不需要重传。
+
 ## 本地运行
 
 需要 Go 1.24、Node.js 22 或兼容版本，以及 PostgreSQL 16 的独立空数据库。运行以下命令前设置 `WB_DATABASE_URL` 和三个互不相同且不少于 16 字符的演示访问码环境变量。
@@ -84,6 +86,13 @@ psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0017_chat_group_managem
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0018_file_services.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0019_chat_file_storage.sql
 psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0020_case_assignees.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0021_operational_workflows.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0022_performance_snapshot.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0023_cpms_import.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0024_cpms_case_workspace.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0025_chat_rules_and_send_requests.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0026_upload_receipts_and_chat_quota.sql
+psql "$WB_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0027_file_policy_revisions_and_index_leases.sql
 WB_DEMO_PORT=18147 go run ./cmd/workbench
 ```
 
@@ -103,12 +112,18 @@ WB_DEMO_PORT=18147 go run ./cmd/workbench
 
 在部署主机上按部门挂载已授权的 Windows 共享目录，并将对应目录绑定到工作台容器。后端按认证用户的部门选择映射。前端显示外部存储名称与相对目录，Windows 地址、共享凭证和主机挂载路径由部署配置管理。
 
+文件权限和协作名单共用版本校验。读取文件详情后，将响应中 `permissions.revision` 原样传给保存请求的 `If-Match`。保存冲突返回 412，缺少版本返回 428。成功的变更在操作审计中记录授权前后的状态。
+
+批量下载按文件版本准备私有临时 ZIP，交付前再次检查权限和文件版本。每个应用进程最多并行打包两份，每份上限 40 MiB。启用专用 Linux 文件挂载时使用挂载目录中的临时文件，其余环境使用系统临时目录。
+
 使用 `deploy/compose.smb.example.yaml` 作为只读挂载示例。A 部门读取 `WB_SMB_TEAM_A_PATH`，B 部门读取 `WB_SMB_TEAM_B_PATH`。如需允许上传和新建目录，同时配置对应的 `WB_SMB_TEAM_A_WRITE=1` 或 `WB_SMB_TEAM_B_WRITE=1`，并授权服务用户写入指定挂载点。默认只读。工作台原生目录支持批量移动、复制、回收和恢复，SMB 外部目录支持浏览、下载及启用后写入。
 
 
 ### PDF 在线预览
 
-工作台原生 PDF 支持缩略图、分页缩放、内部授权、独立的下载和打印控制、带工号与 UTC 时间的页内水印，以及保留历史的版本恢复。测试环境每份 PDF 限 5 MB、40 页、10 个版本。带水印的下载与打印使用逐页渲染的 PDF。SMB 文件的访问遵循挂载授权。
+文件中心内置目录中的文件可上传新版本、查看版本历史、按当前下载权限获取历史内容。恢复历史内容会生成一个新版本。版本体积计入部门配额，普通文件沿用文件中心的单文件限制。文件版本写入支持通过 `If-Match: "vN"` 检查当前版本号，版本列表支持 `?before=N` 查阅更早记录。
+
+PDF 支持缩略图、分页缩放、独立的下载和打印控制、带工号与 UTC 时间的页内水印。上传 PDF 新版本限 5 MB 和 40 页。带水印的下载与打印使用逐页渲染的 PDF。SMB 文件的访问遵循挂载授权。
 
 公网测试环境通过 Caddy 反向代理。使用 `WB_TRUSTED_PROXY_IP` 指定应用所见的代理连接 IP，应用仅接受该代理附加的来源地址。旧审计记录可能没有来源地址。
 
@@ -126,3 +141,5 @@ WB_DEMO_PORT=18147 go run ./cmd/workbench
 在工作台所在 Linux 主机挂载专用的文件目录。同机使用本地数据盘，分机将专用内网 NFSv4 导出挂载到同一路径。容器使用 UID/GID `65532:65532`，该账号需要专用目录的读写权限。NFS 应仅向工作台服务器导出，保留 `root_squash`，并使用支持文件同步与硬链接的文件系统。管理员确认目标数据盘或 NFS 已挂载后，在该目录内创建内容为 `workbench-files-v1` 加换行的 `.workbench-storage` 标记文件，并使应用账号可读。升级数据库后，在原 Compose 配置上叠加 `deploy/compose.linux-storage.yaml`（发布包中为 `compose.linux-storage.yaml`），将 `WB_FILE_LINUX_PATH` 设为主机挂载路径。应用检查标记文件，缺盘时启动或文件操作失败。
 
 新上传的文件中心文件和聊天附件优先写入 Linux 数据盘。工作台继续使用 PostgreSQL 保存名称、部门、群成员、授权和审计，数据库中已有的文件仍可访问。已有 S3 对象继续使用原有 S3 配置，部署 Linux 挂载时保留该配置，直到这些对象另行迁移。员工从网页访问个人文件、部门目录和获授权的共享文件，服务端统一执行查看、预览、下载、正文搜索及聊天附件权限。Linux 数据目录由工作台专用，对员工直接开放映射盘时应使用单独的共享目录及权限。备份时同时保留数据库和 Linux 数据盘，使用包含挂载的最终 Compose 配置进行恢复。
+
+配套备份的暂停写入、恢复步骤、引用清单和权限验收见 [Linux 文件与数据库备份恢复](docs/FILE_BACKUP_RESTORE.md)。

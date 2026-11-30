@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"workbench.local/workbench/internal/cases"
 )
@@ -35,6 +36,11 @@ func (s service) fileCenterPage(w http.ResponseWriter, req *http.Request, user c
 		return
 	}
 	fileType := params.Get("type")
+	var focus pgtype.UUID
+	if value := params.Get("focus"); value != "" && focus.Scan(value) != nil {
+		failure(w, http.StatusBadRequest, "请选择有效的文件")
+		return
+	}
 	if !slices.Contains([]string{"", "folder", "word", "spreadsheet", "pdf", "other"}, fileType) {
 		failure(w, http.StatusBadRequest, "请选择有效的文件类型")
 		return
@@ -82,12 +88,12 @@ func (s service) fileCenterPage(w http.ResponseWriter, req *http.Request, user c
 			return err
 		}
 		result.Page = min(1+int(offset)/size, max(1, (result.Total+size-1)/size))
-		rows, err := tx.Query(ctx, "SELECT "+fileCenterFields+source+" ORDER BY "+order+direction+",f.id LIMIT $7 OFFSET $8",
-			append(args, size, (result.Page-1)*size)...)
+		rows, err := tx.Query(ctx, "SELECT "+fileCenterFields+source+" ORDER BY (f.id=$9) DESC NULLS LAST,"+order+direction+",f.id LIMIT $7 OFFSET $8",
+			append(args, size, (result.Page-1)*size, focus)...)
 		if err != nil {
 			return err
 		}
-		result.Items, err = pgx.CollectRows(rows, pgx.RowToStructByPos[fileEntry])
+		result.Items, err = pgx.CollectRows(rows, collectFileEntry)
 		return err
 	})
 	if err != nil {

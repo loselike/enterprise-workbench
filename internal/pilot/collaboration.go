@@ -96,10 +96,16 @@ func (s service) sendMessage(w http.ResponseWriter, req *http.Request, user case
 		return
 	}
 	var result message
-	err := s.db.QueryRow(req.Context(), `
-	    INSERT INTO pilot_message (department, sender, body) VALUES ($1, $2, $3)
-	    RETURNING id, sender, body, created_at`,
-		user.Department, user.Name, input.Body).Scan(&result.ID, &result.Sender, &result.Body, &result.CreatedAt)
+	ctx := req.Context()
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := lockChatTimeline(ctx, tx, user.Department, "department"); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `
+		    INSERT INTO pilot_message (department, sender, body) VALUES ($1, $2, $3)
+		    RETURNING id, sender, body, created_at`,
+			user.Department, user.Name, input.Body).Scan(&result.ID, &result.Sender, &result.Body, &result.CreatedAt)
+	})
 	if err != nil {
 		unavailable(w, "send message")
 		return
@@ -182,7 +188,7 @@ func (s service) uploadFile(w http.ResponseWriter, req *http.Request, user cases
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", storageLock); err != nil {
 			return err
 		}
-		if err := storageCapacityFor(ctx, tx, user.Department, 1); err != nil {
+		if err := s.checkDepartmentFileQuota(ctx, tx, user.Department, int64(len(body))); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO pilot_file (id, department, name, uploaded_by, contents)
@@ -193,7 +199,7 @@ func (s service) uploadFile(w http.ResponseWriter, req *http.Request, user cases
 	})
 	switch {
 	case errors.Is(err, errQuota):
-		failure(w, http.StatusConflict, "试运行每个部门限 120 个存储项")
+		failure(w, http.StatusConflict, "部门文件已达到容量上限")
 	case err != nil:
 		unavailable(w, "upload file")
 	default:

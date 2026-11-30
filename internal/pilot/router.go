@@ -101,6 +101,7 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 		mustChangePassword, _ := req.Context().Value(mustChangePasswordKey{}).(bool)
 		s.replyIdentity(w, user, accountAccess(req.Context()), mustChangePassword)
 	}))
+	r.Get("/api/me/profile", auth(s.personalProfile))
 	r.Get("/api/home/tasks", authDepartment(s.homeTasks))
 	r.Get("/api/home/announcements", auth(s.listHomeAnnouncements))
 	r.Post("/api/home/announcements", auth(s.publishHomeAnnouncement))
@@ -113,7 +114,12 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Put("/api/directory/people/permissions", auth(s.setPersonCommunication))
 	r.Put("/api/directory/rules/{kind}", auth(s.saveCommunicationRule))
 	r.Delete("/api/directory/rules/{kind}", auth(s.deleteCommunicationRule))
+	r.Get("/api/notifications", auth(s.notifications))
+	r.Put("/api/notifications/preferences", auth(s.saveNotificationPreferences))
 	r.Get("/api/chat", auth(s.chatThreads))
+	r.Put("/api/chat/{thread}/pin", auth(s.saveChatPin))
+	r.Put("/api/chat/{thread}/notification-mode", auth(s.saveChatNotificationMode))
+	r.Put("/api/chat/{thread}/notification-announcement", auth(s.readGroupNotificationAnnouncement))
 	r.Get("/api/chat/search", auth(s.searchConversations))
 	r.Get("/api/chat/access", auth(s.ownChatAccess))
 	r.Get("/api/chat/group-candidates", auth(s.chatGroupCandidates))
@@ -121,6 +127,7 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Put("/api/directory/people/chat-access", auth(s.setChatAccess))
 	r.Get("/api/chat/{thread}", auth(s.chatMessages))
 	if s.chatDelivery != nil {
+		r.Get("/api/chat/events", auth(s.chatInboxEvents))
 		r.Get("/api/chat/{thread}/events", auth(s.chatEvents))
 		r.Post("/api/openim/callback/callbackAfterSendSingleMsgCommand", s.chatDelivery.Callback)
 	}
@@ -139,18 +146,24 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Get("/api/file-center/search", authDepartment(s.fileCenterSearch))
 	if s.filesConfig.office != nil {
 		r.Post("/api/file-center/{id}/office", authDepartment(s.openOfficeDocument))
+		if s.filesConfig.office.converter != nil {
+			r.Post("/api/file-center/{id}/office/first-page", authDepartment(s.officeFirstPage))
+		}
 	}
 	r.Post("/api/file-center/upload", authDepartment(s.fileCenterUpload))
+	r.Get("/api/file-center/upload-receipt", authDepartment(s.fileCenterUploadReceipt))
 	r.Post("/api/file-center/upload-check", authDepartment(s.fileCenterUploadCheck))
 	r.Post("/api/file-center/folders", authDepartment(s.fileCenterFolder))
 	r.Post("/api/file-center/download", authDepartment(s.bulkFileContent))
 	r.Get("/api/file-center/smb", authDepartment(s.smbList))
 	r.Get("/api/file-center/smb/content", authDepartment(s.smbDownload))
+	r.Get("/api/file-center/smb/preview", authDepartment(s.smbPreview))
 	r.Get("/api/file-center/smb/activity", authDepartment(s.smbActivity))
 	r.Post("/api/file-center/smb", authDepartment(s.smbCreate))
 	r.Post("/api/file-center/actions", authDepartment(s.fileCenterAction))
 	r.Get("/api/file-center/{id}", authDepartment(s.fileCenterDetail))
 	r.Get("/api/file-center/{id}/content", authDepartment(s.fileCenterContent))
+	r.Get("/api/file-center/{id}/preview", authDepartment(s.fileCenterTextPreview))
 	r.Get("/api/file-center/{id}/pdf", authDepartment(s.filePDFInfo))
 	r.Get("/api/file-center/{id}/pdf/page", authDepartment(s.filePDFPage))
 	r.Get("/api/file-center/{id}/print", authDepartment(s.filePDFPrint))

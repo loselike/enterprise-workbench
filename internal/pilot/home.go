@@ -127,6 +127,7 @@ func (s service) publishHomeAnnouncement(w http.ResponseWriter, req *http.Reques
 	case err != nil:
 		unavailable(w, "publish company announcement")
 	default:
+		s.publishChatUpdate("workbench", "announcement", 0)
 		reply(w, http.StatusCreated, issued)
 	}
 }
