@@ -1,0 +1,4 @@
+services:
+  document-proxy:
+    volumes:
+      - ${WB_FILE_OFFICE_ASSETS_DIRECTORY:?Set the prepared ONLYOFFICE assets directory}/office-assets:/srv/office-assets:ro

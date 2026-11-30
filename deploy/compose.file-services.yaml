@@ -8,6 +8,7 @@ services:
       WB_FILE_TIKA_URL: http://file-text:9998
       WB_FILE_OFFICE_URL: ${WB_FILE_OFFICE_URL:?Set the browser-facing ONLYOFFICE origin}
       WB_FILE_OFFICE_SOURCE_URL: http://app:8081
+      WB_FILE_OFFICE_CONVERTER_URL: http://document-editor
       WB_FILE_OFFICE_SECRET: ${WB_FILE_OFFICE_SECRET:?Set a long ONLYOFFICE JWT secret}
     networks: [file_storage, file_index, doc_preview]
 

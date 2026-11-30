@@ -7,7 +7,7 @@ import os
 import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from http.cookies import SimpleCookie
 from xml.etree import ElementTree
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -779,6 +779,15 @@ if "--write" in sys.argv:
     search = request(history + "?q=" + quote("完整历史命中"), token_a2)
     assert len(search["rows"]) == 1 and search["rows"][0]["id"] == old_message["id"]
     assert "完整历史命中" in search["rows"][0]["snippet"] and search["nextBefore"] is None
+    shanghai = timezone(timedelta(hours=8))
+    sent_on = datetime.fromisoformat(search["rows"][0]["createdAt"]).astimezone(shanghai).date()
+    sender = quote(search["rows"][0]["sender"])
+    filtered_history = history + "?q=" + quote("完整历史命中") + "&sender=" + sender
+    assert request(filtered_history + f"&from={sent_on}&to={sent_on}", token_a2) == search
+    assert request(filtered_history + f"&from={sent_on + timedelta(days=1)}", token_a2)["rows"] == []
+    assert request(history + "?sender=" + quote("不存在的发送人"), token_a2)["rows"] == []
+    request(history + "?from=2026-11-28&to=2026-11-27", token_a2, expected=400)
+    request(filtered_history, token_b, expected=404)
     across = "/api/chat/search?q=" + quote("完整历史命中")
     matches = request(across, token_a2)
     assert [(hit["id"], hit["thread"]) for hit in matches] == [(old_message["id"], created_group)]
@@ -834,6 +843,7 @@ if "--write" in sys.argv:
     nested_search = center + "/search?q=case-center.txt"
     nested = next(row for row in request(nested_search, token_a2) if row["id"] == cent_file)
     assert nested["location"] == item["location"] and nested["matchedName"]
+    assert nested["canLocate"] and nested["locationIds"] == [folder, subfolder]
     assert request(nested_search, token_b) == []
     assert [row["id"] for row in request(center + "/search?q=" + quote("验证子目录"), token_a2)] == [subfolder]
     request(center + "/actions", token_a, {"action":"copy","ids":[cent_file],"parent":folder})
@@ -849,18 +859,44 @@ if "--write" in sys.argv:
     request(center + "/" + personal + "/content", token_a2, expected=404)
     private_search = center + "/search?q=private-center.txt"
     assert request(private_search, token_a2) == []
-    request(center + "/" + personal + "/shares", token_a, {"members":["E002"]}, method="PUT")
-    assert [row["id"] for row in request(private_search, token_a2)] == [personal]
-    request(center + "/" + personal + "/shares", token_a, {"members":["E003"]}, expected=403, method="PUT")
+    personal_path = center + "/" + personal
+    initial = request(personal_path, token_a)["permissions"]["revision"]
+    request(personal_path + "/shares", token_a, {"members":["E002"]}, expected=428, method="PUT")
+    request(personal_path + "/shares", token_a, {"members":["E002"]}, extra_headers={"If-Match":initial}, method="PUT")
+    shared_hit, = request(private_search, token_a2)
+    assert shared_hit["id"] == personal and not shared_hit["canLocate"] and shared_hit["locationIds"] == []
+    shared_revision = request(personal_path, token_a)["permissions"]["revision"]
+    request(personal_path + "/shares", token_a, {"members":["E003"]}, expected=403,
+            extra_headers={"If-Match":shared_revision}, method="PUT")
     assert request(center + "/" + personal + "/content", token_a2) == b"private"
     request(center + "/" + personal + "/content", token_b, expected=404)
     assert personal in {row["id"] for row in request(center + "?view=shared", token_a)}
     assert personal in {row["id"] for row in request(center + "?view=received", token_a2)}
-    request(center + "/" + personal + "/shares", token_a, {"members":[]}, method="PUT")
+    request(personal_path + "/shares", token_a, {"members":[]}, extra_headers={"If-Match":shared_revision}, method="PUT")
+    request(personal_path + "/shares", token_a, {"members":["E002"]}, expected=412,
+            extra_headers={"If-Match":shared_revision}, method="PUT")
     request(center + "/" + personal + "/content", token_a2, expected=404)
     assert request(private_search, token_a2) == []
     assert any(event["action"]=="file_move" for event in request(center + "/" + cent_file, token_a)["activity"])
     print("通过：文件夹、上传下载、收藏、访问记录、批量下载、跨目录搜索及授权撤销、移动复制和回收恢复")
+
+    folder_path = center + "/" + folder
+    file_path = center + "/" + cent_file
+    inherited_revision = request(file_path, token_a)["permissions"]["revision"]
+    base_revision = request(folder_path, token_a)["permissions"]["revision"]
+    policy = {"inherit":False,"download":False,"print":False,"watermark":False,
+              "grants":[{"type":"person","subject":"E002","level":"read"}]}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: request(folder_path + "/permissions", token_a, policy,
+            expected=(200,412), extra_headers={"If-Match":base_revision}, method="PUT"), range(2)))
+    assert sum(result.get("ok") is True for result in results) == 1
+    request(file_path + "/permissions", token_a, policy, expected=412,
+            extra_headers={"If-Match":inherited_revision}, method="PUT")
+    request(center + "/download", token_a2, {"ids":[cent_file]}, expected=403)
+    request(folder_path + "/permissions", token_a, {"inherit":True},
+            extra_headers={"If-Match":request(folder_path, token_a)["permissions"]["revision"]}, method="PUT")
+    assert request(file_path + "/content", token_a2) == b"file center"
+    print("通过：两会话并发授权仅一次提交成功、继承修订校验、旧协作面板拒绝、批量下载遵循授权")
 
     announcements = "/api/home/announcements"
     request(announcements, expected=401)
@@ -1039,5 +1075,81 @@ if "--write" in sys.argv:
     assert request(params + "&page=99", token_a2)["page"] == 2
     assert request(params + "&page=1&q=page-01&type=other", token_a2)["items"][0]["id"] == staged["page-01.txt"]
     assert request(params + "&page=1&type=word", token_a2)["total"] == 0
+    focused_path = params + "&focus=" + staged["page-21.txt"]
+    focused = request(focused_path + "&page=1", token_a2)
+    remaining = request(focused_path + "&page=2", token_a2)
+    assert focused["items"][0]["id"] == staged["page-21.txt"]
+    assert len({row["id"] for row in focused["items"] + remaining["items"]}) == focused["total"] == 22
+    request(params + "&page=1&focus=invalid", token_a2, expected=400)
     request(params + "&page=1", token_b, expected=404)
     print("通过：文件目录服务端排序、跨页不重复、文件类型及名称筛选、跨部门拒绝")
+
+    department_chat = "/api/chat/department"
+    anchor = post_chat(department_chat, token_a, "断线补齐起点")["id"]
+    request(department_chat + "/read", token_a, {"through": anchor})
+    delivered = [
+        post_chat(department_chat, token_a2, f"断线补齐 {index}")["id"]
+        for index in range(55)
+    ]
+    snapshot = request(department_chat, token_a)
+    assert snapshot["readThrough"] == anchor and snapshot["earlierUnread"]
+    assert [row["id"] for row in snapshot["rows"]] == delivered[-50:]
+    catchup = department_chat + f"?until={delivered[-1]}&after="
+    first = request(catchup + str(anchor), token_a)
+    rest = request(catchup + str(first["rows"][-1]["id"]), token_a)
+    assert first["more"] and not rest["more"]
+    assert [row["id"] for row in first["rows"] + rest["rows"]] == delivered
+    request(department_chat + f"?after={anchor}&before={delivered[-1]}", token_a, expected=400)
+    assert request(department_chat, token_a)["readThrough"] == anchor
+    request(department_chat + "/read", token_a, {"through": delivered[-1]})
+    assert request(department_chat, token_a)["readThrough"] == delivered[-1]
+    print("通过：两个账号跨页补齐 55 条消息，前向游标范围，读取消息与更新已读分离")
+
+    upload_key = str(uuid.uuid4())
+    receipt = center + "/upload-receipt?request=" + upload_key
+    target = center + f"/upload?view=department&parent={paged_folder}&name=receipt.txt&request={upload_key}"
+    request(receipt, token_a, expected=404)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        committed, replayed = pool.map(lambda _: request(target, token_a, b"exact file bytes", (200, 201)), range(2))
+    assert committed == replayed == request(receipt, token_a)
+    request(receipt, token_a2, expected=404)
+    request(target, token_a, b"different body", 409)
+    request(target.replace("receipt.txt", "other.txt"), token_a, b"exact file bytes", 409)
+    request(target.replace(upload_key, str(uuid.uuid4())), token_a, b"exact file bytes", 409)
+    assert request(params + "&page=1&q=receipt.txt", token_a2)["total"] == 1
+    print("通过：上传回执按账号隔离、并发重试返回原文件、变更内容和目录冲突被拒绝")
+
+    versioned = request(center + "/upload?view=department&name=history-test.txt",
+                        token_a, b"original", 201)["id"]
+    item_path = center + "/" + versioned
+    versions_path = item_path + "/versions"
+    def condition(current):
+        return {"If-Match":f'"v{current}"'}
+    assert request(versions_path, token_a2)[0]["number"] == 1
+    request(versions_path, token_a2, b"forbidden", 403, condition(1))
+    request(versions_path, token_b, expected=404)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = list(pool.map(lambda _: request(versions_path, token_a, b"revision 2",
+            (200,412), condition(1)), range(2)))
+    assert [result["version"] for result in attempts if result.get("ok")] == [2]
+    assert request(item_path + "/content?version=1", token_a2) == b"original"
+    request(versions_path + "/1/restore", token_a, b"", 412, condition(1))
+    assert request(versions_path + "/1/restore", token_a, b"", 200, condition(2))["version"] == 3
+    assert request(item_path + "/content", token_a2) == b"original"
+    assert request(item_path + "/content?version=2", token_a2) == b"revision 2"
+    for number in range(4,53):
+        assert request(versions_path, token_a, f"revision {number}".encode(), 200, condition(number-1))["version"] == number
+    latest = request(versions_path, token_a2)
+    earlier = request(versions_path + "?before=" + str(latest[-1]["number"]), token_a2)
+    assert len(latest) == 50
+    assert [row["number"] for row in latest + earlier] == list(range(52,0,-1))
+    assert request(item_path + "/content?version=1", token_a2) == b"original"
+    restrict = {"inherit":False,"download":False,"print":False,"watermark":False,
+                "grants":[{"type":"person","subject":"E002","level":"read"}]}
+    request(item_path + "/permissions", token_a, restrict, method="PUT",
+            extra_headers={"If-Match":request(item_path, token_a)["permissions"]["revision"]})
+    assert request(versions_path, token_a2)[0]["number"] == 52
+    request(item_path + "/content?version=1", token_a2, expected=403)
+    request(versions_path + "/1/restore", token_a2, b"", 403, condition(52))
+    assert any(row["action"] == "file_version_restore" for row in request(item_path, token_a)["activity"])
+    print("通过：普通文件 52 个版本及分页、并发写保护、历史恢复生成新版本、历史下载遵循当前权限")

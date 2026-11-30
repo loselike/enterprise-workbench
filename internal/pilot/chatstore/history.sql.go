@@ -134,6 +134,9 @@ WHERE m.department = $2::text
   AND ($6::bigint = 0 OR m.id < $6::bigint)
   AND (NOT $7::boolean OR a.message_id IS NOT NULL)
   AND ($8::text = '' OR category.kind = $8::text)
+  AND ($9::text = '' OR strpos(lower(m.sender), lower($9::text)) > 0)
+  AND ($10::timestamptz IS NULL OR m.created_at >= $10)
+  AND ($11::timestamptz IS NULL OR m.created_at < $11)
   AND ($1::text = ''
        OR strpos(lower(m.sender), lower($1::text)) > 0
        OR strpos(lower(coalesce(a.name, '')), lower($1::text)) > 0
@@ -153,6 +156,9 @@ type SearchHistoryParams struct {
 	BeforeID     int64
 	FilesOnly    bool
 	FileKind     string
+	SenderFilter string
+	SentFrom     pgtype.Timestamptz
+	SentUntil    pgtype.Timestamptz
 }
 
 type SearchHistoryRow struct {
@@ -175,6 +181,9 @@ func (q *Queries) SearchHistory(ctx context.Context, arg SearchHistoryParams) ([
 		arg.BeforeID,
 		arg.FilesOnly,
 		arg.FileKind,
+		arg.SenderFilter,
+		arg.SentFrom,
+		arg.SentUntil,
 	)
 	if err != nil {
 		return nil, err

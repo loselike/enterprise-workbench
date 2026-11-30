@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const advancePDFVersion = `-- name: AdvancePDFVersion :exec
+const advanceFileVersion = `-- name: AdvanceFileVersion :exec
 UPDATE pilot_file
 SET contents = $1, object_key = NULLIF($2::text,''),
     object_size = NULLIF($3::bigint,0), version_no = version_no + 1,
@@ -19,7 +19,7 @@ SET contents = $1, object_key = NULLIF($2::text,''),
 WHERE id = $5
 `
 
-type AdvancePDFVersionParams struct {
+type AdvanceFileVersionParams struct {
 	Contents   []byte
 	ObjectKey  string
 	ObjectSize int64
@@ -27,8 +27,8 @@ type AdvancePDFVersionParams struct {
 	FileID     pgtype.UUID
 }
 
-func (q *Queries) AdvancePDFVersion(ctx context.Context, arg AdvancePDFVersionParams) error {
-	_, err := q.db.Exec(ctx, advancePDFVersion,
+func (q *Queries) AdvanceFileVersion(ctx context.Context, arg AdvanceFileVersionParams) error {
+	_, err := q.db.Exec(ctx, advanceFileVersion,
 		arg.Contents,
 		arg.ObjectKey,
 		arg.ObjectSize,
@@ -38,47 +38,47 @@ func (q *Queries) AdvancePDFVersion(ctx context.Context, arg AdvancePDFVersionPa
 	return err
 }
 
-const archiveCurrentPDF = `-- name: ArchiveCurrentPDF :exec
+const archiveCurrentFile = `-- name: ArchiveCurrentFile :exec
 INSERT INTO pilot_file_version (file_id, version_no, contents, author, created_at, object_key, object_size)
 SELECT id, version_no, contents, COALESCE(modified_by,uploaded_by), modified_at, object_key, object_size
 FROM pilot_file WHERE id = $1
 `
 
-func (q *Queries) ArchiveCurrentPDF(ctx context.Context, fileID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, archiveCurrentPDF, fileID)
+func (q *Queries) ArchiveCurrentFile(ctx context.Context, fileID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, archiveCurrentFile, fileID)
 	return err
 }
 
-const lockCurrentPDF = `-- name: LockCurrentPDF :one
+const lockCurrentFile = `-- name: LockCurrentFile :one
 SELECT version_no FROM pilot_file WHERE id = $1 FOR UPDATE
 `
 
-func (q *Queries) LockCurrentPDF(ctx context.Context, fileID pgtype.UUID) (int32, error) {
-	row := q.db.QueryRow(ctx, lockCurrentPDF, fileID)
+func (q *Queries) LockCurrentFile(ctx context.Context, fileID pgtype.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, lockCurrentFile, fileID)
 	var version_no int32
 	err := row.Scan(&version_no)
 	return version_no, err
 }
 
-const readArchivedPDF = `-- name: ReadArchivedPDF :one
+const readArchivedFile = `-- name: ReadArchivedFile :one
 SELECT contents, COALESCE(object_key,'') AS object_key, COALESCE(object_size,0)::bigint AS object_size FROM pilot_file_version
 WHERE file_id = $1 AND version_no = $2
 `
 
-type ReadArchivedPDFParams struct {
+type ReadArchivedFileParams struct {
 	FileID    pgtype.UUID
 	VersionNo int32
 }
 
-type ReadArchivedPDFRow struct {
+type ReadArchivedFileRow struct {
 	Contents   []byte
 	ObjectKey  string
 	ObjectSize int64
 }
 
-func (q *Queries) ReadArchivedPDF(ctx context.Context, arg ReadArchivedPDFParams) (ReadArchivedPDFRow, error) {
-	row := q.db.QueryRow(ctx, readArchivedPDF, arg.FileID, arg.VersionNo)
-	var i ReadArchivedPDFRow
+func (q *Queries) ReadArchivedFile(ctx context.Context, arg ReadArchivedFileParams) (ReadArchivedFileRow, error) {
+	row := q.db.QueryRow(ctx, readArchivedFile, arg.FileID, arg.VersionNo)
+	var i ReadArchivedFileRow
 	err := row.Scan(&i.Contents, &i.ObjectKey, &i.ObjectSize)
 	return i, err
 }

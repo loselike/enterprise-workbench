@@ -15,10 +15,15 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/init"
 env CGO_ENABLED=0 GOOS=linux GOARCH="${WB_BUILD_ARCH:-amd64}" go build -trimpath -o "$stage/workbench" ./cmd/workbench
 cp -R web/dist "$stage/public"
-cp deploy/Dockerfile deploy/compose.yaml deploy/compose.openim.yaml deploy/compose.file-services.yaml deploy/compose.linux-storage.yaml deploy/.dockerignore .env.example "$stage/"
+# The runtime image serves these files as UID 65532 even on a restricted build host.
+chmod a+rx "$stage/workbench"
+chmod -R a+rX "$stage/public"
+cp deploy/Dockerfile deploy/compose.yaml deploy/compose.openim.yaml deploy/compose.file-services.yaml deploy/compose.office-assets.yaml deploy/compose.linux-storage.yaml deploy/.dockerignore .env.example "$stage/"
 mkdir -p "$stage/deploy"
 cp -R deploy/openim "$stage/openim"
 cp deploy/init-demo-env.sh deploy/verify.py deploy/onlyoffice.caddy "$stage/deploy/"
+cp deploy/prepare-office-assets.py "$stage/deploy/"
+cp deploy/file-backup-inventory.sql deploy/file-backup-manifest.py "$stage/deploy/"
 cp migrations/0001_case_trace.sql "$stage/init/01-case-schema.sql"
 cp migrations/0002_pilot.sql "$stage/init/02-pilot-schema.sql"
 cp migrations/0003_chat.sql "$stage/init/03-chat-schema.sql"
@@ -46,4 +51,7 @@ cp migrations/0022_performance_snapshot.sql "$stage/init/24-performance-snapshot
 cp migrations/0023_cpms_import.sql "$stage/init/25-cpms-import-schema.sql"
 cp migrations/0024_cpms_case_workspace.sql "$stage/init/26-cpms-case-workspace-schema.sql"
 cp migrations/0025_chat_rules_and_send_requests.sql "$stage/init/27-chat-rules-and-send-requests.sql"
+cp migrations/0026_upload_receipts_and_chat_quota.sql "$stage/init/28-upload-receipts-and-chat-quota.sql"
+cp migrations/0027_file_policy_revisions_and_index_leases.sql "$stage/init/29-file-policy-revisions-and-index-leases.sql"
+chmod -R a+rX "$stage/init"
 COPYFILE_DISABLE=1 tar -czf "$output" -C "$stage" .

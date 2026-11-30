@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { createChatDrafts } from './chat-drafts';
 import { Bell, BriefcaseBusiness, ChartNoAxesColumnIncreasing, ChevronDown, ChevronRight, FolderOpen, House, Layers3,
   KeyRound, LogOut, MessageSquare, RefreshCw, Search, Settings } from 'lucide-react';
 import { ApiError, createClient, defaultPerformanceMonth, errorText, postJSON, type Client } from './api';
@@ -119,6 +120,7 @@ function App() {
     return () => window.removeEventListener('popstate', restore);
   }, []);
 
+  const chatDrafts = useMemo(createChatDrafts, [session?.client]);
   const canSearch = Boolean(session && !session.identity.mustChangePassword && !dialog);
   useEffect(() => {
     if (!canSearch) return;
@@ -253,7 +255,7 @@ function App() {
         <Suspense fallback={<Empty loading>正在加载模块…</Empty>} key={destination.entry}>
           {module === 'home' && <Home client={client} name={identity.name} department={department} month={homeMonth} onMonth={setHomeMonth} navigate={navigate} />}
           {module === 'messages' && <Messaging client={client} identity={identity.name} department={department} target={destination.item}
-            initialThread={destination.chatThread} auditReader={identity.auditReader}
+            initialThread={destination.chatThread} auditReader={identity.auditReader} drafts={chatDrafts}
             onManageContacts={identity.systemAdmin ? () => navigate({ module: 'admin' }) : undefined} />}
           {module === 'files' && <Files client={client} department={department} target={destination.item} startUpload={destination.view === 'files-upload'} />}
           {module === 'performance' && <Performance client={client} department={department} canSelectDepartment={identity.canSelectPerformanceDepartment ?? false} initialView={destination.view} initialMonth={destination.month} />}

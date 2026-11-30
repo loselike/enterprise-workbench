@@ -1,16 +1,17 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { File, Folder, Search } from 'lucide-react';
+import { File, Folder, FolderOpen, Search } from 'lucide-react';
 import { errorText, type Client } from '../../api';
 import { Empty, Modal, Notice, SearchInput } from '../../ui';
 
-export type FileMatch = { id: string; name: string; kind: 'file' | 'folder'; space: 'personal' | 'department'; location: string[]; matchedName: boolean };
+export type FileMatch = { id: string; name: string; kind: 'file' | 'folder'; space: 'personal' | 'department';
+  location: string[]; locationIds?: string[]; canLocate?: boolean; matchedName: boolean };
 
 export function fileMatchPath(file: FileMatch) {
   return [file.space === 'department' ? '企业共享目录' : '个人文件', ...file.location].join(' / ');
 }
 
-export function FileSearch({ client, contentSearch, close, open }: {
-  client: Client; contentSearch: boolean; close: () => void; open: (file: FileMatch) => void;
+export function FileSearch({ client, contentSearch, close, open, locate }: {
+  client: Client; contentSearch: boolean; close: () => void; open: (file: FileMatch) => void; locate: (file: FileMatch) => void;
 }) {
   const [input, setInput] = useState('');
   const [request, setRequest] = useState<{ query: string }>();
@@ -46,11 +47,13 @@ export function FileSearch({ client, contentSearch, close, open }: {
       {error && <Notice>{error}</Notice>}
       {request && !rows && !error && <Empty loading>正在搜索…</Empty>}
       {rows?.length === 0 && <Empty>未找到匹配的文件或文件夹</Empty>}
-      {rows && rows.length > 0 && <ul className="search-results">
+      {rows && rows.length > 0 && <ul className="search-results file-search-results">
         {rows.map(row => <li key={row.id}><button type="button" onClick={() => open(row)}>
           <span>{row.kind === 'folder' ? <Folder size={16} /> : <File size={16} />}</span>
           <span><strong>{row.name}</strong><small>{fileMatchPath(row)}{!row.matchedName && ' · 正文匹配'}</small></span>
-        </button></li>)}
+        </button>{row.canLocate && row.locationIds?.length === row.location.length &&
+          <button type="button" className="file-search-location" aria-label={'打开所在目录：' + row.name}
+            onClick={() => locate(row)}><FolderOpen size={16} />所在目录</button>}</li>)}
       </ul>}
     </div>
   </Modal>;

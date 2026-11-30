@@ -24,7 +24,9 @@ import (
 
 type officeSettings struct {
 	editor, source *url.URL
+	converter      *url.URL
 	secret         []byte
+	firstPageSlots chan struct{}
 }
 
 func officeType(name string) (string, string) {
@@ -55,6 +57,7 @@ func (s service) openOfficeDocument(w http.ResponseWriter, req *http.Request, us
 
 	ctx := req.Context()
 	var name, editor, extension string
+	var firstPage bool
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		id := chi.URLParam(req, "id")
 		entry, err := pickFile(ctx, tx, user, id)
@@ -76,6 +79,7 @@ func (s service) openOfficeDocument(w http.ResponseWriter, req *http.Request, us
 			return errFileScope
 		}
 		name = entry.Name
+		firstPage = s.filesConfig.office.converter != nil && entry.Size <= officeFirstPageInputLimit && !access.Watermark
 		if _, err := tx.Exec(ctx, "DELETE FROM pilot_office_ticket WHERE expires_at<=now()"); err != nil {
 			return err
 		}
@@ -123,10 +127,14 @@ func (s service) openOfficeDocument(w http.ResponseWriter, req *http.Request, us
 		return
 	}
 	config["token"] = signature
-	reply(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"script": office.editor.JoinPath("web-apps/apps/api/documents/api.js").String(),
 		"config": config,
-	})
+	}
+	if firstPage {
+		response["firstPageTicket"] = ticket
+	}
+	reply(w, http.StatusOK, response)
 }
 
 var errOfficeRate = errors.New("too many Office previews")

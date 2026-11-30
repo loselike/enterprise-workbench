@@ -121,6 +121,7 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Put("/api/directory/people/chat-access", auth(s.setChatAccess))
 	r.Get("/api/chat/{thread}", auth(s.chatMessages))
 	if s.chatDelivery != nil {
+		r.Get("/api/chat/events", auth(s.chatInboxEvents))
 		r.Get("/api/chat/{thread}/events", auth(s.chatEvents))
 		r.Post("/api/openim/callback/callbackAfterSendSingleMsgCommand", s.chatDelivery.Callback)
 	}
@@ -139,8 +140,12 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Get("/api/file-center/search", authDepartment(s.fileCenterSearch))
 	if s.filesConfig.office != nil {
 		r.Post("/api/file-center/{id}/office", authDepartment(s.openOfficeDocument))
+		if s.filesConfig.office.converter != nil {
+			r.Post("/api/file-center/{id}/office/first-page", authDepartment(s.officeFirstPage))
+		}
 	}
 	r.Post("/api/file-center/upload", authDepartment(s.fileCenterUpload))
+	r.Get("/api/file-center/upload-receipt", authDepartment(s.fileCenterUploadReceipt))
 	r.Post("/api/file-center/upload-check", authDepartment(s.fileCenterUploadCheck))
 	r.Post("/api/file-center/folders", authDepartment(s.fileCenterFolder))
 	r.Post("/api/file-center/download", authDepartment(s.bulkFileContent))
