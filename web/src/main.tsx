@@ -1,11 +1,12 @@
 import { createRoot } from 'react-dom/client';
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Bell, BriefcaseBusiness, ChartNoAxesColumnIncreasing, ChevronDown, ChevronRight, FolderOpen, House, Layers3,
-  KeyRound, LogOut, MessageSquare, RefreshCw, Search, Settings } from 'lucide-react';
+  KeyRound, LogOut, MessageSquare, RefreshCw, Search, Settings, UserRound } from 'lucide-react';
 import { ApiError, createClient, defaultPerformanceMonth, errorText, postJSON, type Client } from './api';
 import { WorkspaceSearch, WorkspaceUpdates } from './workspace-tools';
 import { Empty, Notice } from './ui';
 import { PasswordChange } from './password-change';
+import { PersonalCenter } from './personal-center';
 import { workspaceHref, workspaceLocation, type AppDestination } from './workspace-location';
 import './styles.css';
 export type { Module, WorkbenchView, Destination } from './workspace-location';
@@ -74,7 +75,14 @@ function App() {
 
   const searchButton = useRef<HTMLButtonElement>(null);
   const [homeMonth, setHomeMonth] = useState(defaultPerformanceMonth);
-  const [dialog, setDialog] = useState<'search' | 'updates' | 'password' | null>(null);
+  const [dialog, setDialog] = useState<'search' | 'updates' | 'password' | 'profile' | null>(null);
+
+  function openProfileDialog(trigger: HTMLButtonElement, next: 'password' | 'profile') {
+    const profile = trigger.closest('details');
+    profile?.removeAttribute('open');
+    profile?.querySelector('summary')?.focus({ preventScroll: true });
+    setDialog(next);
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -235,12 +243,12 @@ function App() {
             </summary>
             <div className="profile-menu"><strong>{identity.name}</strong><small>{department}</small>
               {signOutError && <Notice>{signOutError}</Notice>}
-              {identity.formal && <button className="button" onClick={event => {
-                const profile = event.currentTarget.closest('details');
-                profile?.removeAttribute('open');
-                profile?.querySelector('summary')?.focus({ preventScroll: true });
-                setDialog('password');
-              }}><KeyRound size={15} />修改密码</button>}
+              <button type="button" className="button" onClick={event => openProfileDialog(event.currentTarget, 'profile')}>
+                <UserRound size={15} aria-hidden="true" />个人中心
+              </button>
+              {identity.formal && <button type="button" className="button" onClick={event => openProfileDialog(event.currentTarget, 'password')}>
+                <KeyRound size={15} aria-hidden="true" />修改密码
+              </button>}
               <button className="button" disabled={signingOut} onClick={() => void signOut()}>
                 <LogOut size={15} />{signingOut ? '正在退出…' : '退出登录'}
               </button>
@@ -266,6 +274,7 @@ function App() {
           </Suspense>
         </div>}
       </main>
+      {dialog === 'profile' && <PersonalCenter client={client} onClose={() => setDialog(null)} />}
       {dialog === 'password' && <PasswordChange client={client} onChange={changedPassword} onClose={() => setDialog(null)} />}
       {dialog === 'search' && <WorkspaceSearch client={client} close={() => setDialog(null)} navigate={navigate} />}
       {dialog === 'updates' && <WorkspaceUpdates client={client} close={() => setDialog(null)} navigate={navigate} />}

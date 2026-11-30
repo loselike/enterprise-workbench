@@ -279,6 +279,19 @@ if "--write" in sys.argv:
     cookie_a = sign_in_cookie(token_a)
     cookie_a2 = sign_in_cookie(token_a2)
     assert request("/api/me", extra_headers=cookie_a)["systemAdmin"]
+    profile_path = "/api/me/profile"
+    request(profile_path, expected=401)
+    owner = request(profile_path, extra_headers=cookie_a)
+    peer = request(profile_path + "?code=E001", extra_headers=cookie_a2)
+    assert set(owner) == {"code", "name", "login", "department", "job", "extension", "roles"}
+    assert (owner["code"], owner["name"], owner["department"], owner["job"], owner["extension"]) == (
+        "E001", "演示员工 A1", "A 部门", "部门主管", "6101"
+    )
+    assert "系统管理员" in owner["roles"] and owner["login"] == ""
+    assert peer == {
+        "code": "E002", "name": "演示员工 A2", "login": "", "department": "A 部门",
+        "job": "案件专员", "extension": "6102", "roles": ["普通员工"],
+    }
     assert request("/api/cases/case-a/trace", extra_headers=cookie_a)["batch"]["sourceBatchCode"] == "DEMO-BATCH-A"
     request("/api/me", "invalid-pilot-code", expected=401, extra_headers=cookie_a)
     for path in ("/api/directory/presence", "/api/logout"):

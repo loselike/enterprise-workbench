@@ -101,6 +101,7 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 		mustChangePassword, _ := req.Context().Value(mustChangePasswordKey{}).(bool)
 		s.replyIdentity(w, user, accountAccess(req.Context()), mustChangePassword)
 	}))
+	r.Get("/api/me/profile", auth(s.personalProfile))
 	r.Get("/api/home/tasks", authDepartment(s.homeTasks))
 	r.Get("/api/home/announcements", auth(s.listHomeAnnouncements))
 	r.Post("/api/home/announcements", auth(s.publishHomeAnnouncement))
