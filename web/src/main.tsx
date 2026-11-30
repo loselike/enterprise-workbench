@@ -291,6 +291,7 @@ function App() {
           {module === 'messages' && <Messaging client={client} identity={identity.name} department={department} target={destination.item}
             initialThread={destination.chatThread} unreadOnly={destination.view === 'messages-unread'}
             initialInfo={destination.view === 'messages-info'} inbox={inbox} onNotificationChange={notifications.refresh}
+            liveStatus={notifications.delivery?.status ?? 'connecting'} messageRefresh={notifications.delivery?.revision ?? 0}
             onOpenThread={key => { lastChat.current = { client, key }; }} auditReader={identity.auditReader} drafts={chatDrafts}
             onManageContacts={identity.systemAdmin ? () => navigate({ module: 'admin' }) : undefined} />}
           {module === 'files' && <Files client={client} department={department} target={destination.item} startUpload={destination.view === 'files-upload'} />}

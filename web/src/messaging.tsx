@@ -73,17 +73,16 @@ function saveChatPreference(key: string, values: string[]) {
   }
 }
 
-export default function Messaging({ client, identity, department, target, initialThread, onThreadChange, unreadOnly, initialInfo, inbox, onNotificationChange, drafts }: {
+export default function Messaging({ client, identity, department, target, initialThread, onThreadChange, unreadOnly, initialInfo, inbox, onNotificationChange, drafts, liveStatus, messageRefresh }: {
   client: Client; identity: string; department: string; target?: string; initialThread?: string;
   drafts: ChatDrafts;
+  liveStatus: LiveStatus; messageRefresh: number;
   onThreadChange: (key: string) => void;
   unreadOnly: boolean; initialInfo: boolean; inbox?: NotificationSnapshot; onNotificationChange: () => void;
 }) {
   const [threads, setThreads] = useState<Thread[] | null>(null);
   const [access, setAccess] = useState<ChatAccess>();
   const [accessError, setAccessError] = useState('');
-  const [liveStatus, setLiveStatus] = useState<LiveStatus>('connecting');
-  const [messageRefresh, setMessageRefresh] = useState(0);
   const summaryTag = useRef('');
   const [newConversation, setNewConversation] = useState<'private' | 'group'>();
   const newConversationMenu = useRef<HTMLDetailsElement>(null);
@@ -125,7 +124,6 @@ export default function Messaging({ client, identity, department, target, initia
   function modeFor(thread: Thread): NotificationMode {
     return modeByThread.get(thread.key) ?? (legacyMuted.includes(thread.key) ? 'mute' : thread.kind === 'group' ? 'mentions' : 'all');
   }
-  const reloadMessages = useCallback(() => setMessageRefresh(value => value + 1), []);
   const needle = useDeferredValue(search.trim().toLowerCase());
   const active = threads?.find(row => row.key === threadKey);
   const unread = threads?.filter(thread => !thread.rosterOnly && thread.kind !== 'system' && actionableUnread(thread, modeFor(thread)) > 0).length ?? 0;
@@ -268,10 +266,7 @@ export default function Messaging({ client, identity, department, target, initia
       if (!signal.aborted) setAccessError(errorText(cause));
     }
   }, [client]);
-  const eventURL = threads?.some(thread => thread.liveMessages) ? new URL('api/chat/events', window.location.href).href : undefined;
-  useVisiblePolling(loadThreads, 3000, {
-    refresh, eventURL, liveInterval:12000, onLiveStatus:setLiveStatus, onEvent:reloadMessages,
-  });
+  useVisiblePolling(loadThreads, liveStatus === 'live' ? 12000 : 3000, { refresh: refresh + messageRefresh });
   useVisiblePolling(loadAccess, 20000);
 
   return <section className={'surface chat-workspace' + (showDetails ? '' : ' chat-wide') +

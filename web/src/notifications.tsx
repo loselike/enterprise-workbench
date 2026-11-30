@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Bell, BellOff, Check, ChevronRight, Settings, X } from 'lucide-react';
+import type { LiveStatus } from './use-visible-polling';
 import { displayTime, errorText, postJSON, type Client } from './api';
 import { Empty, Modal, Notice, Tabs } from './ui';
 import type { AppDestination } from './workspace-location';
@@ -101,6 +102,7 @@ export function useWorkbenchNotifications(client: Client | undefined, navigate: 
   const [result, setResult] = useState<{ owner: Client; snapshot: NotificationSnapshot }>();
   const [loadError, setLoadError] = useState<{ owner: Client; message: string }>();
   const [toast, setToast] = useState<{ owner: Client; item: NotificationItem }>();
+  const [delivery, setDelivery] = useState<{ owner: Client; status: LiveStatus; revision: number }>();
   const reload = useRef<() => void>(() => {});
   const openDestination = useRef(navigate);
   const audio = useRef<AudioContext>(undefined);
@@ -142,6 +144,7 @@ export function useWorkbenchNotifications(client: Client | undefined, navigate: 
     let lastTime: number | undefined;
     let stream: EventSource | undefined;
     let streamReady = false;
+    let streamRevision = 0;
     let timer: number;
     let pending = false;
     let needsRun = false;
@@ -204,9 +207,14 @@ export function useWorkbenchNotifications(client: Client | undefined, navigate: 
         lastTime = Date.parse(next.serverTime) - 5000;
         if (next.live && !stream && 'EventSource' in window) {
           stream = new EventSource(new URL('api/chat/events', window.location.href));
-          stream.addEventListener('ready', () => { streamReady = true; void pull(); });
-          stream.addEventListener('update', () => void pull());
-          stream.onerror = () => { streamReady = false; void pull(); };
+          const onStream = (ready: boolean) => {
+            streamReady = ready;
+            setDelivery({ owner, status: ready ? 'live' : 'polling', revision: ++streamRevision });
+            void pull();
+          };
+          stream.addEventListener('ready', () => onStream(true));
+          stream.addEventListener('update', () => onStream(true));
+          stream.onerror = () => onStream(false);
         }
       } catch (cause) {
         if (!signal.aborted) setLoadError({ owner, message: errorText(cause) });
@@ -239,6 +247,7 @@ export function useWorkbenchNotifications(client: Client | undefined, navigate: 
 
   return {
     snapshot, error,
+    delivery: delivery?.owner === client ? delivery : undefined,
     toast: toast?.owner === client ? toast?.item : undefined,
     dismiss: () => setToast(undefined),
     refresh: useCallback(() => reload.current(), []),
