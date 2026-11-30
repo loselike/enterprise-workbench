@@ -87,7 +87,7 @@ func (s service) fileCenterPage(w http.ResponseWriter, req *http.Request, user c
 		if err != nil {
 			return err
 		}
-		result.Items, err = pgx.CollectRows(rows, pgx.RowToStructByPos[fileEntry])
+		result.Items, err = pgx.CollectRows(rows, collectFileEntry)
 		return err
 	})
 	if err != nil {

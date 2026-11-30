@@ -37,11 +37,15 @@ type fileEntry struct {
 	Favorite    bool      `json:"favorite"`
 	CanDownload bool      `json:"canDownload"`
 	CanManage   bool      `json:"canManage"`
+	AccessLevel string    `json:"-"`
+	HasPolicy   bool      `json:"-"`
+	CanMove     bool      `json:"canMove" db:"-"`
+	CanReceive  bool      `json:"canReceive" db:"-"`
 }
 
 const fileCenterFields = `f.id::text, f.name, f.kind, f.space, COALESCE(f.parent_id::text,''), COALESCE(f.object_size,octet_length(f.contents),0),
     f.uploaded_by, COALESCE(f.modified_by,f.uploaded_by), f.created_at, f.modified_at, f.deleted_at IS NOT NULL,
-    EXISTS (SELECT 1 FROM pilot_file_favorite v WHERE v.file_id=f.id AND v.member=$2), access.allow_download, f.uploaded_by=$2`
+    EXISTS (SELECT 1 FROM pilot_file_favorite v WHERE v.file_id=f.id AND v.member=$2), access.allow_download, f.uploaded_by=$2, access.level, access.policy_id IS NOT NULL`
 const fileCenterJoin = ` CROSS JOIN LATERAL pilot_file_access(f.id,$1,$2) access `
 const fileCenterVisible = `f.department=$1 AND access.level<>'deny'`
 const storageLock = 18151001
@@ -82,6 +86,19 @@ func respondFileError(w http.ResponseWriter, err error, operation string) {
 	}
 }
 
+func collectFileEntry(row pgx.CollectableRow) (fileEntry, error) {
+	entry, err := pgx.RowToStructByPos[fileEntry](row)
+	if err != nil {
+		return entry, err
+	}
+	entry.CanMove = entry.Kind == "file" && !entry.HasPolicy &&
+		(authorization.File{Owner: entry.CanManage, Deleted: entry.Deleted}).Allows(authorization.ManageFileEntry)
+	entry.CanReceive = entry.Kind == "folder" && !entry.Deleted &&
+		((entry.Space == "department" && !entry.HasPolicy) ||
+			(authorization.File{Level: entry.AccessLevel}).Allows(authorization.EditFile))
+	return entry, nil
+}
+
 func pickFile(ctx context.Context, db policyReader, user cases.Identity, id string) (fileEntry, error) {
 	var parsed pgtype.UUID
 	if id == "" || parsed.Scan(id) != nil {
@@ -91,7 +108,7 @@ func pickFile(ctx context.Context, db policyReader, user cases.Identity, id stri
 	if err != nil {
 		return fileEntry{}, err
 	}
-	return pgx.CollectOneRow(rows, pgx.RowToStructByPos[fileEntry])
+	return pgx.CollectOneRow(rows, collectFileEntry)
 }
 
 func (s service) fileCenterList(w http.ResponseWriter, req *http.Request, user cases.Identity) {
@@ -141,7 +158,7 @@ func (s service) fileCenterList(w http.ResponseWriter, req *http.Request, user c
 		unavailable(w, "list file center")
 		return
 	}
-	files, err := pgx.CollectRows(rows, pgx.RowToStructByPos[fileEntry])
+	files, err := pgx.CollectRows(rows, collectFileEntry)
 	if err != nil {
 		unavailable(w, "decode file center")
 		return
@@ -259,11 +276,7 @@ func destination(ctx context.Context, tx pgx.Tx, user cases.Identity, space, par
 	if entry.Deleted || entry.Kind != "folder" || entry.Space != space {
 		return errFileTree
 	}
-	access, err := loadFileAccess(ctx, tx, parent, user)
-	if err != nil {
-		return err
-	}
-	if (access.PolicyID != "" || space == "personal") && !access.allows(authorization.EditFile) {
+	if !entry.CanReceive {
 		return errFileScope
 	}
 	return nil

@@ -2,6 +2,7 @@ import { lazy, Suspense, useDeferredValue, useEffect, useRef, useState, type For
 import { ChevronDown, ChevronRight, Clock, Copy, Download, Ellipsis, Eye, File as FileOutline, FileSpreadsheet, FileText,
   Filter, Folder, FolderInput, FolderOpen, FolderPlus, Info, LayoutGrid, List, Network, RefreshCw, Share2, Star, Trash2,
   Search, Upload, X } from 'lucide-react';
+import type { DragEvent } from 'react';
 import { type Client, displayTime, downloadBlob, errorText, postJSON } from './api';
 import { FilePermissions, FileVersions, PDFReader, isPDF, type Permissions } from './modules/files/document';
 import { FileSearch } from './modules/files/file-search';
@@ -18,7 +19,7 @@ type View = 'personal'|'department'|'recent'|'favorites'|'shared'|'received'|'tr
 type Space = 'personal'|'department';
 type Action = 'move'|'copy'|'trash'|'restore';
 type Entry = { id: string; name: string; kind: 'folder'|'file'; space: Space|'smb'; parent: string; size: number;
-  creator: string; modifiedBy: string; createdAt: string; modifiedAt: string; favorite: boolean; deleted: boolean; canManage: boolean; canDownload: boolean };
+  creator: string; modifiedBy: string; createdAt: string; modifiedAt: string; favorite: boolean; deleted: boolean; canManage: boolean; canDownload: boolean; canMove: boolean; canReceive: boolean };
 type Member = { name: string; code: string };
 type Details = { file: Entry; members: Member[]; activity: { actor: string; action: string; createdAt: string; ip?: string; result?: string }[]; location?: string[]; permissions?: Permissions };
 type SMB = { configured: boolean; writable: boolean; limited?: boolean; items: { name: string; path: string; kind: Entry['kind']; size: number; modifiedAt: string }[] };
@@ -27,6 +28,8 @@ type SortOrder = 'ascending' | 'descending';
 type FilePage = { items: Entry[]; page: number; total: number };
 type Crumb = { id: string; name: string };
 type CreateAction = 'upload'|'folder';
+
+const fileDragType = 'application/x-workbench-file';
 
 const views = [
   { id: 'personal', text: '我的文件', Icon: Folder }, { id: 'recent', text: '最近访问', Icon: Clock },
@@ -119,6 +122,9 @@ export default function Files({ client, department, target, startUpload }: {
   const [smbSelected, setSMBSelected] = useState<Entry>();
   const [checked, setChecked] = useState<Entry[]>([]);
   const fileList = useRef<HTMLDivElement>(null);
+  const dragFile = useRef<{ row: Entry; listing: string } | undefined>(undefined);
+  const [dropFolder, setDropFolder] = useState<string>();
+  const [movingFile, setMovingFile] = useState(false);
   const [operation, setOperation] = useState<{ action: Action; items: Entry[] }>();
   const [modal, setModal] = useState<CreateAction | null>(startUpload ? 'upload' : null);
   const [revision, setRevision] = useState(0);
@@ -166,7 +172,7 @@ export default function Files({ client, department, target, startUpload }: {
       if (controller.signal.aborted) return;
       setSMB(response);
       setSMBEntries(response.items.map(row => ({ id:row.path, name:row.name, kind:row.kind, size:row.size, modifiedAt:row.modifiedAt,
-        space:'smb', parent, creator:'', modifiedBy:'', createdAt:'', favorite:false, deleted:false, canManage:false, canDownload:true })));
+        space:'smb', parent, creator:'', modifiedBy:'', createdAt:'', favorite:false, deleted:false, canManage:false, canDownload:true, canMove:false, canReceive:false })));
       setError('');
     }).catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
     return () => controller.abort();
@@ -246,9 +252,13 @@ export default function Files({ client, department, target, startUpload }: {
     void client.json('/file-center/' + row.id + '/favorite',put({favorite:!row.favorite}))
       .then(() => refresh(row.favorite ? '已取消收藏。' : '已添加到收藏。')).catch(cause => setError(errorText(cause)));
   }
+  function performAction(action: Action, items: Entry[], destination: string) {
+    return client.json('/file-center/actions', postJSON({ action, ids: items.map(entry => entry.id), parent: destination }));
+  }
+
   async function submitAction(action:Action,destination:string) {
     if (!operation) return;
-    await client.json('/file-center/actions',postJSON({action,ids:operation.items.map(entry => entry.id),parent:destination}));
+    await performAction(action, operation.items, destination);
     setOperation(undefined); setChecked([]); closeDetail();
     refresh(action === 'trash' ? '已移入回收站。' : '已' + operationNames[action] + '。');
   }
@@ -303,8 +313,82 @@ export default function Files({ client, department, target, startUpload }: {
   const canDownloadChosen = chosen.length > 0 && chosen.every(row => !row.deleted && row.kind === 'file' && row.canDownload) &&
     (chosen.length === 1 || chosen.every(row => row.space !== 'smb'));
 
+  function clearFileDrag() {
+    dragFile.current = undefined;
+    setDropFolder(undefined);
+  }
+
+  function draggableFile(row: Entry) {
+    return !movingFile && (view === 'department' || view === 'personal') && row.canMove;
+  }
+
+  function startFileDrag(event: DragEvent, row: Entry) {
+    if (!draggableFile(row)) {
+      event.preventDefault();
+      return;
+    }
+    dragFile.current = { row, listing: requestKey };
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData(fileDragType, row.id);
+  }
+
+  function dropSource(event: DragEvent, folder: Entry) {
+    const source = dragFile.current;
+    if (!source || source.listing !== requestKey || !draggableFile(source.row) || !folder.canReceive ||
+        source.row.space !== folder.space || source.row.parent === folder.id ||
+        !event.dataTransfer.types.includes(fileDragType)) return undefined;
+    return source.row;
+  }
+
+  function folderDropEvents(row: Entry) {
+    if (!row.canReceive || (view !== 'department' && view !== 'personal')) return {};
+    return {
+      onDragOver(event: DragEvent) {
+        if (!dropSource(event, row)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        setDropFolder(row.id);
+      },
+      onDragLeave(event: DragEvent) {
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+        setDropFolder(current => current === row.id ? undefined : current);
+      },
+      onDrop(event: DragEvent) {
+        const source = dropSource(event, row);
+        if (!source || event.dataTransfer.getData(fileDragType) !== source.id) return;
+        event.preventDefault();
+        clearFileDrag();
+        void moveDroppedFile(source, row);
+      },
+    };
+  }
+
+  async function moveDroppedFile(file: Entry, folder: Entry) {
+    setNotice('');
+    setError('');
+    setMovingFile(true);
+    try {
+      await performAction('move', [file], folder.id);
+      setChecked(current => current.filter(item => item.id !== file.id));
+      setSelected(current => current === file.id ? undefined : current);
+      setDetail(current => current?.file.id === file.id ? undefined : current);
+      setPDF(current => current?.id === file.id ? undefined : current);
+      refresh('已将「' + file.name + '」移动到「' + folder.name + '」。');
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setMovingFile(false);
+    }
+  }
+
+  function entryClass(row: Entry) {
+    if (dropFolder === row.id) return 'file-drop-target';
+    return row.id === selected ? 'selected-row' : undefined;
+  }
+
   function entryLink(row: Entry) {
-    return <button className="file-link" aria-pressed={row.id === selected} onClick={() => {
+    return <button className="file-link" aria-pressed={row.id === selected}
+      draggable={draggableFile(row)} onDragStart={event => startFileDrag(event, row)} onDragEnd={clearFileDrag} onClick={() => {
       if (row.kind === 'folder') openFolder(row);
       else if (row.space !== 'smb' && !row.deleted && isPDF(row.name)) openPDF(row);
       else if (fileConfig?.officePreview && row.space !== 'smb' && !row.deleted && officeTypes.test(row.name)) {
@@ -427,7 +511,10 @@ export default function Files({ client, department, target, startUpload }: {
               onClick={() => { setLayout('grid'); fileList.current?.scrollTo({ top: 0 }); }}><LayoutGrid size={18} aria-hidden="true" /></button>
           </div>
         </div>
-        {(notice || error) && <div className="file-feedback">{notice && <Notice tone="success">{notice}</Notice>}{error && <Notice>{error}</Notice>}</div>}
+        {(movingFile || notice || error) && <div className="file-feedback">
+          {movingFile && <Notice tone="info">正在移动文件…</Notice>}
+          {notice && <Notice tone="success">{notice}</Notice>}{error && <Notice>{error}</Notice>}
+        </div>}
         {view === 'smb' && smb?.limited && <div className="file-feedback"><Notice tone="info">目录最多显示 500 项。</Notice></div>}
         <div className="file-scroll-area" ref={fileList}>
           {showListing && layout === 'list' && <div className="file-table-wrap"><table aria-label={view === 'department' ? '部门文件' : '文件列表'}>
@@ -443,7 +530,7 @@ export default function Files({ client, department, target, startUpload }: {
               <SortHeading order={table.order('modifiedAt')} onClick={() => sortBy('modifiedAt')}>修改时间</SortHeading>
               <th scope="col">操作</th>
             </tr></thead>
-            <tbody>{table.rows.map(row => <tr key={row.id} className={row.id === selected ? 'selected-row' : undefined}>
+            <tbody>{table.rows.map(row => <tr key={row.id} className={entryClass(row)} {...folderDropEvents(row)}>
               <td>{checkbox(row)}</td><td>{entryLink(row)}</td><td>{entryType(row)}</td>
               <td>{row.kind === 'folder' ? '—' : fileSize(row.size)}</td>
               <td><span className="file-actor" title={row.modifiedBy}>{row.modifiedBy || '—'}</span></td>
@@ -454,7 +541,7 @@ export default function Files({ client, department, target, startUpload }: {
             <label className="file-card-select"><input type="checkbox" checked={allOnPage}
               onChange={event => updateChecked(table.rows, event.target.checked)} />全选当前页</label>
             <ul className="file-cards" aria-label="文件列表">
-              {table.rows.map(row => <li key={row.id} className={row.id === selected ? 'selected-row' : undefined}>
+              {table.rows.map(row => <li key={row.id} className={entryClass(row)} {...folderDropEvents(row)}>
                 <div className="file-card-tools">{checkbox(row)}{rowActions(row)}</div>
                 {entryLink(row)}
                 <small>{entryType(row)}{row.kind === 'file' && ' · ' + fileSize(row.size)}</small>
