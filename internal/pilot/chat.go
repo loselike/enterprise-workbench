@@ -35,6 +35,7 @@ type chatThread struct {
 	Contact         *chatContact     `json:"contact,omitempty"`
 	Last            string           `json:"last"`
 	LastAt          *time.Time       `json:"lastAt"`
+	PinnedAt        *time.Time       `json:"pinnedAt,omitempty"`
 	Unread          int              `json:"unread"`
 	Mentions        int              `json:"mentions"`
 	CanStart        bool             `json:"canStart"`
@@ -111,6 +112,10 @@ func (s service) requestedThread(w http.ResponseWriter, req *http.Request, user 
 }
 
 func (s service) resolveThread(req *http.Request, user cases.Identity) (chatThread, error) {
+	return s.resolveChatThread(req, user, true)
+}
+
+func (s service) resolveChatThread(req *http.Request, user cases.Identity, showRestricted bool) (chatThread, error) {
 	policies, err := loadPolicies(req.Context(), s.db)
 	if err != nil {
 		return chatThread{}, err
@@ -128,7 +133,7 @@ func (s service) resolveThread(req *http.Request, user cases.Identity) (chatThre
 		}
 		return chatThread{}, pgx.ErrNoRows
 	}
-	for _, thread := range availableThreads(policies, user, true) {
+	for _, thread := range availableThreads(policies, user, showRestricted) {
 		if thread.Key == key {
 			return thread, nil
 		}
@@ -191,9 +196,10 @@ func (s service) loadChatSummaries(ctx context.Context, user cases.Identity, thr
 	for i, thread := range threads {
 		scopes[i], kinds[i], cutoffs[i] = thread.storage, thread.sqlKey, thread.visibleAfter
 	}
-	rows, err := s.db.Query(ctx, `SELECT t.ordinality,COALESCE(latest.body,''),latest.created_at,unread.messages,unread.mentions
+	rows, err := s.db.Query(ctx, `SELECT t.ordinality,COALESCE(latest.body,''),latest.created_at,unread.messages,unread.mentions,p.pinned_at
 	FROM unnest($1::text[],$2::text[],$3::bigint[]) WITH ORDINALITY AS t(scope,kind,cutoff,ordinality)
 	LEFT JOIN pilot_chat_read r ON r.department=t.scope AND r.thread_key=t.kind AND r.member=$4
+	LEFT JOIN workbench_chat_pin p ON p.person_code=$5 AND p.scope_key=t.scope AND p.thread_kind=t.kind
 	LEFT JOIN LATERAL (
 		SELECT CASE WHEN m.body='' THEN '[附件]' ELSE m.body END AS body,m.created_at
 		FROM pilot_message m WHERE m.department=t.scope
@@ -206,7 +212,7 @@ func (s service) loadChatSummaries(ctx context.Context, user cases.Identity, thr
 		AND m.thread_key=CASE WHEN t.kind='system' THEN 'department' ELSE t.kind END
 		AND (t.kind<>'system' OR m.sender='工作台') AND m.sender<>$4
 		AND m.id>GREATEST(t.cutoff,COALESCE(r.through_id,0))
-	) unread`, scopes, kinds, cutoffs, user.Name)
+	) unread`, scopes, kinds, cutoffs, user.Name, accountAccess(ctx).Code)
 	if err != nil {
 		return err
 	}
@@ -214,13 +220,13 @@ func (s service) loadChatSummaries(ctx context.Context, user cases.Identity, thr
 	for rows.Next() {
 		var ordinal int
 		var body string
-		var at *time.Time
+		var at, pin *time.Time
 		var unread, mentions int
-		if err := rows.Scan(&ordinal, &body, &at, &unread, &mentions); err != nil {
+		if err := rows.Scan(&ordinal, &body, &at, &unread, &mentions, &pin); err != nil {
 			return err
 		}
 		thread := &threads[ordinal-1]
-		thread.Last, thread.LastAt, thread.Unread, thread.Mentions = body, at, unread, mentions
+		thread.Last, thread.LastAt, thread.Unread, thread.Mentions, thread.PinnedAt = body, at, unread, mentions, pin
 	}
 	return rows.Err()
 }

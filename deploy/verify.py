@@ -793,6 +793,20 @@ if "--write" in sys.argv:
     group_thread = "/api/chat/" + created_group
     assert any(row["key"] == created_group for row in request("/api/chat", token_a2))
     assert all(row["key"] != created_group for row in request("/api/chat", token_b))
+    pin_path = group_thread + "/pin"
+    request(pin_path, payload={"pinned": True}, expected=401, method="PUT")
+    request(pin_path, token_a2, {}, expected=400, method="PUT")
+    request(pin_path, token_b, {"pinned": True}, expected=404, method="PUT")
+    assert request(pin_path, token_a2, {"pinned": True}, method="PUT") == {"pinned": True}
+    pinned = next(row for row in request("/api/chat", token_a2) if row["key"] == created_group)["pinnedAt"]
+    request(pin_path, token_a2, {"pinned": True}, method="PUT")
+    assert next(row for row in request("/api/chat", extra_headers=sign_in_cookie(token_a2))
+                if row["key"] == created_group)["pinnedAt"] == pinned
+    assert "pinnedAt" not in next(row for row in request("/api/chat", token_a) if row["key"] == created_group)
+    request(pin_path, token_a2, {"pinned": False}, method="PUT")
+    assert "pinnedAt" not in next(row for row in request("/api/chat", token_a2) if row["key"] == created_group)
+    print("通过：会话置顶按账号隔离、跨会话持久化、重复提交和权限校验")
+
     request(group_thread, token_b, expected=404)
     post_chat(group_thread, token_b, "非群成员不可发言", 404)
     group_message = request(group_thread, token_a, image_form, 201, form_headers)
