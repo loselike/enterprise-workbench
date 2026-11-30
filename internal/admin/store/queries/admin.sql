@@ -2,6 +2,15 @@
 SELECT code, account_enabled, system_admin, audit_reader FROM pilot_directory_person
 WHERE name = sqlc.arg(actor) AND department = sqlc.arg(department);
 
+-- name: PersonalProfile :one
+SELECT p.code, p.name, d.name AS department, p.job, p.extension,
+       COALESCE(w.username, '')::text AS login, p.communication_admin, p.performance_rule_admin,
+       p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader
+FROM pilot_directory_person p
+JOIN workbench_department d ON d.id = p.department
+LEFT JOIN workbench_password w ON w.account_code = p.code
+WHERE p.code = sqlc.arg(code) AND p.account_enabled;
+
 -- name: ListManagedAccounts :many
 SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
        p.performance_rule_admin, p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.chat_cross_department,

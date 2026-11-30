@@ -35,6 +35,7 @@ func TestFormalAuthentication(t *testing.T) {
 	const (
 		origin    = "https://workbench.test"
 		dept      = "合成登记测试部"
+		deptName  = "合成登记测试部（展示名）"
 		code      = "test-formal-employee"
 		employee  = "合成登记员工"
 		username  = "test.workbench.auth"
@@ -55,7 +56,7 @@ func TestFormalAuthentication(t *testing.T) {
 		exec("DELETE FROM workbench_auth_rate")
 		exec("DELETE FROM workbench_captcha")
 	}()
-	exec("INSERT INTO workbench_department(id,name) VALUES ($1,$1)", dept)
+	exec("INSERT INTO workbench_department(id,name) VALUES ($1,$2)", dept, deptName)
 	exec("INSERT INTO pilot_directory_person(code,name,department,job,extension) VALUES ($1,$2,$3,'','')", code, employee, dept)
 	password, err := identity.HashPassword(temporary)
 	if err != nil {
@@ -125,6 +126,7 @@ func TestFormalAuthentication(t *testing.T) {
 	}
 
 	expect(request("GET", "/api/me", "", nil), 401)
+	expect(request("GET", "/api/me/profile", "", nil), 401)
 	expect(request("POST", "/api/login/captcha", "https://other.test", nil), 403)
 	expect(request("POST", "/api/login", "", nil), 403)
 	issued := request("POST", "/api/login/captcha", origin, nil)
@@ -174,6 +176,7 @@ func TestFormalAuthentication(t *testing.T) {
 	}
 	expect(login(username, temporary, id, "0372"), 401)
 	expect(request("GET", "/api/me", "", nil, cookie), 200)
+	expect(request("GET", "/api/me/profile", "", nil, cookie), 403)
 	expect(request("GET", "/api/directory", "", nil, cookie), 403)
 	exec("UPDATE workbench_password SET changed_at=now()-interval '25 hours' WHERE account_code=$1", code)
 	expect(request("GET", "/api/me", "", nil, cookie), 401)
@@ -190,6 +193,15 @@ func TestFormalAuthentication(t *testing.T) {
 		t.Fatal("rotated account is still limited to password change")
 	}
 	expect(request("GET", "/api/me", "", nil, cookie), 200)
+	profile := request("GET", "/api/me/profile?code=E001", "", nil, cookie)
+	expect(profile, 200)
+	var ownDetails personalProfile
+	if err := json.Unmarshal(profile.Body.Bytes(), &ownDetails); err != nil ||
+		ownDetails.Code != code || ownDetails.Name != employee || ownDetails.Login != username ||
+		ownDetails.Department != deptName || ownDetails.Job != "" || ownDetails.Extension != "" ||
+		!slices.Equal(ownDetails.Roles, []string{"普通员工"}) || profile.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("formal profile must return only details for the signed-in account")
+	}
 	directory := request("GET", "/api/directory", "", nil, cookie)
 	expect(directory, 200)
 	var payload struct{ People []directoryPerson }
