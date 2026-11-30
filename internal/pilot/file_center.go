@@ -59,6 +59,8 @@ func respondFileError(w http.ResponseWriter, err error, operation string) {
 		failure(w, http.StatusUnprocessableEntity, "在线预览文件最多 32 MB")
 	case errors.Is(err, errOfficeRate):
 		failure(w, http.StatusTooManyRequests, "预览操作频繁，请稍后重试")
+	case errors.Is(err, errUnsupportedTextPreview):
+		failure(w, http.StatusUnsupportedMediaType, "此文件格式暂不支持文本预览")
 	case errors.Is(err, errUnsupportedPDF):
 		failure(w, http.StatusUnprocessableEntity, "请选择有效的 PDF 文件。水印仅支持 PDF")
 	case errors.Is(err, errVersionLimit):

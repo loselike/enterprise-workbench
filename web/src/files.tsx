@@ -1,4 +1,4 @@
-import { lazy, Suspense, useDeferredValue, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Clock, Copy, Download, Ellipsis, Eye, File as FileOutline, FileSpreadsheet, FileText,
   Filter, Folder, FolderInput, FolderOpen, FolderPlus, Info, LayoutGrid, List, Network, RefreshCw, Share2, Star, Trash2,
   Search, Upload, X } from 'lucide-react';
@@ -11,6 +11,7 @@ import { collator, Empty, Modal, Notice, PageControls, SearchInput, SortHeading,
 import './modules/files/file-center.css';
 
 const OfficePreview = lazy(() => import('./modules/files/office-preview'));
+const TextPreview = lazy(() => import('./modules/files/text-preview'));
 const inlineFileLimit = 5 * 1024 * 1024;
 const officeTypes = /\.(docx?|xlsx?|pptx?|odt|ods|odp|rtf)$/i;
 type FileConfig = { uploadLimit: number; officePreview: boolean; contentSearch: boolean };
@@ -42,7 +43,8 @@ const views = [
 const detailTabs = [{ id:'details', text:'详情' }, { id:'permissions',text:'权限' }, { id:'activity',text:'操作审计' }, { id:'versions',text:'版本' }] as const;
 type DetailTab = typeof detailTabs[number]['id'];
 const operationNames = { move:'移动', copy:'复制', trash:'删除', restore:'恢复' };
-const textTypes = /\.(txt|csv|md|json|log)$/i;
+const textTypes = /\.(txt|csv|tsv|md|json|log)$/i;
+const canPreviewText = (row: Entry) => row.kind === 'file' && !row.deleted && textTypes.test(row.name);
 const compare = (a: Entry, b: Entry, key: SortKey) => {
   if (key === 'size') return a.size - b.size;
   if (key === 'kind') return collator.compare(entryType(a), entryType(b));
@@ -117,6 +119,7 @@ export default function Files({ client, department, target, startUpload }: {
   const [focused, setFocused] = useState('');
   const [fileConfig, setFileConfig] = useState<FileConfig>();
   const [office, setOffice] = useState<Entry>();
+  const [textPreview, setTextPreview] = useState<Entry>();
   const [searchOpen, setSearchOpen] = useState(false);
   const [pdf, setPDF] = useState<Entry>();
   const [pdfVersion, setPDFVersion] = useState(0);
@@ -201,6 +204,8 @@ export default function Files({ client, department, target, startUpload }: {
     return () => controller.abort();
   }, [client,view,parent,revision]);
 
+  const recordPreview = useCallback(() => setAuditRevision(value => value + 1), []);
+
   function refresh(message:string) {
     setRevision(value => value + 1); setNotice(message); setError('');
   }
@@ -214,7 +219,7 @@ export default function Files({ client, department, target, startUpload }: {
     setChecked([]); setFilter(''); setTypeFilter(''); setNotice(''); setError(''); changePage(1);
   }
 
-  async function download(items:Entry[]) {
+  async function download(items:Entry[], reportError: (message: string) => void = setError) {
     setError(''); setBusyDownload(true);
     try {
       if (items.length === 1 && items[0].space !== 'smb' && items[0].size > inlineFileLimit) {
@@ -226,7 +231,7 @@ export default function Files({ client, department, target, startUpload }: {
       } else if (items.length === 1) await client.download(contentPath(items[0]),items[0].name);
       else downloadBlob(await client.blob('/file-center/download',postJSON({ids:items.map(row => row.id)})), '文件批量下载.zip');
       setRevision(value => value + 1);
-    } catch (cause) { setError(errorText(cause)); }
+    } catch (cause) { reportError(errorText(cause)); }
     finally { setBusyDownload(false); }
   }
 
@@ -334,6 +339,9 @@ export default function Files({ client, department, target, startUpload }: {
       <FilePopover label={'更多操作 ' + row.name} trigger={<Ellipsis size={19} aria-hidden="true" />} alignEnd iconOnly>
         {close => <>
           <button className="button" onClick={() => { close(); openDetails(row); }}><Info size={16} />查看详情</button>
+          {canPreviewText(row) && <button type="button" className="button" onClick={() => { close(); setTextPreview(row); }}>
+            <Eye size={16} />在线预览
+          </button>}
           {row.space !== 'smb' && !row.deleted && <button className="button" onClick={() => { close(); favorite(row); }}>
             <Star size={16} />{row.favorite ? '取消收藏' : '收藏'}
           </button>}
@@ -493,7 +501,7 @@ export default function Files({ client, department, target, startUpload }: {
       </div></>}
       {selected && <FileDetails key={view + ':' + selected} client={client} id={selected} external={smbSelected} department={department}
         close={closeDetail} revision={revision} tab={tab} onTab={setTab} updateDetail={setDetail}
-        auditRevision={auditRevision} openFolder={openFolder}
+        auditRevision={auditRevision} openFolder={openFolder} previewText={setTextPreview}
         previewOffice={fileConfig?.officePreview ? setOffice : undefined} previewPDF={(row, version) => openPDF(row, version, true)}
         pdfVersion={pdfVersion} versionUploadLimit={fileConfig?.uploadLimit ?? inlineFileLimit}
         previewing={!!pdf} drawer={!wideDetails && !pdf} actions={!pdf && single && actions([single])} reload={refresh} refreshDocument={refreshDocument} download={row => void download([row])} />}
@@ -507,6 +515,13 @@ export default function Files({ client, department, target, startUpload }: {
         setFocused(match.id);
       }} />}
     {office && <Suspense fallback={null}><OfficePreview key={office.id} client={client} id={office.id} name={office.name} close={() => setOffice(undefined)} /></Suspense>}
+    {textPreview && <Modal id="file-text-preview" title="在线预览" close={() => setTextPreview(undefined)}>
+      <Suspense fallback={<Empty loading>正在加载预览…</Empty>}>
+        <TextPreview client={client} name={textPreview.name} size={fileSize(textPreview.size)}
+          path={textPreview.space === 'smb' ? '/file-center/smb/preview' + query({ path: textPreview.id }) : '/file-center/' + textPreview.id + '/preview'}
+          download={reportError => download([textPreview], reportError)} recorded={recordPreview} />
+      </Suspense>
+    </Modal>}
     {modal === 'upload' && <FileUpload limit={view === 'smb' ? inlineFileLimit : fileConfig?.uploadLimit ?? inlineFileLimit}
       inlineLimit={inlineFileLimit} client={client} view={view === 'department' || view === 'smb' ? view : 'personal'} parent={parent}
       close={() => setModal(null)} uploaded={(count, closeDialog) => {
@@ -521,24 +536,22 @@ export default function Files({ client, department, target, startUpload }: {
 }
 
 function FileDetails({ id, client, external, department, revision, close, reload, download, tab, onTab,
-  updateDetail, auditRevision, previewPDF, previewOffice, openFolder, pdfVersion, versionUploadLimit, previewing, refreshDocument, drawer, actions }: {
+  updateDetail, auditRevision, previewPDF, previewOffice, previewText, openFolder, pdfVersion, versionUploadLimit, previewing, refreshDocument, drawer, actions }: {
   id:string; client:Client; external?:Entry; department:string; revision:number; close:()=>void; reload:(message:string)=>void;
   download:(row:Entry)=>void; tab:DetailTab; onTab:(tab:DetailTab)=>void; updateDetail:(detail:Details)=>void;
-  openFolder:(row:Entry)=>void; previewOffice?:(row:Entry)=>void;
+  openFolder:(row:Entry)=>void; previewOffice?:(row:Entry)=>void; previewText:(row:Entry)=>void;
   auditRevision:number; previewPDF:(row:Entry, version:number)=>void; pdfVersion:number; versionUploadLimit:number; previewing:boolean; refreshDocument:()=>void; drawer: boolean; actions?: ReactNode;
 }) {
   const [detail,setDetail] = useState<Details>();
   const [smbActivity,setSMBActivity] = useState<Details['activity']>([]);
   const activeAudit = tab === 'activity';
   const [error,setError] = useState('');
-  const [preview,setPreview] = useState<string|null>(null);
   const [busy,setBusy] = useState(false);
   const [directory,setDirectory] = useState<Member[]>([]);
   const [members,setMembers] = useState<string[]>([]);
   const [sharing,setSharing] = useState(false);
   const [sharingRevision,setSharingRevision] = useState('');
   const [sharingConflict,setSharingConflict] = useState(false);
-  const active = useRef<AbortController|null>(null);
 
   useEffect(() => {
     if (external) return;
@@ -556,24 +569,10 @@ function FileDetails({ id, client, external, department, revision, close, reload
       .catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
     return () => controller.abort();
   },[client,external,tab,revision]);
-  useEffect(() => () => active.current?.abort(), []);
   const entry = external ?? detail?.file;
   const versionable = !!entry && entry.space !== 'smb' && entry.kind === 'file' && !entry.deleted;
   const pdf = versionable && isPDF(entry.name);
   const canShare = !pdf && detail?.permissions?.inherit && !detail.permissions.source && entry?.space === 'personal' && entry.canManage && !entry.deleted && entry.kind === 'file';
-
-  async function previewText(row:Entry) {
-    const controller = new AbortController();
-    active.current?.abort();
-    active.current = controller;
-    setBusy(true);setError('');
-    try {
-      const blob = await client.blob(contentPath(row), {signal:controller.signal});
-      const text = await blob.slice(0,96*1024).text();
-      if (!controller.signal.aborted) setPreview(text + (blob.size > 96*1024 ? '\n\n[预览已截断]' : ''));
-    } catch (cause) {if (!controller.signal.aborted) setError(errorText(cause));}
-    finally {if (!controller.signal.aborted) setBusy(false);}
-  }
 
   async function editSharing() {
     setError('');
@@ -611,7 +610,7 @@ function FileDetails({ id, client, external, department, revision, close, reload
 
   const auditLabels:Record<string,string> = { file_upload:'上传',file_download:'下载',file_move:'移动',file_copy:'复制',
     file_view:'查看',file_print:'打印',file_permissions:'调整权限',file_version_upload:'上传新版本',file_version_restore:'恢复版本',
-    smb_download:'下载',smb_upload:'上传',smb_folder_create:'新建文件夹',file_copy_create:'创建副本',file_trash:'移入回收站',file_restore:'恢复',file_share:'更新协作权限',file_folder_create:'新建文件夹' };
+    smb_download:'下载',smb_view:'查看',smb_upload:'上传',smb_folder_create:'新建文件夹',file_copy_create:'创建副本',file_trash:'移入回收站',file_restore:'恢复',file_share:'更新协作权限',file_folder_create:'新建文件夹' };
 
   const records = external ? smbActivity : detail?.activity ?? [];
 
@@ -632,11 +631,9 @@ function FileDetails({ id, client, external, department, revision, close, reload
             <button className="button primary" disabled={!entry.canDownload} onClick={() => download(entry)}><Download size={16} />下载</button>
             {pdf && <button className="button" onClick={() => previewPDF(entry, 0)}><Eye size={16} />在线预览</button>}
             {previewOffice && entry.space !== 'smb' && officeTypes.test(entry.name) && <button className="button" onClick={() => previewOffice(entry)}><Eye size={16} />在线预览</button>}
-            {entry.canDownload && entry.size <= inlineFileLimit && textTypes.test(entry.name) && <button className="button" disabled={busy} onClick={() => void previewText(entry)}>
-              <Eye size={16} />{busy ? '读取中…' : '在线预览'}</button>}
+            {canPreviewText(entry) && <button className="button" onClick={() => previewText(entry)}><Eye size={16} />在线预览</button>}
           </div>}
           {actions && <div className="detail-actions">{actions}</div>}
-          {preview !== null && <pre className="text-preview">{preview || '空文本'}</pre>}
         </>}
         {tab === 'permissions' && <>
           {external && <p className="muted">由后台为当前部门配置的 SMB 映射授权。</p>}
