@@ -261,6 +261,10 @@ if os.getenv("WB_TEST_SMB_FIXTURE"):
     request(center + "/smb/content?path=../smb-outside/probe.txt", token_a, expected=400)
     assert not request(center + "/smb", token_b)["configured"]
     request(center + "/smb/content?path=probe.txt", token_b, expected=404)
+    smb_preview = center + "/smb/preview?path="
+    assert request(smb_preview + "probe.txt", token_a)["text"] == "fixture smb-a"
+    request(smb_preview + "probe.txt", token_b, expected=404)
+    request(smb_preview + "../smb-outside/probe.txt", token_a, expected=400)
     if "--write" in sys.argv:
         request(center + "/smb?name=case-fixture&kind=folder", token_a, b"", 201)
         request(center + "/smb?path=case-fixture&name=uploaded.txt", token_a, b"new smb", 201)
@@ -820,6 +824,55 @@ if "--write" in sys.argv:
     request(center + "?view=department&parent=" + folder, token_b, expected=404)
     assert request(center + "/" + cent_file + "/content", token_a2) == b"file center"
     request(center + "/" + cent_file + "/content", token_b, expected=404)
+    def preview_fixture(name, data):
+        return center + "/" + request(
+            center + "/upload?view=department&parent=" + folder + "&name=" + quote(name), token_a, data, 201
+        )["id"]
+
+    csv_data = ('名称,摘要,来源\r\n甲,"有逗号,有换行\r\n和""双引号""",渠道\r\n乙,简表\r\n').encode("utf-8-sig")
+    csv_file = preview_fixture("preview.csv", csv_data)
+    expected_rows = [["名称", "摘要", "来源"], ["甲", '有逗号,有换行\n和"双引号"', "渠道"], ["乙", "简表"]]
+    request(csv_file + "/preview", expected=401)
+    request(csv_file + "/preview", token_b, expected=404)
+    preview = request(csv_file + "/preview", token_a)
+    assert preview == {"format": "csv", "rows": expected_rows, "columns": 3, "truncated": False, "canDownload": True}
+    assert request(csv_file + "/content", token_a) == csv_data
+    permission = {"inherit": False, "download": False, "print": False, "watermark": False,
+                  "grants": [{"type": "person", "subject": "E002", "level": "read"}]}
+    request(csv_file + "/permissions", token_a, permission, method="PUT")
+    preview = request(csv_file + "/preview", token_a2)
+    assert not preview["canDownload"] and preview["rows"] == expected_rows
+    request(csv_file + "/content", token_a2, expected=403)
+    assert any(event["action"] == "file_view" for event in request(csv_file, token_a)["activity"])
+    request(csv_file + "/permissions", token_a, {**permission, "grants": []}, method="PUT")
+    request(csv_file + "/preview", token_a2, expected=404)
+
+    tsv_file = preview_fixture("preview.tsv", "部门\t城市\n财务\t重庆\n".encode("gb18030"))
+    assert request(tsv_file + "/preview", token_a)["rows"] == [["部门", "城市"], ["财务", "重庆"]]
+    broken_file = preview_fixture("broken.csv", b'id,value\n1,un"escaped\n')
+    broken = request(broken_file + "/preview", token_a)
+    assert broken["malformed"] and broken["format"] == "text" and 'un"escaped' in broken["text"]
+    large_file = preview_fixture("large.csv", b'id,value\n1,complete\n2,"' + b"x" * (520 * 1024) + b'"\n')
+    large = request(large_file + "/preview", token_a)
+    assert large["truncated"] and large["rows"] == [["id", "value"], ["1", "complete"]]
+    assert request(center + "/" + cent_file + "/preview", token_a)["text"] == "file center"
+    watermarked_folder = request(center + "/folders", token_a, {
+        "view": "department", "parent": folder, "name": "水印范围验收"
+    }, 201)["id"]
+    protected_file = request(
+        center + "/upload?view=department&parent=" + watermarked_folder + "&name=protected.csv", token_a, b"id\n1", 201
+    )["id"]
+    request(center + "/" + watermarked_folder + "/permissions", token_a, {
+        **permission, "watermark": True
+    }, method="PUT")
+    # Folder policies watermark PDFs only; their download restriction applies to CSV as well.
+    protected = request(center + "/" + protected_file + "/preview", token_a2)
+    assert protected["rows"] == [["id"], ["1"]] and not protected["canDownload"]
+    request(center + "/" + protected_file + "/content", token_a2, expected=403)
+
+    raw_file = preview_fixture("non-preview.bin", b"not supported")
+    request(raw_file + "/preview", token_a, expected=415)
+    print("通过：CSV/TSV 列解析、中文编码、文本回退、有限读取、预览审计及只读权限")
     request(center + "/" + cent_file + "/favorite", token_a, {"favorite":True}, method="PUT")
     assert cent_file in {row["id"] for row in request(center + "?view=favorites", token_a)}
     assert cent_file in {row["id"] for row in request(center + "?view=recent", token_a2)}
