@@ -61,12 +61,65 @@
 .chat-list > .tabs button[aria-current] { color: var(--chat-accent); background: #fff; border-color: #bdd3fb; }
 .conversation-list { list-style: none; padding: 0 6px 8px; overflow: auto; min-height: 0; overscroll-behavior: contain; }
 .conversation-section { padding: 10px 9px 4px; color: var(--quiet); font-size: var(--text-caption); font-weight: var(--weight-semibold); }
-.conversation-list button {
+.conversation-list .conversation-open {
   width: 100%; min-width: 0; min-height: 64px; display: flex; align-items: center; gap: 11px;
   padding: 7px 10px; border: 0; border-radius: 10px; background: transparent; color: inherit; text-align: left;
 }
-.conversation-list button:hover { background: #eef4fc; }
-.conversation-list button[aria-current] { background: #deedfe; }
+.conversation-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 10px;
+}
+.conversation-row:hover, .conversation-row:focus-within { background: #eef4fc; }
+.conversation-row:has(.conversation-open[aria-current]) { background: #deedfe; }
+.conversation-row .conversation-open { flex: 1; }
+.conversation-row .conversation-options {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  margin-inline-end: 4px;
+  opacity: 0;
+}
+.conversation-row:hover .conversation-options,
+.conversation-row:focus-within .conversation-options,
+.conversation-row .conversation-options[aria-expanded=true] { opacity: 1; }
+@media (hover: none) {
+  .conversation-row .conversation-options { opacity: 1; }
+}
+.conversation-context-menu {
+  position: fixed;
+  z-index: 40;
+  display: grid;
+  width: min(190px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.conversation-context-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 7px;
+  text-align: start;
+  border: 0;
+  border-radius: 5px;
+  color: inherit;
+  background: transparent;
+  font-size: var(--text-compact);
+  min-height: var(--control-size);
+}
+.conversation-context-menu button:is(:focus, :hover):enabled { color: var(--primary); background: var(--tint); }
+.conversation-context-menu button:focus-visible { outline-offset: -2px; }
+.conversation-context-menu button:disabled { color: var(--quiet); opacity: .6; }
+.conversation-context-menu svg { width: 16px; height: 16px; flex: 0 0 16px; }
+.conversation-group-dialog { padding: var(--space); }
+
 .conversation-list .channel-icon { width: 39px; height: 39px; border-radius: 50%; }
 .conversation-list .conversation-unread strong { font-weight: var(--weight-bold); }
 .conversation-copy { min-width: 0; flex: 1; display: grid; gap: 2px; }
@@ -246,7 +299,7 @@ button.message-avatar:focus-visible { outline-offset: 2px; }
   .chat-list-header, .chat-search { padding-inline: 11px; }
   .chat-list > .tabs { margin-inline: 9px; }
   .chat-header .detail-actions { gap: 3px; }
-  .conversation-list button { min-height: 58px; }
+  .conversation-list .conversation-open { min-height: 58px; }
   .chat-header { padding-inline: 12px; }
 }
 @media (max-width: 979px) {

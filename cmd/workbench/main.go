@@ -57,10 +57,11 @@ func main() {
 		AND to_regclass('workbench_performance_snapshot') IS NOT NULL
 		AND to_regclass('cpms_import_file') IS NOT NULL
 		AND to_regclass('case_workspace_record') IS NOT NULL
-		AND to_regclass('workbench_notification_preferences') IS NOT NULL`).Scan(&schemaReady)
+		AND to_regclass('workbench_notification_preferences') IS NOT NULL
+		AND to_regclass('workbench_chat_pin') IS NOT NULL`).Scan(&schemaReady)
 	cancel()
 	if err != nil || !schemaReady {
-		log.Fatal("workbench database unavailable or missing migration 0030")
+		log.Fatal("workbench database unavailable or missing migration 0031")
 	}
 	if len(os.Args) > 1 && os.Args[1] == "identity" {
 		if mode != "formal" {

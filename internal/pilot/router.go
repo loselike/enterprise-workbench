@@ -116,6 +116,7 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Get("/api/notifications", auth(s.notifications))
 	r.Put("/api/notifications/preferences", auth(s.saveNotificationPreferences))
 	r.Get("/api/chat", auth(s.chatThreads))
+	r.Put("/api/chat/{thread}/pin", auth(s.saveChatPin))
 	r.Put("/api/chat/{thread}/notification-mode", auth(s.saveChatNotificationMode))
 	r.Put("/api/chat/{thread}/notification-announcement", auth(s.readGroupNotificationAnnouncement))
 	r.Get("/api/chat/search", auth(s.searchConversations))
