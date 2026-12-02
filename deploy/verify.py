@@ -695,6 +695,9 @@ if "--write" in sys.argv:
     assert summary["mentions"] > 0 and summary["unread"] > 0
     notifications = "/api/notifications"
     request(notifications, expected=401)
+    request(notifications + "?category=all", expected=401)
+    request(notifications + "?category=unknown", token_a, expected=400)
+    request(notifications + "?category=all&before=invalid", token_a, expected=400)
 
     def notification_thread(token, key):
         return next((row for row in request(notifications, token)["threads"] if row["key"] == key), None)
@@ -892,6 +895,28 @@ if "--write" in sys.argv:
     request(group_management, token_a, {"announcement": "重新入群后的群公告"}, method="PUT")
     assert current_group_announcement(token_a2)["preview"] == "重新入群后的群公告"
     print("通过：两账号提醒偏好持久化和隔离、私聊与群聊三档提醒、静音保留未读、群公告与重新入群可见范围")
+
+    set_notification_mode(token_a2, notification_group_key, "all")
+    baseline = request(notifications, token_a2)["pendingTotal"]
+    new_group_ids = [str(post_chat(notification_group_path, token_a, f"通知分页验收 {index:02d}")["id"])
+                     for index in range(15)]
+    snapshot = request(notifications, token_a2)
+    assert snapshot["pendingTotal"] == baseline + 15
+    assert sum(row.get("messageId") in new_group_ids for row in snapshot["items"]) == 8
+    group_page = notifications + "?category=group"
+    first_page = request(group_page, token_a2)
+    assert len(first_page["items"]) == 12 and first_page["nextCursor"]
+    second_page = request(group_page + "&before=" + quote(first_page["nextCursor"]), token_a2)
+    page_ids = [row["messageId"] for row in first_page["items"] + second_page["items"]]
+    assert len(page_ids) == len(set(page_ids)) and page_ids[:15] == list(reversed(new_group_ids))
+    assert not request(group_page, token_b)["items"]
+    assert request(notifications, token_a2)["pendingTotal"] == baseline + 15
+    set_notification_mode(token_a2, notification_group_key, "mute")
+    assert request(notifications, token_a2)["pendingTotal"] == baseline - 1
+    assert not any(row.get("thread") == notification_group_key for row in request(group_page, token_a2)["items"])
+    assert notification_thread(token_a2, notification_group_key)["unread"] == 15
+    set_notification_mode(token_a2, notification_group_key, "mentions")
+    print("通过：通知角标总数、分类分页、读取列表保留未读及静音隔离")
 
     old_body = "旧消息定位验收 %_ " + "历史分案材料已归档，交接清单与审核结果已复核。 " * 8 + "完整历史命中"
     old_message = post_chat(group_thread, token_a, old_body)
@@ -1105,6 +1130,8 @@ if "--write" in sys.argv:
     assert any(row["key"] == company_key and row["preview"] == sample["body"]
                for row in request(notifications, token_a2)["items"])
     assert all(row["key"] != company_key for row in request(notifications, token_a)["items"])
+    company_pending = request(notifications, token_a2)["pendingTotal"]
+    company_pending_peer = request(notifications, token_b)["pendingTotal"]
     mark = announcements + "/" + issued["id"] + "/read"
     request(mark, token_a2, method="PUT", expected=204)
     request(mark, token_a2, method="PUT", expected=204)
@@ -1113,6 +1140,8 @@ if "--write" in sys.argv:
     assert not request(announcements, token_b)["items"][0]["read"]
     assert all(row["key"] != company_key for row in request(notifications, token_a2)["items"])
     assert any(row["key"] == company_key for row in request(notifications, token_b)["items"])
+    assert request(notifications, token_a2)["pendingTotal"] == company_pending - 1
+    assert request(notifications, token_b)["pendingTotal"] == company_pending_peer
     assert request("/api/home/tasks", token_a2) == {"items": [], "hasNext": False}
     accounts = request(admin_users, token_a)["items"]
     assert any(permission["id"] == "accounts" and permission["state"] == "生效" for permission in accounts[0]["permissions"])

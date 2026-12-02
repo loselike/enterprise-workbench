@@ -39,6 +39,33 @@ type notificationItem struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
+const notificationPageSize = 12
+
+type notificationPage struct {
+	category string
+	before   *time.Time
+	key      string
+}
+
+func parseNotificationPage(req *http.Request) (notificationPage, bool) {
+	query := req.URL.Query()
+	page := notificationPage{category: query.Get("category")}
+	switch page.category {
+	case "", "all", "direct", "mention", "group", "announcements":
+	default:
+		return page, false
+	}
+	if cursor := query.Get("before"); cursor != "" {
+		at, key, ok := strings.Cut(cursor, "|")
+		t, err := time.Parse(time.RFC3339Nano, at)
+		if page.category == "" || !ok || err != nil || key == "" || len(key) > 128 {
+			return page, false
+		}
+		page.before, page.key = &t, key
+	}
+	return page, true
+}
+
 func defaultNotificationMode(kind string) string {
 	if kind == "direct" {
 		return "all"
@@ -47,17 +74,14 @@ func defaultNotificationMode(kind string) string {
 }
 
 func (s service) notifications(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	page, ok := parseNotificationPage(req)
+	if !ok {
+		failure(w, http.StatusBadRequest, "请选择有效的通知分类或分页位置")
+		return
+	}
 	now := time.Now()
 	ctx := req.Context()
 	code := accountAccess(ctx).Code
-	prefs := notificationPreferences{Banner: true}
-	err := s.db.QueryRow(ctx, `SELECT banner,desktop,sound,quiet_start,quiet_end
-		FROM workbench_notification_preferences WHERE person_code=$1`, code).
-		Scan(&prefs.Banner, &prefs.Desktop, &prefs.Sound, &prefs.QuietStart, &prefs.QuietEnd)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		unavailable(w, "load notification preferences")
-		return
-	}
 
 	threads, err := s.activeChatThreads(ctx, user)
 	if err != nil {
@@ -78,6 +102,31 @@ func (s service) notifications(w http.ResponseWriter, req *http.Request, user ca
 		cutoffs = append(cutoffs, thread.visibleAfter)
 		defaults = append(defaults, defaultNotificationMode(thread.Kind))
 		titles = append(titles, thread.Title)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if page.category != "" {
+		items, _, err := s.notificationItems(req, user, page, scopes, kinds, keys, cutoffs, defaults, titles)
+		if err != nil {
+			unavailable(w, "load notification page")
+			return
+		}
+		next := ""
+		if len(items) > notificationPageSize {
+			items = items[:notificationPageSize]
+			last := items[len(items)-1]
+			next = last.CreatedAt.Format(time.RFC3339Nano) + "|" + last.Key
+		}
+		reply(w, http.StatusOK, map[string]any{"items": items, "nextCursor": next})
+		return
+	}
+
+	prefs := notificationPreferences{Banner: true}
+	err = s.db.QueryRow(ctx, `SELECT banner,desktop,sound,quiet_start,quiet_end
+		FROM workbench_notification_preferences WHERE person_code=$1`, code).
+		Scan(&prefs.Banner, &prefs.Desktop, &prefs.Sound, &prefs.QuietStart, &prefs.QuietEnd)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		unavailable(w, "load notification preferences")
+		return
 	}
 	rows, err := s.db.Query(ctx, `SELECT t.key,coalesce(p.mode,t.default_mode),counts.unread,counts.mentions
 		FROM unnest($1::text[],$2::text[],$3::text[],$4::bigint[],$5::text[]) AS t(scope,kind,key,cutoff,default_mode)
@@ -100,60 +149,92 @@ func (s service) notifications(w http.ResponseWriter, req *http.Request, user ca
 		unavailable(w, "read notification counts")
 		return
 	}
+	items, pendingTotal, err := s.notificationItems(req, user, page, scopes, kinds, keys, cutoffs, defaults, titles)
+	if err != nil {
+		unavailable(w, "load notification items")
+		return
+	}
+	for _, thread := range inbox {
+		switch thread.Mode {
+		case "all":
+			pendingTotal += thread.Unread
+		case "mentions":
+			pendingTotal += thread.Mentions
+		}
+	}
+	reply(w, http.StatusOK, map[string]any{
+		"account": code, "preferences": prefs, "threads": inbox, "items": items,
+		"pendingTotal": pendingTotal, "live": s.chatDelivery != nil, "serverTime": now,
+	})
+}
 
-	// Limit each conversation independently, so one busy group cannot fill the notification center.
-	rows, err = s.db.Query(ctx, `WITH threads AS (
+func (s service) notificationItems(req *http.Request, user cases.Identity, page notificationPage,
+	scopes, kinds, keys []string, cutoffs []int64, defaults, titles []string) ([]notificationItem, int, error) {
+	ctx := req.Context()
+	code := accountAccess(ctx).Code
+	threadLimit, companyLimit, limit := 8, 20, 80
+	threadOrder := "m.id DESC"
+	if page.category != "" {
+		threadLimit = notificationPageSize + 1
+		companyLimit, limit = threadLimit, threadLimit
+		threadOrder = "m.created_at DESC, message.key DESC"
+	}
+	rows, err := s.db.Query(ctx, `WITH threads AS (
 		SELECT t.*,coalesce(p.mode,t.default_mode) AS mode
 		FROM unnest($1::text[],$2::text[],$3::text[],$4::bigint[],$5::text[],$8::text[]) AS t(scope,kind,key,cutoff,default_mode,title)
 		LEFT JOIN workbench_chat_notification_mode p ON p.person_code=$7 AND p.scope_key=t.scope AND p.thread_kind=t.kind
 	), chat AS (
-		SELECT 'chat:'||m.id AS key,
-		    CASE WHEN $6=ANY(m.mentions) THEN 'mention' WHEN t.kind='direct' THEN 'direct' ELSE 'group' END AS category,
+		SELECT m.key,m.category,
 		    t.key AS thread,m.id::text AS message_id,'' AS id,t.title,m.sender,
 		    CASE WHEN m.body='' THEN '[附件]' ELSE left(m.body,160) END AS preview,m.created_at AS at
 		FROM threads t
 		LEFT JOIN pilot_chat_read r ON r.department=t.scope AND r.thread_key=t.kind AND r.member=$6
 		CROSS JOIN LATERAL (
-		    SELECT m.id,m.mentions,m.sender,m.body,m.created_at FROM pilot_message m
+		    SELECT m.id,m.sender,m.body,m.created_at,message.* FROM pilot_message m
+		    CROSS JOIN LATERAL (SELECT 'chat:'||m.id AS key,
+		        CASE WHEN $6=ANY(m.mentions) THEN 'mention' WHEN t.kind='direct' THEN 'direct' ELSE 'group' END AS category) message
 		    WHERE m.department=t.scope AND m.thread_key=t.kind AND m.sender<>$6
 		      AND m.id>greatest(t.cutoff,coalesce(r.through_id,0))
 		      AND (t.mode='all' OR (t.mode='mentions' AND $6=ANY(m.mentions)))
-		    ORDER BY m.id DESC LIMIT 8
+		      AND ($9='' OR $9='all' OR message.category=$9)
+		      AND ($10::timestamptz IS NULL OR (m.created_at,message.key) < ($10,$11::text))
+		    ORDER BY `+threadOrder+` LIMIT $12
 		) m
-	), company AS (
-		SELECT 'company:'||a.id,'company','' AS thread,'',a.id::text,a.title,a.publisher_name,a.body,a.published_at
+	), unread_company AS NOT MATERIALIZED (
+		SELECT 'company:'||a.id AS key,'company' AS category,'' AS thread,'' AS message_id,a.id::text AS id,
+		    a.title,a.publisher_name AS sender,a.body AS preview,a.published_at AS at
 		FROM workbench_announcement a LEFT JOIN workbench_announcement_read r ON r.announcement_id=a.id AND r.person_code=$7
-		WHERE r.person_code IS NULL AND a.publisher_code<>$7 ORDER BY a.published_at DESC LIMIT 20
+		WHERE ($9 IN ('','all','announcements')) AND r.person_code IS NULL AND a.publisher_code<>$7
+	), company AS (
+		SELECT * FROM unread_company WHERE ($10::timestamptz IS NULL OR (at,key) < ($10,$11::text))
+		ORDER BY at DESC,key DESC LIMIT $13
 	), group_announcements AS (
-		SELECT 'group:'||g.id||':'||extract(epoch FROM g.announcement_at)::text,'group-announcement',t.key,'',g.id::text,t.title,g.announcement_author,g.announcement,g.announcement_at
+		SELECT 'group:'||g.id||':'||extract(epoch FROM g.announcement_at)::text AS key,'group-announcement' AS category,
+		    t.key AS thread,'' AS message_id,g.id::text AS id,t.title,g.announcement_author AS sender,g.announcement AS preview,g.announcement_at AS at
 		FROM threads t JOIN pilot_chat_group g ON g.id=CASE WHEN t.kind='group' THEN substring(t.scope FROM 7)::uuid END
 		LEFT JOIN pilot_chat_group_member_policy membership ON membership.group_id=g.id AND membership.person_code=$7
 		LEFT JOIN workbench_group_announcement_seen r ON r.group_id=g.id AND r.person_code=$7
-		WHERE t.mode<>'mute' AND g.announcement_at IS NOT NULL AND g.announcement_author<>$6
+		WHERE ($9 IN ('','all','announcements')) AND t.mode<>'mute' AND g.announcement_at IS NOT NULL AND g.announcement_author<>$6
 		  AND (r.announcement_at IS NULL OR r.announcement_at<g.announcement_at)
 		  AND g.announcement_at>=coalesce(membership.joined_at,
 		    CASE WHEN t.cutoff=0 THEN '-infinity'::timestamptz
 		         ELSE coalesce((SELECT created_at FROM pilot_message WHERE id=t.cutoff),'infinity'::timestamptz) END)
 	)
-	SELECT * FROM (SELECT * FROM chat UNION ALL SELECT * FROM company UNION ALL SELECT * FROM group_announcements) items
-	ORDER BY at DESC,key LIMIT 80`, scopes, kinds, keys, cutoffs, defaults, user.Name, code, titles)
+	SELECT items.*, CASE WHEN $9='' THEN ((SELECT count(*) FROM unread_company) + (SELECT count(*) FROM group_announcements))
+	    ELSE 0 END AS announcement_count
+	FROM (SELECT * FROM chat UNION ALL SELECT * FROM company UNION ALL SELECT * FROM group_announcements
+	    WHERE ($10::timestamptz IS NULL OR (at,key) < ($10,$11::text))) items
+	ORDER BY at DESC,key DESC LIMIT $14`, scopes, kinds, keys, cutoffs, defaults, user.Name, code, titles,
+		page.category, page.before, page.key, threadLimit, companyLimit, limit)
 	if err != nil {
-		unavailable(w, "load notification items")
-		return
+		return nil, 0, err
 	}
+	var announcements int
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (item notificationItem, err error) {
-		err = row.Scan(&item.Key, &item.Category, &item.Thread, &item.MessageID, &item.ID, &item.Title, &item.Sender, &item.Preview, &item.CreatedAt)
+		err = row.Scan(&item.Key, &item.Category, &item.Thread, &item.MessageID, &item.ID, &item.Title, &item.Sender, &item.Preview, &item.CreatedAt, &announcements)
 		return
 	})
-	if err != nil {
-		unavailable(w, "read notification items")
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	reply(w, http.StatusOK, map[string]any{
-		"account": code, "preferences": prefs, "threads": inbox, "items": items,
-		"live": s.chatDelivery != nil, "serverTime": now,
-	})
+	return items, announcements, err
 }
 
 func (s service) saveNotificationPreferences(w http.ResponseWriter, req *http.Request, _ cases.Identity) {

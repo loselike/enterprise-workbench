@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Bell, BellOff, Check, ChevronRight, Settings, X } from 'lucide-react';
+import { Bell, BellOff, Settings, X } from 'lucide-react';
 import type { LiveStatus } from './use-visible-polling';
-import { displayTime, errorText, postJSON, type Client } from './api';
-import { Empty, Modal, Notice, Tabs } from './ui';
+import { errorText, postJSON, type Client } from './api';
+import { Modal, Notice } from './ui';
 import type { AppDestination } from './workspace-location';
 import './notifications.css';
 
@@ -18,7 +18,7 @@ export type NotificationItem = {
   key: string; category: 'direct' | 'mention' | 'group' | 'company' | 'group-announcement';
   thread?: string; messageId?: string; id?: string; title: string; sender: string; preview: string; createdAt: string;
 };
-export type NotificationSnapshot = { account: string; preferences: Preferences; threads: Thread[]; items: NotificationItem[]; live: boolean; serverTime: string };
+export type NotificationSnapshot = { account: string; preferences: Preferences; threads: Thread[]; items: NotificationItem[]; pendingTotal: number; live: boolean; serverTime: string };
 
 export function actionableUnread(thread: Pick<Thread, 'unread' | 'mentions'>, mode: NotificationMode) {
   return mode === 'all' ? thread.unread : mode === 'mentions' ? thread.mentions : 0;
@@ -350,80 +350,6 @@ export function NotificationSettings({ client, preferences, close, changed }: {
         <button className="button primary" disabled={busy}>{busy ? '正在保存…' : '保存设置'}</button>
       </footer>
     </form>
-  </Modal>;
-}
-
-const categories = [
-  { id: 'all', text: '全部' }, { id: 'direct', text: '私聊' }, { id: 'mention', text: '@我' },
-  { id: 'group', text: '群聊' }, { id: 'announcements', text: '公告' },
-] as const;
-
-export function NotificationCenter({ client, snapshot, error, close, refresh, settings, navigate, initialItem }: {
-  client: Client; snapshot?: NotificationSnapshot; error?: string; close: () => void; refresh: () => void;
-  settings: () => void; navigate: (target: AppDestination) => void; initialItem?: NotificationItem;
-}) {
-  const [category, setCategory] = useState<typeof categories[number]['id']>('all');
-  const [selected, setSelected] = useState(initialItem);
-  const [acknowledged, setAcknowledged] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState('');
-  const rows = snapshot?.items.filter(item => category === 'all' || item.category === category ||
-    (category === 'announcements' && (item.category === 'company' || item.category === 'group-announcement'))) ?? [];
-
-  function open(item: NotificationItem) {
-    setActionError('');
-    if (item.messageId) navigate(notificationDestination(item));
-    else setSelected(item);
-  }
-  async function markRead(item: NotificationItem) {
-    setBusy(true);
-    setActionError('');
-    try {
-      if (item.category === 'company') {
-        await client.blob('/home/announcements/' + encodeURIComponent(item.id ?? '') + '/read', { method: 'PUT' });
-      } else {
-        await client.json('/chat/' + encodeURIComponent(item.thread ?? '') + '/notification-announcement',
-          putJSON({ revision: item.createdAt }));
-      }
-      setAcknowledged(item.key);
-      refresh();
-    } catch (cause) {
-      setActionError(errorText(cause));
-    } finally {
-      setBusy(false);
-    }
-  }
-  return <Modal title="通知中心" close={close} closeDisabled={busy} titleIcon={<Bell size={18} />}>
-    <div className="notification-center">
-      {!selected && <>
-        <div className="notification-center-tools">
-          <Tabs items={categories} value={category} onChange={setCategory} label="通知类型" />
-          <button type="button" className="icon-button" aria-label="消息通知设置" title="消息通知设置" onClick={settings}><Settings size={18} /></button>
-        </div>
-        {error && <div className="notification-unavailable"><Notice>{error}</Notice><button className="text-button" onClick={refresh}>重试</button></div>}
-        {!snapshot && !error && <Empty loading>正在读取通知…</Empty>}
-        {snapshot && !rows.length && <Empty>暂无此类待查看通知</Empty>}
-        <ul className="notice-list">{rows.map(item => <li key={item.key}>
-          <button type="button" onClick={() => open(item)}>
-            <span><strong>{itemTitle(item)}</strong><small>{item.preview}</small></span>
-            <time dateTime={item.createdAt}>{displayTime(item.createdAt)}</time><ChevronRight size={15} aria-hidden="true" />
-          </button>
-        </li>)}</ul>
-      </>}
-      {selected && <article className="notification-announcement">
-        <button className="text-button" onClick={() => { setSelected(undefined); setActionError(''); }} disabled={busy}>返回通知列表</button>
-        <h3>{itemTitle(selected)}</h3>
-        <small>{selected.sender} · {displayTime(selected.createdAt)}</small>
-        <div className="notification-announcement-body">{selected.preview}</div>
-        {actionError && <Notice>{actionError}</Notice>}
-        <footer className="dialog-actions">
-          {selected.thread && <button className="button" onClick={() => navigate(notificationDestination(selected))} disabled={busy}>查看群公告</button>}
-          <button className="button primary" disabled={busy || acknowledged === selected.key} onClick={() => void markRead(selected)}>
-            <Check size={16} />{acknowledged === selected.key ? '已读' : '标为已读'}
-          </button>
-        </footer>
-      </article>}
-    </div>
   </Modal>;
 }
 
