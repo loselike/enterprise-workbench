@@ -27,6 +27,7 @@ export function ChatGroupDetails({ client, path, refreshThreads }: {
   const [error, setError] = useState('');
   const [revision, reload] = useState(0);
   const [dialog, setDialog] = useState<Dialog>();
+  const [announcementExpanded, setAnnouncementExpanded] = useState(false);
   useEffect(() => {
     const request = new AbortController();
     void client.json<Management>(route, { signal: request.signal }).then(value => {
@@ -40,6 +41,8 @@ export function ChatGroupDetails({ client, path, refreshThreads }: {
     : <Empty loading>正在读取群资料…</Empty>;
 
   const members = group.members ?? [];
+  const announcementSummary = Array.from(group.announcement.trim().replace(/\s+/g, ' '));
+  const longAnnouncement = announcementSummary.length > 54 || group.announcement.includes('\n');
   const activeManagement = members.some(member => member.canAssign || member.canRemove);
   function updated(close: boolean) {
     if (close) setDialog(undefined);
@@ -58,8 +61,12 @@ export function ChatGroupDetails({ client, path, refreshThreads }: {
         {group.canEdit && <button className="text-button" onClick={() => setDialog('announcement')}><Pencil size={14} />编辑</button>}
       </div>
       {group.announcement ? <div className="group-announcement">
-        <p>{group.announcement}</p>
+        <p>{longAnnouncement && !announcementExpanded
+          ? announcementSummary.slice(0, 54).join('') + (announcementSummary.length > 54 ? '…' : '')
+          : group.announcement}</p>
         {group.announcementAt && <small>{group.announcementAuthor} · {localTime.format(new Date(group.announcementAt))}</small>}
+        {longAnnouncement && <button type="button" className="text-button" aria-expanded={announcementExpanded}
+          onClick={() => setAnnouncementExpanded(value => !value)}>{announcementExpanded ? '收起公告' : '展开公告'}</button>}
       </div> : <p className="muted">暂无群公告</p>}
     </section>
     <section className="chat-context-section">

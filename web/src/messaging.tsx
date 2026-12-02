@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { ArrowDown, ArrowLeft, AtSign, Bell, Check, CheckCheck, ChevronDown, ChevronRight, Clipboard,
-  Download, Eye, FileText, Folder, FolderPlus, Image, ImagePlus, Maximize2, Minimize2, MoreHorizontal, Pin, PinOff,
+  Download, Eye, FileText, Folder, FolderPlus, Image, ImagePlus, ListFilter, Maximize2, Minimize2, MoreHorizontal, Pin, PinOff,
   Reply, Search, Send, Smile, SquareCheck, SquarePen, Star, UsersRound, X } from 'lucide-react';
 import { type Client, errorText, postJSON, requestID } from './api';
 import { emptyDraft, hasDraft, type ChatDraft, type ChatDrafts } from './chat-drafts';
@@ -10,7 +10,7 @@ import { ChatHistory, chatFileSize } from './chat-history';
 import { ChatGroupDetails } from './chat-group-details';
 import { Empty, Modal, Notice, SearchInput, Tabs } from './ui';
 import { ConversationContextMenu, type ConversationMenuAction, type ConversationMenuAnchor } from './chat-context-menu';
-import { actionableUnread, ConversationNotificationSettings, notificationModes, NotificationThreadIcon, saveNotificationMode,
+import { actionableUnread, ConversationNotificationSettings, NotificationThreadIcon, saveNotificationMode,
   type NotificationMode, type NotificationSnapshot } from './notifications';
 import { type LiveStatus, useVisiblePolling } from './use-visible-polling';
 import type { Message } from './workspace-tools';
@@ -33,11 +33,13 @@ function atChatBottom(area: HTMLElement) {
   return area.scrollHeight - area.scrollTop - area.clientHeight < 72;
 }
 
-const filters = [
-  { id: 'all', text: '全部' }, { id: 'unread', text: '未读' }, { id: 'mentions', text: '@我' },
+const filters = [{ id: 'all', text: '全部' }, { id: 'unread', text: '未读' }, { id: 'mentions', text: '@我' }] as const;
+type Filter = typeof filters[number]['id'];
+const scopes = [
+  { id: 'all', text: '全部会话' }, { id: 'direct', text: '私聊' },
   { id: 'groups', text: '群聊' }, { id: 'favorites', text: '收藏' },
 ] as const;
-type Filter = typeof filters[number]['id'];
+type Scope = typeof scopes[number]['id'];
 const details = [{ id: 'info', text: '会话信息' }, { id: 'records', text: '聊天记录' }, { id: 'files', text: '共享文件' }] as const;
 type DetailTab = typeof details[number]['id'];
 const days = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric' });
@@ -46,7 +48,7 @@ const shortDates = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai',
 const calendar = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', dateStyle: 'short' });
 const isImage = (row: ChatMessage) => ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(row.mediaType);
 const chatPath = (key: string) => '/chat/' + encodeURIComponent(key);
-const detailsOverlay = '(max-width: 979px)';
+const detailsOverlay = '(max-width: 1199px)';
 const emojiOptions = ['😀', '😊', '👍', '👏', '🙌', '🙏', '💡', '🎉', '✅', '👀', '🤔', '❤️'];
 
 function dateLabel(value: string, showTime = false) {
@@ -86,9 +88,13 @@ export default function Messaging({ client, identity, department, target, initia
   const summaryTag = useRef('');
   const [newConversation, setNewConversation] = useState<'private' | 'group'>();
   const newConversationMenu = useRef<HTMLDetailsElement>(null);
+  const scopeMenu = useRef<HTMLDetailsElement>(null);
   const [threadKey, setThreadKey] = useState(initialThread ?? (unreadOnly ? '' : 'department'));
   const [mobileConversation, setMobileConversation] = useState(Boolean(initialThread || target));
   const [filter, setFilter] = useState<Filter>(unreadOnly ? 'unread' : 'all');
+  const [scope, setScope] = useState<Scope>('all');
+  const scopeLabel = scopes.find(item => item.id === scope)?.text;
+  const [registeredOpen, setRegisteredOpen] = useState<boolean>();
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
   const [menuError, setMenuError] = useState('');
@@ -126,29 +132,30 @@ export default function Messaging({ client, identity, department, target, initia
   }
   const needle = useDeferredValue(search.trim().toLowerCase());
   const active = threads?.find(row => row.key === threadKey);
-  const unread = threads?.filter(thread => !thread.rosterOnly && thread.kind !== 'system' && actionableUnread(thread, modeFor(thread)) > 0).length ?? 0;
-  const list = (threads ?? []).filter(thread =>
-    (filter === 'all' || (filter === 'unread' && thread.unread > 0) ||
-      (filter === 'mentions' && thread.mentions > 0) || (filter === 'groups' && thread.kind === 'group') ||
-      (filter === 'favorites' && favorites.includes(thread.key))) &&
-    (!needle || [thread.title, thread.last, ...thread.members.map(member => member.name)].join(' ').toLowerCase().includes(needle)))
-    .sort((a, b) => Number(Boolean(b.rosterOnly)) - Number(Boolean(a.rosterOnly)) || (b.lastAt ? Date.parse(b.lastAt) : -Infinity) - (a.lastAt ? Date.parse(a.lastAt) : -Infinity));
-  const pinned = list.filter(thread => thread.pinnedAt)
+  const matching = (threads ?? []).filter(thread =>
+    (scope === 'all' || (scope === 'direct' && thread.kind === 'direct') || (scope === 'groups' && thread.kind === 'group') ||
+      (scope === 'favorites' && favorites.includes(thread.key))) &&
+    (!needle || [thread.title, thread.last, ...thread.members.map(member => member.name)].join(' ').toLowerCase().includes(needle)));
+  const unread = matching.filter(thread => thread.unread > 0).length;
+  const list = matching.filter(thread => filter === 'all' || (filter === 'unread' ? thread.unread > 0 : thread.mentions > 0));
+  const registered = list.filter(thread => thread.rosterOnly);
+  const showRegistered = registeredOpen ?? Boolean(needle || active?.rosterOnly);
+  const pinned = list.filter(thread => !thread.rosterOnly && thread.pinnedAt)
     .sort((a, b) => Date.parse(b.pinnedAt ?? '') - Date.parse(a.pinnedAt ?? ''));
-  const other = list.filter(thread => !thread.pinnedAt);
-  const hasRegisteredGroups = other.some(thread => thread.rosterOnly);
-  const regularSections = filter === 'groups' ? [
-    { title: '腾讯通登记群', items: other.filter(thread => thread.rosterOnly) },
-    { title: '部门与自建群', items: other.filter(thread => !thread.imported) },
-    { title: hasRegisteredGroups ? '其他导入群' : '腾讯通群', items: other.filter(thread => thread.imported && !thread.rosterOnly) },
-  ] : [{ title: '', items: other }];
-  const sections = [{ title: '置顶会话', items: pinned }, ...regularSections].filter(section => section.items.length > 0);
+  const recent = list.filter(thread => !thread.rosterOnly && !thread.pinnedAt)
+    .sort((a, b) => (b.lastAt ? Date.parse(b.lastAt) : -Infinity) - (a.lastAt ? Date.parse(a.lastAt) : -Infinity));
+  const sections = [
+    { title: '置顶会话', items: pinned },
+    { title: '', items: recent },
+    { title: '登记群组', items: registered, collapsible: true },
+  ].filter(section => section.items.length > 0);
   const menuThread = list.find(thread => thread.key === menu?.key);
   const dialogThread = threads?.find(thread => thread.key === threadDialog?.key);
   const groups = (threads ?? []).filter(thread => thread.kind === 'group'
     && thread.members.some(member => member.name === active?.title));
 
   function openThread(key: string) {
+    if (key !== threadKey) setShowDetails(Boolean(threads?.find(thread => thread.key === key)?.rosterOnly));
     setThreadKey(key);
     setMobileConversation(true);
     onThreadChange(key);
@@ -166,6 +173,7 @@ export default function Messaging({ client, identity, department, target, initia
   function selectNewThread(key: string) {
     setNewConversation(undefined);
     setFilter('all');
+    setScope('all');
     setSearch('');
     openThread(key);
     reloadThreads();
@@ -238,8 +246,9 @@ export default function Messaging({ client, identity, department, target, initia
 
   useEffect(() => {
     function closeOutsideMenu(event: PointerEvent) {
-      const menu = newConversationMenu.current;
-      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+      for (const menu of [newConversationMenu.current, scopeMenu.current]) {
+        if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+      }
     }
     document.addEventListener('pointerdown', closeOutsideMenu);
     return () => document.removeEventListener('pointerdown', closeOutsideMenu);
@@ -295,24 +304,57 @@ export default function Messaging({ client, identity, department, target, initia
           </details>
         </div>
       </header>
-      <div className="chat-search"><SearchInput label="搜索会话、联系人或群组" value={search} onChange={setSearch}
+      <div className="chat-search"><SearchInput label="搜索会话、联系人或群组" value={search} onChange={value => {
+        setSearch(value); setRegisteredOpen(undefined);
+      }}
         placeholder="搜索会话、联系人、群组" /></div>
-      <Tabs items={filters.map(item => item.id === 'unread' && unread > 0
-        ? { ...item, text: <>未读 <span className="unread-badge" aria-label={unread + ' 个未读会话'}>{Math.min(unread, 99)}{unread > 99 ? '+' : ''}</span></> }
-        : item)} value={filter} onChange={setFilter} label="会话筛选" />
+      <div className="chat-filters">
+        <Tabs items={filters.map(item => item.id === 'unread' && unread > 0
+          ? { ...item, text: <>未读 <span className="unread-badge" aria-label={unread + ' 个未读会话'}>{Math.min(unread, 99)}{unread > 99 ? '+' : ''}</span></> }
+          : item)} value={filter} onChange={setFilter} label="会话筛选" />
+        <details className="chat-scope-menu" ref={scopeMenu} onBlur={event => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+        }} onKeyDown={event => {
+          if (event.key !== 'Escape' || !event.currentTarget.open) return;
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector('summary')?.focus();
+        }}>
+          <summary className="button" data-filtered={scope !== 'all'}
+            aria-label={scope === 'all' ? '筛选会话' : '筛选会话，当前为' + scopeLabel}>
+            <ListFilter size={14} aria-hidden="true" />{scope === 'all' ? '筛选' : scopeLabel}
+          </summary>
+          <div className="chat-scope-options" aria-label="会话范围">
+            {scopes.map(item => <button key={item.id} type="button" aria-pressed={scope === item.id} onClick={() => {
+              setScope(item.id);
+              const menu = scopeMenu.current;
+              if (menu) { menu.open = false; menu.querySelector('summary')?.focus(); }
+            }}>{item.text}{scope === item.id && <Check size={14} aria-hidden="true" />}</button>)}
+          </div>
+        </details>
+      </div>
       {(error || accessError || menuError) && <div className="pane-inset"><Notice>{menuError || error || accessError}</Notice></div>}
       {!threads && !error && <Empty loading>正在读取会话…</Empty>}
-      {threads && !list.length && <Empty>{needle ? '没有找到匹配的会话' : filter === 'favorites' ? '点击会话顶部的星标添加收藏' : '暂无符合条件的会话'}</Empty>}
+      {threads && !list.length && <Empty>{needle ? '没有找到匹配的会话' : scope === 'favorites' && filter === 'all'
+        ? '可从会话菜单添加收藏' : '暂无符合条件的会话'}</Empty>}
       <ul className="conversation-list" aria-label="会话列表">
         {sections.map(section => <Fragment key={section.title}>
-          {section.title && <li className="conversation-section">{section.title}</li>}
-          {section.items.map(thread => <li key={thread.key} className="conversation-row" onContextMenu={event => {
+          {section.collapsible ? <li className="conversation-section">
+            <button type="button" className="registered-groups-toggle" aria-expanded={showRegistered}
+              onClick={() => setRegisteredOpen(!showRegistered)}>
+              {showRegistered ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+              {section.title}<small>{section.items.length}</small>
+            </button>
+          </li> : section.title && <li className="conversation-section">{section.title}</li>}
+          {(!section.collapsible || showRegistered) && section.items.map(thread => {
+            const mode = modeFor(thread);
+            const reminders = actionableUnread(thread, mode);
+            return <li key={thread.key} className="conversation-row" onContextMenu={event => {
               if (event.defaultPrevented) return;
               const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.conversation-open');
               if (!trigger) return;
               event.preventDefault();
               openMenu(thread, trigger, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined);
-            }}><button type="button" className={'conversation-open' + (thread.unread > 0 ? ' conversation-unread' : '')}
+            }}><button type="button" className={'conversation-open' + (reminders > 0 ? ' conversation-unread' : '')}
               aria-current={thread.key === active?.key ? 'true' : undefined}
               aria-keyshortcuts="Shift+F10"
               onKeyDown={event => {
@@ -325,19 +367,20 @@ export default function Messaging({ client, identity, department, target, initia
               <span className="conversation-copy">
                 <span className="conversation-line">
                   <strong title={thread.title}>{thread.title}</strong>
-                  {thread.lastAt && <time dateTime={thread.lastAt}>{dateLabel(thread.lastAt, true)}</time>}
+                  {thread.lastAt ? <time dateTime={thread.lastAt}>{dateLabel(thread.lastAt, true)}</time> : <span className="conversation-no-time" />}
                 </span>
                 <span className="conversation-line">
-                  <small>{thread.rosterOnly ? '查看群成员' : thread.last || '暂无消息'}</small>
+                  {thread.rosterOnly ? <small>{thread.members.length} 位登记成员</small> :
+                    thread.kind === 'system' || (!thread.canStart && !thread.canReply)
+                      ? <small>{thread.last || '暂无消息'}</small>
+                      : <DraftPreview drafts={drafts} path={chatPath(thread.key)} last={thread.last} />}
                   <span className="conversation-markers">
-                    {!thread.rosterOnly && thread.kind !== 'system' && (thread.canStart || thread.canReply)
-                      && <DraftBadge drafts={drafts} path={chatPath(thread.key)} />}
                     {thread.pinnedAt && <Pin size={13} aria-label="已置顶" />}
                     {favorites.includes(thread.key) && <Star size={12} className="favorite-mark" aria-hidden="true" />}
-                    {thread.mentions > 0 && <AtSign size={13} aria-label="有人提醒你" />}
-                    {thread.unread > 0 && (!actionableUnread(thread, modeFor(thread))
+                    {thread.mentions > 0 && <span className="conversation-mention" data-muted={mode === 'mute'}>@我</span>}
+                    {thread.unread > 0 && (!reminders
                       ? <span className="muted-unread" aria-label={thread.unread + ' 条静默未读'} />
-                      : <span className="unread-badge" aria-label={actionableUnread(thread, modeFor(thread)) + ' 条提醒'}>{Math.min(actionableUnread(thread, modeFor(thread)), 99)}{actionableUnread(thread, modeFor(thread)) > 99 ? '+' : ''}</span>)}
+                      : <span className="unread-badge" aria-label={reminders + ' 条提醒'}>{reminders > 99 ? '99+' : reminders}</span>)}
                   </span>
                 </span>
               </span>
@@ -347,7 +390,8 @@ export default function Messaging({ client, identity, department, target, initia
               onClick={event => { if (menu?.key === thread.key) closeMenu(true); else openMenu(thread, event.currentTarget); }}>
               <MoreHorizontal size={17} aria-hidden="true" />
             </button>
-          </li>)}
+          </li>;
+          })}
         </Fragment>)}
       </ul>
     </aside>
@@ -381,15 +425,21 @@ export default function Messaging({ client, identity, department, target, initia
   </section>;
 }
 
-function DraftBadge({ drafts, path }: { drafts: ChatDrafts; path: string }) {
-  const pending = useSyncExternalStore(drafts.subscribe, () => hasDraft(drafts.snapshot().get(path) ?? emptyDraft));
-  return pending ? <span className="chat-draft-label">草稿</span> : null;
+function DraftPreview({ drafts, path, last }: { drafts: ChatDrafts; path: string; last: string }) {
+  const preview = useSyncExternalStore(drafts.subscribe, () => {
+    const draft = drafts.snapshot().get(path) ?? emptyDraft;
+    if (!hasDraft(draft)) return '';
+    return draft.text.trim() || draft.file?.name || draft.reply?.body || draft.mentions.map(name => '@' + name).join(' ') || '待发送的回复';
+  });
+  return <small>{preview ? <><span className="chat-draft-label">[草稿] </span>{preview}</> : last || '暂无消息'}</small>;
 }
 
 function ThreadIcon({ thread, size = 18 }: { thread: Thread; size?: number }) {
-  const Icon = thread.kind === 'system' ? Bell : UsersRound;
-  return <span className={'channel-icon thread-' + thread.kind} aria-hidden="true">
-    {thread.kind === 'direct' ? thread.title.slice(-2) : <Icon size={size} />}
+  const initials = Array.from(thread.title.replace(/[^\p{L}\p{N}]/gu, ''));
+  const tone = thread.kind === 'group' ? Array.from(thread.key).reduce((hash, char) => (hash * 31 + (char.codePointAt(0) ?? 0)) % 6, 0) : undefined;
+  return <span className={'channel-icon thread-' + thread.kind} data-tone={tone} aria-hidden="true">
+    {thread.kind === 'system' ? <Bell size={size} /> : thread.kind === 'direct' ? initials.slice(-2).join('') || <UsersRound size={size} />
+      : initials.slice(0, 2).join('') || <UsersRound size={size} />}
     {thread.contact?.online && <i />}
   </span>;
 }
@@ -421,6 +471,8 @@ function Conversation({ client, thread, identity, department, target, showDetail
   const pageTag = useRef('');
   const synchronized = useRef<{ through: number; visibleAfter: number } | null>(null);
   const detailsButton = useRef<HTMLButtonElement>(null);
+  const detailsTrigger = useRef<HTMLElement | null>(null);
+  const resizeAnchor = useRef<{ row: HTMLElement; offset: number }>(undefined);
   const more = useRef<HTMLDetailsElement>(null);
   const atBottom = useRef(true);
   const through = useRef(0);
@@ -524,6 +576,15 @@ function Conversation({ client, thread, identity, department, target, showDetail
     if (!historyWindow) priorLast.current = currentID;
   }, [page, older, historyWindow, currentID, focusMessage]);
 
+  useLayoutEffect(() => {
+    const anchor = resizeAnchor.current;
+    resizeAnchor.current = undefined;
+    const area = scroller.current;
+    if (anchor && area?.contains(anchor.row)) {
+      area.scrollTop += anchor.row.getBoundingClientRect().top - area.getBoundingClientRect().top - anchor.offset;
+    }
+  }, [showDetails]);
+
   const viewingHistory = historyWindow !== null;
   useLayoutEffect(() => {
     const area = scroller.current;
@@ -613,15 +674,45 @@ function Conversation({ client, thread, identity, department, target, showDetail
     if (target && /^[1-9][0-9]*$/.test(target)) void jump(Number(target));
   }, [jump, target]);
 
-  function openRoster() {
-    setDetailTab('info');
-    setDetails(true);
-    detailsButton.current?.focus();
+  function rememberMessagePosition() {
+    const area = scroller.current;
+    if (!area || (!historyWindow && atBottom.current)) return;
+    const edge = area.getBoundingClientRect().top;
+    for (const row of area.querySelectorAll<HTMLElement>('.chat-item')) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom > edge) {
+        resizeAnchor.current = { row, offset: rect.top - edge };
+        break;
+      }
+    }
   }
 
-  function closeDetails() {
+  function openDetails(tab: DetailTab, trigger: HTMLElement | null) {
+    if (!showDetails) rememberMessagePosition();
+    detailsTrigger.current = trigger;
+    setDetailTab(tab);
+    setDetails(true);
+  }
+
+  function closeDetails(trigger?: HTMLElement) {
+    rememberMessagePosition();
     setDetails(false);
-    detailsButton.current?.focus();
+    const previous = trigger ?? detailsTrigger.current;
+    (previous?.isConnected ? previous : detailsButton.current)?.focus({ preventScroll: true });
+  }
+
+  function toggleInfo(trigger: HTMLElement) {
+    if (showDetails && detailTab === 'info') closeDetails(trigger);
+    else openDetails('info', trigger);
+  }
+
+  function closeMore() {
+    const menu = more.current;
+    if (!menu) return null;
+    menu.open = false;
+    const trigger = menu.querySelector('summary');
+    trigger?.focus();
+    return trigger;
   }
 
   function returnToLatest() {
@@ -647,21 +738,20 @@ function Conversation({ client, thread, identity, department, target, showDetail
     <div className="chat-content">
       <header className="section-header chat-header">
         <button type="button" className="icon-button chat-back" aria-label="返回会话列表" onClick={backToThreads}><ArrowLeft size={19} /></button>
-        <ThreadIcon thread={thread} size={22} /><div className="chat-heading"><h2 title={thread.title}>{thread.title}</h2>
+        <ThreadIcon thread={thread} size={19} /><div className="chat-heading"><h2>
+          <button type="button" className="chat-heading-trigger" title={thread.title + ' · 查看会话信息'} onClick={event => toggleInfo(event.currentTarget)}
+            aria-expanded={showDetails && detailTab === 'info'}
+            aria-controls={showDetails ? 'conversation-details' : undefined}>{thread.title}</button>
+        </h2>
           <small>{subtitle}{thread.liveMessages && <span role="status">{liveStatus === 'connecting' ? ' · 实时连接中' : liveStatus === 'polling' ? ' · 定时同步' : ''}</span>}</small>
         </div>
         <div className="detail-actions push-end chat-header-actions">
           {!thread.rosterOnly && <button className="icon-button" aria-label="搜索聊天记录" title="搜索聊天记录"
-            onClick={() => { setDetailTab('records'); setDetails(true); setSearchFocus(value => value + 1); }}><Search size={18} /></button>}
-          {!thread.rosterOnly && <button className="icon-button chat-files-shortcut" aria-label="会话共享文件" title="会话共享文件"
-            onClick={() => { setDetailTab('files'); setDetails(true); }}><Folder size={19} /></button>}
+            onClick={event => { openDetails('records', event.currentTarget); setSearchFocus(value => value + 1); }}><Search size={17} /></button>}
           <button ref={detailsButton} className="icon-button" aria-expanded={showDetails && detailTab === 'info'} aria-label="会话信息栏"
             aria-controls={showDetails ? 'conversation-details' : undefined} title="会话信息"
-            onClick={() => { if (showDetails && detailTab === 'info') closeDetails(); else openRoster(); }}><UsersRound size={20} /></button>
-          {outgoing && <button className="icon-button chat-mute-shortcut" aria-haspopup="dialog"
-            aria-label="会话提醒" title={notificationModes.find(option => option.id === notificationMode)?.text}
-            onClick={() => setShowNotificationSettings(true)}><NotificationThreadIcon mode={notificationMode} /></button>}
-          <details ref={more} className="chat-more" onBlur={event => {
+            onClick={event => toggleInfo(event.currentTarget)}><UsersRound size={18} /></button>
+          {!thread.rosterOnly && <details ref={more} className="chat-more" onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
           }} onKeyDown={event => {
             if (event.key === 'Escape') {
@@ -671,18 +761,18 @@ function Conversation({ client, thread, identity, department, target, showDetail
           }}>
             <summary className="icon-button" aria-label="会话更多操作" title="会话更多操作"><MoreHorizontal size={20} /></summary>
             <div className="chat-more-menu">
-              <button type="button" onClick={() => { toggleFavorite(); if (more.current) more.current.open = false; }}>
+              <button type="button" onClick={() => { toggleFavorite(); closeMore(); }}>
                 <Star size={16} className={favorite ? 'favorite-mark' : undefined} />{favorite ? '取消收藏会话' : '收藏会话'}
               </button>
-              {!thread.rosterOnly && <button type="button" onClick={() => { setDetailTab('files'); setDetails(true); if (more.current) more.current.open = false; }}>
+              <button type="button" onClick={() => openDetails('files', closeMore())}>
                 <Folder size={16} />查看共享文件
-              </button>}
+              </button>
               {outgoing && <button type="button" onClick={() => {
-                if (more.current) { more.current.open = false; more.current.querySelector('summary')?.focus(); }
+                closeMore();
                 setShowNotificationSettings(true);
               }}><NotificationThreadIcon mode={notificationMode} />会话提醒</button>}
             </div>
-          </details>
+          </details>}
         </div>
       </header>
       {error && <div className="pane-inset"><Notice>{error}</Notice></div>}
@@ -698,7 +788,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
           {historyBusy ? '正在读取…' : '加载更早消息'}
         </button></li>}
         {thread.rosterOnly && !showDetails && <li className="chat-roster-entry">
-          <button className="button" onClick={openRoster}><UsersRound size={16} />查看群成员</button>
+          <button className="button" onClick={event => openDetails('info', event.currentTarget)}><UsersRound size={16} />查看群成员</button>
         </li>}
         {!thread.rosterOnly && !page && !historyWindow && !error && <li><Empty loading>正在读取消息…</Empty></li>}
         {(page || historyWindow) && shown.length === 0 && <li><Empty>暂无消息</Empty></li>}
@@ -736,7 +826,7 @@ function Conversation({ client, thread, identity, department, target, showDetail
       open={openPrivateChat} />}
     {showDetails && <aside id="conversation-details" className="chat-info" aria-label="会话详情">
       <header className="section-header"><Tabs items={thread.rosterOnly ? details.slice(0, 1) : details} value={detailTab} onChange={setDetailTab}
-        label="会话详情视图" /><button className="icon-button push-end" aria-label="关闭会话信息" title="收起会话信息" onClick={closeDetails}><X size={16} /></button></header>
+        label="会话详情视图" /><button className="icon-button push-end" aria-label="关闭会话信息" title="收起会话信息" onClick={() => closeDetails()}><X size={16} /></button></header>
       {detailTab === 'info' ? <div className="chat-context">
         <div className="chat-profile"><ThreadIcon thread={thread} size={21} /><div><h3>{thread.title}</h3>
           <p className="muted">{contact ? [peerDepartment, contact.job].filter(Boolean).join(' · ') : subtitle}</p></div></div>
