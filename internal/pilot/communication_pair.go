@@ -55,7 +55,7 @@ func (s service) setCommunicationPair(w http.ResponseWriter, req *http.Request, 
 		return
 	}
 	s.changeCommunication(w, req, user, authorization.ManageCommunicationPairs, func(ctx context.Context, tx pgx.Tx, _ directoryPerson) error {
-		if err := savePairPolicy(ctx, tx, input.From, input.To, input.Mask); err != nil {
+		if err := savePairPolicy(ctx, tx, input.From, input.To, input.Mask, ""); err != nil {
 			return err
 		}
 		pair := input.From + " ↔ " + input.To
@@ -66,7 +66,7 @@ func (s service) setCommunicationPair(w http.ResponseWriter, req *http.Request, 
 	})
 }
 
-func savePairPolicy(ctx context.Context, tx pgx.Tx, from, to string, mask *int) error {
+func savePairPolicy(ctx context.Context, tx pgx.Tx, from, to string, mask *int, department string) error {
 	if from == "" || to == "" || from == to {
 		return errInvalidDirectoryTarget
 	}
@@ -77,7 +77,8 @@ func savePairPolicy(ctx context.Context, tx pgx.Tx, from, to string, mask *int) 
 	rows, err := tx.Query(ctx, `SELECT p.system_admin FROM pilot_directory_person p
 	    WHERE p.code IN ($1,$2) AND p.account_enabled
 	      AND (EXISTS (SELECT 1 FROM workbench_password w WHERE w.account_code = p.code)) = $3
-	    ORDER BY p.code FOR SHARE`, first, second, formalIdentity(ctx))
+	      AND ($4 = '' OR p.department = $4)
+	    ORDER BY p.code FOR SHARE`, first, second, formalIdentity(ctx), department)
 	if err != nil {
 		return err
 	}

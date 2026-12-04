@@ -58,10 +58,12 @@ func main() {
 		AND to_regclass('cpms_import_file') IS NOT NULL
 		AND to_regclass('case_workspace_record') IS NOT NULL
 		AND to_regclass('workbench_notification_preferences') IS NOT NULL
-		AND to_regclass('workbench_chat_pin') IS NOT NULL`).Scan(&schemaReady)
+		AND to_regclass('workbench_chat_pin') IS NOT NULL
+		AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('pilot_directory_person')
+		    AND attname='business_permissions' AND NOT attisdropped)`).Scan(&schemaReady)
 	cancel()
 	if err != nil || !schemaReady {
-		log.Fatal("workbench database unavailable or missing migration 0031")
+		log.Fatal("workbench database unavailable or missing migration 0033")
 	}
 	if len(os.Args) > 1 && os.Args[1] == "identity" {
 		if mode != "formal" {
@@ -118,11 +120,21 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		handler, err = pilot.NewFormalRouter(pool, os.DirFS(webDir), os.Getenv("WB_AUTH_ORIGIN"), key, pilot.FormalAdminSettings{
+		admins := pilot.FormalAdminSettings{
 			RTXReviewerCode:           os.Getenv("WB_RTX_ROSTER_REVIEWER_CODE"),
 			AnnouncementPublisherCode: os.Getenv("WB_ANNOUNCEMENT_PUBLISHER_CODE"),
 			SuperAdminCode:            os.Getenv("WB_SUPER_ADMIN_CODE"),
-		}, delivery, files)
+		}
+		probe, stopProbe := context.WithTimeout(ctx, 5*time.Second)
+		warnings, probeErr := admins.ConfigurationWarnings(probe, pool)
+		stopProbe()
+		if probeErr != nil {
+			log.Fatal("unable to validate formal administrator settings")
+		}
+		for _, warning := range warnings {
+			log.Printf("formal administrator setting: %s", warning)
+		}
+		handler, err = pilot.NewFormalRouter(pool, os.DirFS(webDir), os.Getenv("WB_AUTH_ORIGIN"), key, admins, delivery, files)
 		if err != nil {
 			log.Fatal(err)
 		}

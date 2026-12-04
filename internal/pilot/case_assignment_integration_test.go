@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	adminstore "workbench.local/workbench/internal/admin/store"
 	"workbench.local/workbench/internal/cases"
 )
 
@@ -47,6 +48,9 @@ func TestFormalCaseAssigneeEligibility(t *testing.T) {
 	exec(`INSERT INTO workbench_password(account_code,username,salt,digest)
 		SELECT code,code,decode(repeat('00',16),'hex'),decode(repeat('00',32),'hex') FROM pilot_directory_person
 		WHERE code=ANY(ARRAY['assign-valid','assign-disabled','assign-ungranted','assign-other'])`)
+	ctx = context.WithValue(ctx, accountAccessKey{}, adminstore.AccountAccessRow{Code: "assign-valid"})
+	exec("UPDATE pilot_directory_person SET business_permissions=ARRAY['caseAssign'] WHERE code='assign-valid'")
+
 	exec("INSERT INTO import_batch(id,source_system,source_batch_code) VALUES ('formal-candidate-test-batch','CCDS','QA')")
 	for _, name := range []string{"manual", "batch", "roster"} {
 		exec(`INSERT INTO collection_case(id,batch_id,source_system,source_case_id,case_serial,scope_key)
@@ -69,6 +73,16 @@ func TestFormalCaseAssigneeEligibility(t *testing.T) {
 		if err := s.saveAssignments(ctx, user, id, mode, []assignmentItem{{CaseID: id, Assignee: "assign-valid"}}); err != nil {
 			t.Fatal(err)
 		}
+	}
+
+	exec("UPDATE pilot_directory_person SET case_assignee=true WHERE code='assign-ungranted'")
+	reassign := []assignmentItem{{CaseID: "formal-candidate-test-manual", Assignee: "assign-ungranted"}}
+	if err := s.saveAssignments(ctx, user, "formal-candidate-test-reassign", "manual", reassign); !errors.Is(err, errCasePermission) {
+		t.Fatalf("assign without reassign permission: %v", err)
+	}
+	exec("UPDATE pilot_directory_person SET business_permissions=ARRAY['caseAssign','caseReassign'] WHERE code='assign-valid'")
+	if err := s.saveAssignments(ctx, user, "formal-candidate-test-reassign", "manual", reassign); err != nil {
+		t.Fatalf("reassign with both permissions: %v", err)
 	}
 	exec("UPDATE pilot_directory_person SET case_assignee=false WHERE code='assign-valid'")
 	if err := s.saveAssignments(ctx, user, "formal-candidate-test-recheck", "manual", []assignmentItem{{CaseID: "formal-candidate-test-manual", Assignee: "assign-valid"}}); !errors.Is(err, errInvalidAssignee) {

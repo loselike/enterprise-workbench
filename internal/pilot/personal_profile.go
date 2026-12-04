@@ -38,6 +38,9 @@ func (s service) personalProfile(w http.ResponseWriter, req *http.Request, _ cas
 		"settlement": row.PerformanceSettlementAdmin, "caseAssignee": row.CaseAssignee,
 		"system": row.SystemAdmin, "audit": row.AuditReader,
 	}
+	for _, permission := range row.BusinessPermissions {
+		assigned[permission] = true
+	}
 	roles := make([]string, 0, len(adminRoles))
 	for _, role := range adminRoles {
 		if assigned[role.ID] {

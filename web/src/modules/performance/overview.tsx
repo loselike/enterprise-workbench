@@ -10,7 +10,7 @@ type Month = {
   month: string; agentCount: number; principalCents: number; recoveredCents: number; commissionCents: number;
 };
 type Position = { agent: string; position: number; recoveredCents: number; recoveryBps: number; weightScore: number };
-type Overview = { trend: Month[]; agents: string[]; ranking: Position[] };
+type Overview = { canViewDepartment: boolean; trend: Month[]; agents: string[]; ranking: Position[] };
 const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 type Props = {
@@ -67,7 +67,7 @@ export default function PerformanceOverview({ client, department, month, sort, a
         <Metric icon={ChartNoAxesColumnIncreasing} name="回收金额" value={populated ? money(selected.recoveredCents) : '—'} />
         <Metric icon={Percent} name="综合回收率" value={populated && selected.principalCents !== 0
           ? percent.format(selected.recoveredCents / selected.principalCents) : '—'} />
-        <Metric icon={Wallet} name="佣金样例" value={populated ? money(selected.commissionCents) : '—'} />
+        <Metric icon={Wallet} name="佣金金额" value={populated && (data.canViewDepartment || agent) ? money(selected.commissionCents) : '—'} />
       </div>
       <div className="overview-panels">
         <section className="overview-panel" aria-label="回款趋势">
@@ -76,11 +76,11 @@ export default function PerformanceOverview({ client, department, month, sort, a
         </section>
         <section className="overview-panel" aria-label="部门排名">
           <header className="section-header">
-            <h3>部门排名</h3><span className="muted">{month}</span>
+            <h3>{data.canViewDepartment ? '部门排名' : '本人排名'}</h3><span className="muted">{month}</span>
             {populated && <button className="text-button push-end" onClick={() => openDetails(agent || undefined)}>查看明细</button>}
           </header>
           <Ranking rows={data.ranking} sort={sort} openDetails={openDetails} />
-          {populated && <div className="pane-inset muted overview-panel-note">{agent
+          {populated && data.canViewDepartment && <div className="pane-inset muted overview-panel-note">{agent
             ? '按业务员查看其部门名次' : `本月有 ${selected.agentCount} 名业务员${selected.agentCount > data.ranking.length ? ` · 显示前 ${data.ranking.length} 条` : ''}`}</div>}
         </section>
       </div>

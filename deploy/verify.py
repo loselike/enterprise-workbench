@@ -97,7 +97,7 @@ request(logins, token_b, expected=403)
 request(admin + "/roles", token_a2, expected=403)
 request(admin + "/roles?members=1", token_a2, expected=403)
 roles = request(admin + "/roles", token_a)
-assert [item["id"] for item in roles if item["assignable"]] == ["communication", "performanceRules", "settlement", "caseAssignee"]
+assert [item["id"] for item in roles if item["assignable"]] == ["communication", "performanceRules", "settlement", "caseAssignee", "caseImport", "caseAssign", "caseReassign", "cpmsImport", "cpmsWithdraw", "performanceDetail", "performanceExport"]
 assert [item["id"] for item in roles if not item["assignable"]] == ["system", "audit"]
 assert [item["code"] for item in request(admin_users + "?role=audit", token_a)["items"]] == ["E001"]
 for role in request(admin + "/roles?members=1", token_a):
@@ -551,7 +551,13 @@ if "--write" in sys.argv:
     assert request("/api/cases?q=" + valid, token_a) == []
     assert request(jobs + "?q=" + name, token_a)["items"] == []
     request(job, token_a2, expected=404)
+    request(job + "/commit", token_a2, b"", 403)
+    current = request(admin_users + "?q=E002", token_a)["items"][0]
+    with_import = request(admin_users + "/E002", token_a, {"enabled": True,
+        "roles": ["caseImport"], "revision": current["revision"]}, method="PUT")
     request(job + "/commit", token_a2, b"", 404)
+    request(admin_users + "/E002", token_a, {"enabled": True, "roles": current["roles"],
+        "revision": with_import["revision"]}, method="PUT")
     request(job, token_b, expected=404)
     completed = request(job + "/commit", token_a, b"")
     assert completed["status"] == "partial" and completed["succeeded"] == 1 and completed["batchId"]
@@ -583,7 +589,7 @@ if "--write" in sys.argv:
     case = request("/api/cases?q=" + serial, token_a)[0]
     assert case["batch"] == result["batch"]
     url = "/api/cases/" + case["id"]
-    request(url + "/assignments", token_b, {"assignee": "DEMO-AGENT-3"}, 404)
+    request(url + "/assignments", token_b, {"assignee": "DEMO-AGENT-3"}, 403)
     task = request(url + "/assignments", token_a, {"assignee": "DEMO-AGENT-2"}, 201)
     trace = request(url + "/trace", token_a)
     assert trace["case"]["currentAssignee"] == "DEMO-AGENT-2"
@@ -1413,3 +1419,38 @@ if "--write" in sys.argv:
     request(versions_path + "/1/restore", token_a2, b"", 403, condition(52))
     assert any(row["action"] == "file_version_restore" for row in request(item_path, token_a)["activity"])
     print("通过：普通文件 52 个版本及分页、并发写保护、历史恢复生成新版本、历史下载遵循当前权限")
+
+    # A file transfer changes its effective owner, retaining ACL settings and the creator.
+    usage = request(center + "/quota", token_a)
+    handover_name = "handover-" + uuid.uuid4().hex + ".txt"
+    personal_id = request(center + "/upload?view=personal&name=personal-handover.txt", token_a, b"personal", 201)["id"]
+    owned_id = request(center + "/upload?view=department&name=" + handover_name, token_a, b"handover", 201)["id"]
+    manager_path = center + "/ownership?q=" + handover_name
+    transfer_path = center + "/" + owned_id + "/ownership"
+    assert not request(manager_path, token_a2)["items"]
+    assert request(manager_path, token_a)["items"][0]["owner"] == "演示员工 A1"
+    transfer = {"owner": "演示员工 A1", "recipient": "E002"}
+    request(transfer_path, token_a2, transfer, 404, method="PUT")
+    request(transfer_path, token_a, {**transfer, "recipient": "E003"}, 404, method="PUT")
+    request(center + "/" + personal_id + "/ownership", token_a, transfer, 404, method="PUT")
+    request(transfer_path, token_a, transfer, method="PUT")
+    assert request(manager_path, token_a2)["items"][0]["owner"] == "演示员工 A2"
+    assert not request(manager_path, token_a)["items"]
+    handed = request(center + "/" + owned_id, token_a2)
+    assert handed["file"]["creator"] == "演示员工 A1" and handed["permissions"]["canManage"]
+    assert any(event.get("ownership") == "演示员工 A1 → 演示员工 A2" for event in handed["activity"])
+    assert request(center + "/" + owned_id + "/content", token_a2) == b"handover"
+    after = request(center + "/quota", token_a)
+    assert after["fileUsed"] == usage["fileUsed"] + len(b"personalhandover")
+    assert after["fileUsed"] == sum(after["files"].values()) and after["files"]["versions"] > 0
+    recipient_account = request(admin_users + "?q=E002", token_a)["items"][0]
+    disabled_recipient = request(admin_users + "/E002", token_a, {"enabled": False,
+        "roles": recipient_account["roles"], "revision": recipient_account["revision"]}, method="PUT")
+    assert request(manager_path, token_a)["items"][0]["owner"] == "演示员工 A2"
+    request(transfer_path, token_a, {"recipient": "E001", "owner": "演示员工 A2"}, method="PUT")
+    assert request(manager_path, token_a)["items"][0]["owner"] == "演示员工 A1"
+    request(admin_users + "/E002", token_a, {"enabled": True, "roles": recipient_account["roles"],
+        "revision": disabled_recipient["revision"]}, method="PUT")
+    assert request("/api/admin/configuration", token_a)["formal"] is False
+    request("/api/admin/configuration", token_a2, expected=403)
+    print("通过：部门文件交接、负责人变更审计、个人及跨部门隔离和空间用量")

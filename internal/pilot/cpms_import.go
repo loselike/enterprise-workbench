@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 	"workbench.local/workbench/internal/performance/store"
 )
@@ -51,10 +50,10 @@ func cpmsFailure(w http.ResponseWriter, err error) {
 	settlementFailure(w, err, "process CPMS import")
 }
 
-func requireCPMSImportAccess(ctx context.Context, q *store.Queries, user cases.Identity, lock bool) error {
-	allowed, err := performancePermission(ctx, q, user, authorization.ManageSettlements, lock)
+func requireCPMSImportAccess(ctx context.Context, db policyReader, user cases.Identity, lock bool, permissions ...string) error {
+	allowed, err := performanceBusinessAccess(ctx, db, user, lock, permissions...)
 	if err == nil && !allowed {
-		return settlementError{http.StatusForbidden, "当前账号无权访问该部门的委案和还款导入"}
+		return settlementError{http.StatusForbidden, "当前账号没有该部门的 CPMS 操作权限"}
 	}
 	return err
 }
@@ -65,7 +64,7 @@ func (s service) cpmsAccess(handler action) action {
 			failure(w, http.StatusNotFound, "请选择委案或还款导入")
 			return
 		}
-		if err := requireCPMSImportAccess(req.Context(), store.New(s.db), user, false); err != nil {
+		if err := requireCPMSImportAccess(req.Context(), s.db, user, false, cpmsImportPermission, cpmsWithdrawPermission); err != nil {
 			cpmsFailure(w, err)
 			return
 		}
@@ -90,7 +89,13 @@ func (s service) cpmsImportHistory(w http.ResponseWriter, req *http.Request, use
 	for _, item := range items[:min(len(items), cpmsPageSize)] {
 		files = append(files, cpmsImportFileView{item.ID, item.Filename, item.ImportedAt.Time, item.TotalCount, item.SuccessCount, item.WithdrawnAt.Valid})
 	}
-	reply(w, http.StatusOK, map[string]any{"items": files, "hasNext": len(items) > cpmsPageSize})
+	canImport, importErr := performanceBusinessAccess(req.Context(), s.db, user, false, cpmsImportPermission)
+	canWithdraw, withdrawErr := performanceBusinessAccess(req.Context(), s.db, user, false, cpmsWithdrawPermission)
+	if importErr != nil || withdrawErr != nil {
+		unavailable(w, "read CPMS import permissions")
+		return
+	}
+	reply(w, http.StatusOK, map[string]any{"items": files, "hasNext": len(items) > cpmsPageSize, "canImport": canImport, "canWithdraw": canWithdraw})
 }
 
 func cpmsFileID(w http.ResponseWriter, req *http.Request) (pgtype.UUID, bool) {
@@ -165,6 +170,10 @@ func (s service) cpmsImportDetail(w http.ResponseWriter, req *http.Request, user
 }
 
 func (s service) previewCPMSImport(w http.ResponseWriter, req *http.Request, user cases.Identity) {
+	if err := requireCPMSImportAccess(req.Context(), s.db, user, false, cpmsImportPermission); err != nil {
+		cpmsFailure(w, err)
+		return
+	}
 	kind := chi.URLParam(req, "kind")
 	_, preview, _, err := readCPMSImport(w, req, user.Department, kind)
 	if err != nil {
@@ -197,7 +206,7 @@ func (s service) commitCPMSImport(w http.ResponseWriter, req *http.Request, user
 	duplicate := false
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		q := store.New(tx)
-		if err := requireCPMSImportAccess(ctx, q, user, true); err != nil {
+		if err := requireCPMSImportAccess(ctx, tx, user, true, cpmsImportPermission); err != nil {
 			return err
 		}
 		file, err := q.CreateCPMSImport(ctx, store.CreateCPMSImportParams{
@@ -258,7 +267,7 @@ func (s service) withdrawCPMSImport(w http.ResponseWriter, req *http.Request, us
 	ctx := req.Context()
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		q := store.New(tx)
-		if err := requireCPMSImportAccess(ctx, q, user, true); err != nil {
+		if err := requireCPMSImportAccess(ctx, tx, user, true, cpmsWithdrawPermission); err != nil {
 			return err
 		}
 		state, err := q.LockCPMSImport(ctx, store.LockCPMSImportParams{Department: user.Department, Kind: kind, FileID: id})

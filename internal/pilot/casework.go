@@ -176,6 +176,9 @@ func (s service) importCases(w http.ResponseWriter, req *http.Request, user case
 	ctx := req.Context()
 	batch := "PILOT-BATCH-" + newUUID().String()
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := requireCasePermission(ctx, tx, user.Department, caseImportPermission, true); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO import_batch (id, source_system, source_batch_code)
 		    VALUES ($1, 'PILOT', $1)`, batch); err != nil {
 			return err
@@ -197,6 +200,8 @@ func (s service) importCases(w http.ResponseWriter, req *http.Request, user case
 	})
 	var constraint *pgconn.PgError
 	switch {
+	case errors.Is(err, errCasePermission):
+		failure(w, http.StatusForbidden, "当前账号没有本部门的案件导入权限")
 	case errors.As(err, &constraint) && constraint.Code == "23505":
 		failure(w, http.StatusConflict, "案件已由另一操作导入，请重新预览")
 	case err != nil:

@@ -1,7 +1,10 @@
 package pilot
 
 import (
+	"bytes"
+	"encoding/csv"
 	"math/big"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"workbench.local/workbench/internal/authorization"
 	"workbench.local/workbench/internal/cases"
 	"workbench.local/workbench/internal/performance/store"
 )
@@ -68,6 +72,17 @@ func (s service) performance(w http.ResponseWriter, req *http.Request, user case
 		return
 	}
 	ctx := req.Context()
+	employee, canViewDepartment, err := reportEmployee(ctx, s.db, user, employee)
+	if err != nil {
+		settlementFailure(w, err, "read performance report permissions")
+		return
+	}
+	canExport, err := performanceBusinessAccess(ctx, s.db, user, false, performanceExportPermission)
+	if err != nil {
+		unavailable(w, "read performance export permissions")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	const pageSize = 10
 	items, err := store.New(s.db).ListPerformanceRows(ctx, store.ListPerformanceRowsParams{
 		Department: user.Department, DataMonth: pgtype.Date{Time: month, Valid: true},
@@ -84,6 +99,14 @@ func (s service) performance(w http.ResponseWriter, req *http.Request, user case
 			RecoveredCents: row.RecoveredCents, RecoveryBps: int(row.RecoveryBps), WeightScore: int(row.WeightScore),
 			CommissionCents: row.CommissionCents})
 	}
+	if filter.Get("format") == "csv" {
+		if !canExport {
+			failure(w, http.StatusForbidden, "当前账号没有业绩明细导出权限")
+			return
+		}
+		s.exportPerformanceRows(w, req, user, month, performance, filter.Get("match"), filter.Get("report") == "commission")
+		return
+	}
 	var currentPage performanceRow
 	for _, row := range performance {
 		currentPage.PrincipalCents += row.PrincipalCents
@@ -91,24 +114,65 @@ func (s service) performance(w http.ResponseWriter, req *http.Request, user case
 		currentPage.WeightScore += row.WeightScore
 		currentPage.CommissionCents += row.CommissionCents
 	}
-	imports, err := s.db.Query(ctx, `
+	history := []importHistory{}
+	canSeeHistory, err := performancePermission(ctx, store.New(s.db), user, authorization.ManageSettlements, false)
+	if err != nil {
+		unavailable(w, "check performance import history")
+		return
+	}
+	if canSeeHistory {
+		imports, err := s.db.Query(ctx, `
 	    SELECT id, kind, filename, status, total_count, success_count FROM pilot_performance_import
 	    WHERE department = $1 AND data_month = $2::date
 	    UNION ALL
 	    SELECT id::text, '月度汇总', filename, '已完成', row_count, row_count FROM workbench_performance_snapshot
 	    WHERE department = $1 AND data_month = $2::date ORDER BY id LIMIT 100`, user.Department, month.Format("2006-01-02"))
-	if err != nil {
-		unavailable(w, "list performance imports")
-		return
-	}
-	history, err := pgx.CollectRows(imports, pgx.RowToStructByPos[importHistory])
-	if err != nil {
-		unavailable(w, "decode performance imports")
-		return
+		if err != nil {
+			unavailable(w, "list performance imports")
+			return
+		}
+		history, err = pgx.CollectRows(imports, pgx.RowToStructByPos[importHistory])
+		if err != nil {
+			unavailable(w, "decode performance imports")
+			return
+		}
 	}
 	reply(w, http.StatusOK, map[string]any{
 		"rows": performance, "imports": history, "totals": currentPage,
-		"hasNext": hasNext, "page": pageNumber,
+		"hasNext": hasNext, "page": pageNumber, "canExport": canExport, "canViewDepartment": canViewDepartment,
 		"currentPageRecoveryRate": pageRecoveryRate(currentPage.RecoveredCents, currentPage.PrincipalCents),
 	})
+}
+
+func (s service) exportPerformanceRows(w http.ResponseWriter, req *http.Request, user cases.Identity, month time.Time, rows []performanceRow, match string, commission bool) {
+	monthText := month.Format("2006-01")
+	data := &bytes.Buffer{}
+	data.WriteString("\ufeff")
+	writer := csv.NewWriter(data)
+	writer.UseCRLF = true
+	if commission {
+		_ = writer.Write([]string{"业务员", "回收金额（元）", "佣金金额（元）"})
+	} else {
+		_ = writer.Write([]string{"业务员", "委托金额（元）", "回收金额（元）", "回收比例", "权重得分"})
+	}
+	money := func(value int64) string { return big.NewRat(value, 100).FloatString(2) }
+	for _, row := range rows {
+		if !strings.Contains(strings.ToLower(row.Agent), strings.ToLower(strings.TrimSpace(match))) {
+			continue
+		}
+		if commission {
+			_ = writer.Write([]string{csvSafeText(row.Agent), money(row.RecoveredCents), money(row.CommissionCents)})
+		} else {
+			_ = writer.Write([]string{csvSafeText(row.Agent), money(row.PrincipalCents), money(row.RecoveredCents),
+				big.NewRat(int64(row.RecoveryBps), 100).FloatString(2) + "%", strconv.Itoa(row.WeightScore)})
+		}
+	}
+	writer.Flush()
+	if err := audit(req.Context(), s.db, user, "performance_report_exported", monthText); err != nil {
+		unavailable(w, "record performance export")
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "业绩明细-" + monthText + ".csv"}))
+	_, _ = w.Write(data.Bytes())
 }

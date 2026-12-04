@@ -189,6 +189,67 @@ func TestFormalHomepageAndAdministratorPerformance(t *testing.T) {
 		t.Fatal("expected selected department and signed-in operator in payroll audit", err)
 	}
 
+	exec(`INSERT INTO pilot_performance_row(department,data_month,agent,principal_cents,recovered_cents,recovery_bps,weight_score,commission_cents)
+	    VALUES ($1,'2094-10-01','other-fixture-employee',200,100,5000,9000,88)`, other)
+	const report = "/api/performance?month=2094-10&sort=recovery"
+	own := request(http.MethodGet, report, outsider, "", 200)
+	if !strings.Contains(own.Body.String(), `"canViewDepartment":false`) || !strings.Contains(own.Body.String(), `"agent":"home-test-other"`) ||
+		strings.Contains(own.Body.String(), "other-fixture-employee") {
+		t.Fatalf("an employee should see their own report: %s", own.Body.String())
+	}
+	request(http.MethodGet, report+"&agent=home-test-owner", outsider, "", 403)
+	request(http.MethodGet, report+"&format=csv", outsider, "", 403)
+	request(http.MethodGet, "/api/admin/configuration", outsider, "", 403)
+	state := request(http.MethodGet, "/api/admin/configuration", owner, "", 200)
+	if strings.Count(state.Body.String(), "已生效") != 3 {
+		t.Fatalf("configured administrators should be active: %s", state.Body.String())
+	}
+	request(http.MethodPost, "/api/cases/import-center/files", outsider, "", 403)
+	request(http.MethodGet, "/api/performance/cpms-imports/assignment", outsider, "", 403)
+	exec("UPDATE pilot_directory_person SET business_permissions=ARRAY['cpmsImport','performanceExport'] WHERE code='home-test-other'")
+	request(http.MethodGet, "/api/performance/cpms-imports/assignment", outsider, "", 200)
+	request(http.MethodPost, "/api/performance/cpms-imports/assignment/00000000-0000-4000-8000-000000000000/withdraw", outsider, `{}`, 403)
+	request(http.MethodGet, "/api/performance/settlements?month=2094-10", outsider, "", 403)
+	exported := request(http.MethodGet, report+"&format=csv", outsider, "", 200)
+	if !strings.Contains(exported.Body.String(), "home-test-other") || strings.Contains(exported.Body.String(), "other-fixture-employee") {
+		t.Fatal("export must use the same scope as the report")
+	}
+	exec("UPDATE pilot_directory_person SET business_permissions=array_append(business_permissions,'performanceDetail') WHERE code='home-test-other'")
+	departmentReport := request(http.MethodGet, report, outsider, "", 200)
+	if !strings.Contains(departmentReport.Body.String(), "other-fixture-employee") {
+		t.Fatal("explicit department report grant must allow peer records")
+	}
+
+	// A department delegate can set a local rule, while a system administrator retains enterprise scope.
+	exec("UPDATE pilot_directory_person SET communication_admin=true WHERE code='home-test-other'")
+	defer exec("DELETE FROM pilot_communication_rule WHERE scope_department=$1 OR from_department IN ($1,$2) OR to_department IN ($1,$2)", other, dept)
+	globalRule := `{"enabled":true,"mask":15}`
+	localRule := `{"enabled":true,"mask":0,"scope":"formal-home-other"}`
+	request(http.MethodPut, "/api/directory/rules/same", outsider, globalRule, 403)
+	request(http.MethodPut, "/api/directory/rules/same", outsider, localRule, 200)
+	request(http.MethodPut, "/api/directory/rules/same", outsider, `{"enabled":true,"mask":0,"scope":"formal-home-fixture"}`, 403)
+	request(http.MethodPut, "/api/directory/rules/specified?create=1", owner,
+		`{"enabled":true,"mask":11,"from":"formal-home-fixture","to":"formal-home-other"}`, 200)
+	request(http.MethodPut, "/api/directory/rules/specified?create=1", owner,
+		`{"enabled":true,"mask":11,"from":"formal-home-other","to":"formal-home-fixture"}`, 409)
+
+	const third = "formal-home-third"
+	exec("INSERT INTO workbench_department(id,name) VALUES ($1,$1)", third)
+	defer exec("DELETE FROM workbench_department WHERE id=$1", third)
+	defer exec("DELETE FROM pilot_communication_rule WHERE from_department=$1 OR to_department=$1", third)
+	request(http.MethodPut, "/api/directory/rules/specified?create=1", owner,
+		`{"enabled":true,"mask":15,"from":"formal-home-fixture","to":"formal-home-third"}`, 200)
+	request(http.MethodDelete, "/api/directory/rules/specified", owner, "", 400)
+	request(http.MethodDelete, "/api/directory/rules/specified?from="+dept+"&to="+third, owner, "", 200)
+	rulesPage := request(http.MethodGet, "/api/directory", owner, "", 200)
+	if !strings.Contains(rulesPage.Body.String(), `"kind":"specified","enabled":true,"mask":11`) {
+		t.Fatal("one department pair must survive deletion of the other")
+	}
+	exec("UPDATE pilot_directory_person SET audit_reader=true WHERE code='home-test-peer'")
+	events := request(http.MethodGet, "/api/directory/rule-activity?kind=same&scope="+other, peer, "", 200)
+	if !strings.Contains(events.Body.String(), `"actor":"外部门员工"`) || !strings.Contains(events.Body.String(), `"mask":0`) {
+		t.Fatalf("system audit should show the cross-department change and effective scope: %s", events.Body.String())
+	}
 	exec("UPDATE pilot_directory_person SET performance_settlement_admin=true WHERE code='home-test-other'")
 	request(http.MethodGet, perf+"/settlements?month=2094-10", outsider, "", 200)
 	request(http.MethodGet, perf+"/settlements?month=2094-10&department="+dept, outsider, "", 403)

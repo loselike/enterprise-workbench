@@ -30,6 +30,16 @@ export default function Casework({ client, location, active, navigate }: {
   const workspace = useRef<HTMLElement>(null);
   const listStates = useRef(new Map<string, CaseListState>());
   const [revision, setRevision] = useState(0);
+  const [capabilities, setCapabilities] = useState<{ canAssign: boolean; canReassign: boolean; canImport: boolean }>();
+  const [accessError, setAccessError] = useState('');
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    client.json<{ canAssign: boolean; canReassign: boolean; canImport: boolean }>('/cases/capabilities', { signal: controller.signal })
+      .then(value => { if (!controller.signal.aborted) { setCapabilities(value); setAccessError(''); } })
+      .catch(cause => { if (!controller.signal.aborted) { setCapabilities(undefined); setAccessError(errorText(cause)); } });
+    return () => controller.abort();
+  }, [client, active, tab]);
   const unassigned = location.view === 'cases-unassigned';
   const currentListKey = location.caseBatch || unassigned ? route : 'all';
 
@@ -60,6 +70,7 @@ export default function Casework({ client, location, active, navigate }: {
     <div className="module-tabs"><Tabs label="案件管理视图" items={tabs} value={tab} onChange={next => {
       if (next !== tab) navigate({ module: 'cases', view: destinations[next] });
     }} /></div>
+    {accessError && <div className="pane-inset"><Notice>{accessError}</Notice></div>}
     <div hidden={tab !== 'cases'}>
       <div className="record-workspace">
         <CaseList key={currentListKey} client={client} selected={selected} select={selectCase}
@@ -67,13 +78,13 @@ export default function Casework({ client, location, active, navigate }: {
           unassigned={unassigned} active={active && tab === 'cases'} revision={revision}
           remembered={listStates.current.get(currentListKey)} remember={state => listStates.current.set(currentListKey, state)} />
         {active && tab === 'cases' && selected && <CaseDetail key={selected} id={selected} client={client}
-          revision={revision} close={closeDetail} onAssignment={() => setRevision(value => value + 1)} />}
+          revision={revision} mayAssign={Boolean(capabilities?.canAssign)} mayReassign={Boolean(capabilities?.canReassign)} close={closeDetail} onAssignment={() => setRevision(value => value + 1)} />}
       </div>
     </div>
-    {active && tab === 'assignment' && <AssignmentWorkspace client={client} revision={revision} changed={() => setRevision(value => value + 1)}
-      openCase={id => navigate({ module: 'cases', item: id })} />}
+    {active && tab === 'assignment' && (capabilities?.canAssign ? <AssignmentWorkspace client={client} revision={revision} changed={() => setRevision(value => value + 1)}
+      openCase={id => navigate({ module: 'cases', item: id })} /> : <Empty loading={!capabilities}>{capabilities ? '需要本部门案件分案权限' : '正在确认分案权限…'}</Empty>)}
     {active && tab === 'batches' && <Batches client={client} openBatch={openBatch} />}
-    {active && tab === 'import' && <ImportCenter client={client} openBatch={openBatch} onImported={() => setRevision(value => value + 1)} />}
+    {active && tab === 'import' && (capabilities?.canImport ? <ImportCenter client={client} openBatch={openBatch} onImported={() => setRevision(value => value + 1)} /> : <Empty loading={!capabilities}>{capabilities ? '需要本部门案件导入权限' : '正在确认导入权限…'}</Empty>)}
   </section>;
 }
 

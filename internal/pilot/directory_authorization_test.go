@@ -21,6 +21,9 @@ func TestDirectAuthorizationPriorityAndDirection(t *testing.T) {
 	}{
 		{"person denial overrides supervisor", alice, bob, policySet{rules: []communicationRule{same, lead}, overrides: []personPolicy{{First: "alice", Second: "bob", Mask: 0}}}, 0, "人员设置"},
 		{"reverse person override", bob, alice, policySet{rules: []communicationRule{same, lead}, overrides: []personPolicy{{First: "alice", Second: "bob", Mask: 1}}}, 4, "人员设置"},
+		{"local rule overrides enterprise rule", alice, bob, policySet{rules: []communicationRule{same, {Kind: "same", Enabled: true, Mask: 0, Scope: "A"}}}, 0, "本部门成员规则"},
+		{"local disabled override suppresses enterprise supervisor rule", alice, bob, policySet{rules: []communicationRule{same, lead, {Kind: "lead", Scope: "A"}}}, 15, "部门双向通信"},
+		{"local rule does not affect another department", alice, carol, policySet{rules: []communicationRule{{Kind: "same", Enabled: true, Mask: 0, Scope: "A"}}}, 15, "默认双向"},
 		{"supervisor overrides department", alice, bob, policySet{rules: []communicationRule{same, lead}}, 11, "上级单向通知"},
 		{"reverse supervisor rule", bob, alice, policySet{rules: []communicationRule{same, lead}}, 14, "上级单向通知"},
 		{"same department fallback", bob, alice, policySet{rules: []communicationRule{same}}, 15, "部门双向通信"},

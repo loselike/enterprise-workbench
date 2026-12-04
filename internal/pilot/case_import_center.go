@@ -201,6 +201,9 @@ func (s service) commitImportJob(w http.ResponseWriter, req *http.Request, user 
 	id, ctx := chi.URLParam(req, "jobID"), req.Context()
 	var outcome string
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := requireCasePermission(ctx, tx, user.Department, caseImportPermission, true); err != nil {
+			return err
+		}
 		queries := store.New(tx)
 		job, err := queries.LockImportJob(ctx, store.LockImportJobParams{ScopeKey: user.Department, ID: id, Actor: user.Name})
 		if err != nil || job.FinishedAt.Valid {
@@ -241,6 +244,8 @@ func (s service) commitImportJob(w http.ResponseWriter, req *http.Request, user 
 		return audit(ctx, tx, user, "case_import", id)
 	})
 	switch {
+	case errors.Is(err, errCasePermission):
+		failure(w, http.StatusForbidden, "当前账号没有本部门的案件导入权限")
 	case errors.Is(err, pgx.ErrNoRows):
 		failure(w, http.StatusNotFound, "未找到导入任务")
 	case errors.Is(err, errRetryClaimed):

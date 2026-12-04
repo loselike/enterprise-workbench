@@ -135,6 +135,9 @@ func (s service) saveAssignments(ctx context.Context, user cases.Identity, taskI
 	}
 
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := requireCasePermission(ctx, tx, user.Department, caseAssignPermission, true); err != nil {
+			return err
+		}
 		q := store.New(tx)
 		created, err := q.CreateAssignmentTask(ctx, store.CreateAssignmentTaskParams{
 			ScopeKey: user.Department, ID: taskID, Mode: mode, Actor: user.Name, Fingerprint: fingerprint,
@@ -171,8 +174,13 @@ func (s service) saveAssignments(ctx context.Context, user cases.Identity, taskI
 		}
 		previous := make(map[string]string, len(locked))
 		for _, row := range locked {
-			if mode != "manual" && row.CurrentAssignee != "" {
-				return errCaseAlreadyAssigned
+			if row.CurrentAssignee != "" {
+				if mode != "manual" {
+					return errCaseAlreadyAssigned
+				}
+				if err := requireCasePermission(ctx, tx, user.Department, caseReassignPermission, false); err != nil {
+					return err
+				}
 			}
 			previous[row.ID] = row.CurrentAssignee
 		}
@@ -197,6 +205,8 @@ func (s service) saveAssignments(ctx context.Context, user cases.Identity, taskI
 
 func respondAssignment(w http.ResponseWriter, taskID string, total int, err error) {
 	switch {
+	case errors.Is(err, errCasePermission):
+		failure(w, http.StatusForbidden, "当前账号没有本部门的分案或改派权限")
 	case errors.Is(err, pgx.ErrNoRows):
 		failure(w, http.StatusNotFound, "案件不存在或不在当前部门范围")
 	case errors.Is(err, errInvalidAssignee):

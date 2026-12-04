@@ -2,6 +2,7 @@ package pilot
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,9 +32,10 @@ type overviewPosition struct {
 }
 
 type performanceOverviewResult struct {
-	Trend   [overviewMonthCount]overviewMonth `json:"trend"`
-	Agents  []string                          `json:"agents"`
-	Ranking []overviewPosition                `json:"ranking"`
+	CanViewDepartment bool                              `json:"canViewDepartment"`
+	Trend             [overviewMonthCount]overviewMonth `json:"trend"`
+	Agents            []string                          `json:"agents"`
+	Ranking           []overviewPosition                `json:"ranking"`
 }
 
 func performanceSort(value string) bool {
@@ -53,14 +55,20 @@ func (s service) performanceOverview(w http.ResponseWriter, req *http.Request, u
 		return
 	}
 
+	ctx := req.Context()
+	visibleAgent, departmentDetails, err := reportEmployee(ctx, s.db, user, agent)
+	if err != nil {
+		settlementFailure(w, err, "read performance overview permissions")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	start := end.AddDate(0, 1-overviewMonthCount, 0)
 	filters := store.OverviewMonthsParams{
 		Department: user.Department, Agent: agent,
 		StartMonth: pgtype.Date{Time: start, Valid: true},
 		EndMonth:   pgtype.Date{Time: end, Valid: true},
 	}
-	ctx := req.Context()
-	result := performanceOverviewResult{Agents: []string{}, Ranking: []overviewPosition{}}
+	result := performanceOverviewResult{CanViewDepartment: departmentDetails, Agents: []string{}, Ranking: []overviewPosition{}}
 	err = pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		queries := store.New(tx)
 		months, err := queries.OverviewMonths(ctx, filters)
@@ -74,9 +82,20 @@ func (s service) performanceOverview(w http.ResponseWriter, req *http.Request, u
 		if err != nil {
 			return err
 		}
-		result.Agents = append(result.Agents, agents...)
+		if departmentDetails {
+			result.Agents = append(result.Agents, agents...)
+		} else {
+			if slices.Contains(agents, visibleAgent) {
+				result.Agents = append(result.Agents, visibleAgent)
+			}
+			if agent == "" {
+				for i := range result.Trend {
+					result.Trend[i].CommissionCents = 0
+				}
+			}
+		}
 		positions, err := queries.OverviewRanking(ctx, store.OverviewRankingParams{
-			Department: user.Department, EndMonth: filters.EndMonth, Agent: agent, SortKey: sortKey,
+			Department: user.Department, EndMonth: filters.EndMonth, Agent: visibleAgent, SortKey: sortKey,
 		})
 		if err != nil {
 			return err
