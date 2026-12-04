@@ -217,6 +217,56 @@ func TestFormalAuthentication(t *testing.T) {
 	expect(request("GET", "/api/admin/login-logs", "", nil, cookie), 403)
 	expect(request("GET", "/api/cases/case-a/trace", "", nil, cookie), 404)
 
+	t.Run("system administrator can manage cross-department staff pairs without communication role", func(t *testing.T) {
+		const adminCode, peerCode = "test-formal-policy-admin", "test-formal-policy-peer"
+		const adminName, peerName, otherDept = "合成通信管理员", "合成通信员工", "合成通信测试部"
+		exec("INSERT INTO workbench_department(id,name) VALUES ($1,$1)", otherDept)
+		t.Cleanup(func() {
+			exec("DELETE FROM pilot_person_communication WHERE first_code=$1 OR second_code=$1", peerCode)
+			exec("DELETE FROM pilot_audit WHERE department=$1", otherDept)
+			exec("DELETE FROM pilot_directory_person WHERE code IN ($1,$2)", adminCode, peerCode)
+			exec("DELETE FROM workbench_department WHERE id=$1", otherDept)
+		})
+		exec(`INSERT INTO pilot_directory_person(code,name,department,job,extension,system_admin)
+		    VALUES ($1,$2,$5,'','',true),($3,$4,$5,'','',false)`, adminCode, adminName, peerCode, peerName, otherDept)
+		exec(`INSERT INTO workbench_password(account_code,username,salt,digest,must_change_password)
+		    VALUES ($1,$1,$3,$4,false),($2,$2,$3,$4,false)`, adminCode, peerCode, password.Salt, password.Digest)
+		token, digest, err := newBrowserSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec("INSERT INTO pilot_browser_session(token_hash,account_code,expires_at,formal) VALUES ($1,$2,now()+interval '1 hour',true)", digest, adminCode)
+		adminCookie := &http.Cookie{Name: formalSessionCookie, Value: token}
+
+		const pair = "/api/directory/communication-pair"
+		adminDirectory := request("GET", "/api/directory", "", nil, adminCookie)
+		expect(adminDirectory, 200)
+		if !strings.Contains(adminDirectory.Body.String(), `"canManage":true`) ||
+			!strings.Contains(adminDirectory.Body.String(), `"canManagePairs":true`) ||
+			!strings.Contains(adminDirectory.Body.String(), `"canManageChatAccess":false`) {
+			t.Fatal("system administrator must manage direct chat without acquiring attachment or group permissions")
+		}
+		expect(request("PUT", pair, origin, map[string]any{"from": code, "to": peerCode, "mask": 0}, cookie), 403)
+		expect(request("PUT", pair, origin, map[string]any{"from": code, "to": peerCode, "mask": 0}, adminCookie), 200)
+		state := request("GET", pair+"?from="+code+"&to="+peerCode, "", nil, adminCookie)
+		expect(state, 200)
+		if !strings.Contains(state.Body.String(), `"mask":0`) || !strings.Contains(state.Body.String(), `"policySource":"人员设置"`) {
+			t.Fatalf("pair denial must be effective for the two employees: %s", state.Body.String())
+		}
+		expect(request("PUT", pair, origin, map[string]any{"from": adminCode, "to": code, "mask": 0}, adminCookie), 403)
+		adminState := request("GET", pair+"?from="+code+"&to="+adminCode, "", nil, adminCookie)
+		expect(adminState, 200)
+		if !strings.Contains(adminState.Body.String(), `"mask":15`) || !strings.Contains(adminState.Body.String(), `"protected":true`) {
+			t.Fatalf("direct chat with an administrator must be protected: %s", adminState.Body.String())
+		}
+		expect(request("PUT", pair, origin, map[string]any{"from": code, "to": "E002", "mask": 0}, adminCookie), 400)
+		exec("UPDATE pilot_directory_person SET account_enabled=false WHERE code=$1", peerCode)
+		expect(request("GET", pair+"?from="+code+"&to="+peerCode, "", nil, adminCookie), 400)
+		expect(request("PUT", pair, origin, map[string]any{"from": code, "to": peerCode, "mask": 15}, adminCookie), 400)
+		exec("UPDATE pilot_directory_person SET system_admin=false WHERE code=$1", adminCode)
+		expect(request("PUT", pair, origin, map[string]any{"from": code, "to": peerCode, "mask": 15}, adminCookie), 403)
+	})
+
 	explicitLogout := request("POST", "/api/logout", origin, nil, cookie)
 	expect(explicitLogout, 200)
 	expect(request("GET", "/api/me", "", nil, cookie), 401)

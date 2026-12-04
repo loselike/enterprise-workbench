@@ -192,7 +192,7 @@ func (s service) managedAccountPermissions(row store.ListManagedAccountsRow) []a
 	return []accountPermission{
 		{"accounts", "账号管理", "系统管理员角色", accountScope, status(row.SystemAdmin, facts.Allows(authorization.ManageAccounts))},
 		{"audit", "审计日志", "审计查看员角色", department, status(row.AuditReader, facts.Allows(authorization.ReadAudit))},
-		{"communication", "通信规则", "通信管理员角色", department, status(row.CommunicationAdmin, facts.Allows(authorization.ManageCommunication))},
+		{"communication", "通信规则", "系统管理员或通信管理员角色", "企业单聊规则", status(row.SystemAdmin || row.CommunicationAdmin, facts.Allows(authorization.ManageCommunication))},
 		{"performanceRules", "业绩规则", ruleSource, performanceScope, status(row.PerformanceRuleAdmin || superAdmin, facts.Allows(authorization.ManagePerformanceRules))},
 		{"settlement", "业绩导入与结算", settlementSource, performanceScope, status(row.PerformanceSettlementAdmin || superAdmin, facts.Allows(authorization.ManageSettlements))},
 		{"caseAssignee", "分案候选", "案件经办人角色", department, status(row.CaseAssignee, facts.Formal && canSignIn)},

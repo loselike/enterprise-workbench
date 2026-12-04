@@ -30,6 +30,8 @@ var auditActionLabels = map[string]string{
 	"admin_audit_export":              "导出审计日志",
 	"case_import":                     "导入案件",
 	"case_assign":                     "分配案件",
+	"communication_pair_save":         "保存两人通信权限",
+	"communication_pair_reset":        "恢复两人默认通信规则",
 	"communication_person_policy":     "变更人员通信权限",
 	"communication_chat_access":       "变更附件与建群权限",
 	"communication_rule_save":         "保存通信规则",

@@ -8,7 +8,9 @@ p, 10, account:rtx_review, reviewer, r.facts.Enabled && r.facts.SystemAdmin && r
 p, 10, account:edit_target, editable, r.facts.Enabled && r.facts.SystemAdmin && !r.facts.SameAccount && !r.facts.TargetSystemAdmin, allow
 p, 10, account:grant_cross_department, cross_grant, r.facts.Enabled && r.facts.SystemAdmin && (r.facts.SameAccount || !r.facts.TargetSystemAdmin), allow
 p, 10, department:access, department, r.facts.Enabled && r.facts.Department != '', allow
-p, 10, communication:manage, communication, r.facts.Enabled && r.facts.CommunicationAdmin, allow
+p, 10, communication:manage, communication, r.facts.Enabled && (r.facts.SystemAdmin || r.facts.CommunicationAdmin), allow
+p, 10, communication:manage_pairs, pairs, r.facts.Enabled && r.facts.SystemAdmin, allow
+p, 10, communication:manage_chat_access, manage_access, r.facts.Enabled && r.facts.CommunicationAdmin, allow
 p, 10, communication:inspect_access, access, r.facts.Enabled && (r.facts.SameAccount || (r.facts.CommunicationAdmin && r.facts.Department == r.facts.TargetDepartment)), allow
 p, 10, performance:select_department, super_admin, r.facts.Enabled && r.facts.Formal && r.facts.SystemAdmin && r.facts.SuperAdmin, allow
 p, 10, performance:manage_rules, rule_admin, r.facts.Enabled && ((r.facts.Formal && r.facts.SuperAdmin && r.facts.SystemAdmin) || (r.facts.Department == r.facts.TargetDepartment && r.facts.RuleAdmin)), allow
@@ -27,10 +29,12 @@ p, 10, group:remove, remove, !r.facts.Self && !r.facts.ProtectedSteward && r.fac
 p, 10, group:assign_role, assign, !r.facts.Self && r.facts.TargetRole != 'owner' && r.facts.TargetActive && (r.facts.Steward || r.facts.Role == 'owner'), allow
 p, 10, group:invite_cross_department, invite_cross, r.facts.CrossDepartment && (r.facts.Steward || r.facts.Role == 'owner' || r.facts.Role == 'admin' || (r.facts.Role == 'member' && r.facts.MembersInvite)), allow
 # Select a communication rule before interpreting its direction and action mask.
+p, 5, direct:rule, system_admin, r.facts.SystemAdmin, allow
 p, 10, direct:rule, person, r.facts.Person, allow
 p, 20, direct:rule, specified, r.facts.Specified, allow
 p, 30, direct:rule, supervisor, r.facts.Supervisor, allow
 p, 40, direct:rule, department, r.facts.SameDepartment, allow
+p, 50, direct:rule, default, true, allow
 p, 10, file:preview, preview, r.facts.Level == 'read' || r.facts.Level == 'edit', allow
 p, 10, file:download, download, r.facts.Download && (r.facts.Level == 'read' || r.facts.Level == 'edit'), allow
 p, 10, file:print, print, r.facts.Print && (r.facts.Level == 'read' || r.facts.Level == 'edit'), allow

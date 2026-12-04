@@ -65,7 +65,7 @@ func (s service) setChatAccess(w http.ResponseWriter, req *http.Request, user ca
 		failure(w, http.StatusBadRequest, "请选择员工并提交四项权限")
 		return
 	}
-	s.changeCommunication(w, req, user, func(ctx context.Context, tx pgx.Tx, _ directoryPerson) error {
+	s.changeCommunication(w, req, user, authorization.ManageChatAccess, func(ctx context.Context, tx pgx.Tx, _ directoryPerson) error {
 		result, err := tx.Exec(ctx, `UPDATE pilot_directory_person SET chat_preview=$3,chat_download=$4,
 		    chat_watermark=$5,chat_create_group=$6 WHERE code=$1 AND department=$2`, input.Target,
 			user.Department, *input.Preview, *input.Download, *input.Watermark, *input.CreateGroup)

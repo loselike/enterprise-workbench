@@ -121,7 +121,7 @@ function RuleConfiguration({ client, rules, canManage, departments, auditReader,
       </header>
       <div className="rule-order">
         <strong>单聊执行顺序</strong>
-        <span>人员设置 <ArrowRight size={12} /> 指定部门 <ArrowRight size={12} /> 上级通知 <ArrowRight size={12} /> 部门规则</span>
+        <span>系统管理员 <ArrowRight size={12} /> 人员设置 <ArrowRight size={12} /> 指定部门 <ArrowRight size={12} /> 上级通知 <ArrowRight size={12} /> 部门规则 <ArrowRight size={12} /> 默认双向</span>
       </div>
       <div className="table-scroll"><table aria-label="通信规则" className="rule-table">
         <thead><tr><th scope="col">优先级</th><th scope="col">规则名称</th><th scope="col">适用范围</th><th scope="col">通信方向</th>

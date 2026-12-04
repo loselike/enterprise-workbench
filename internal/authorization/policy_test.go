@@ -24,7 +24,9 @@ func TestAccountDecisionsMatchCurrentPolicy(t *testing.T) {
 			EditAccount:                 a.Enabled && a.SystemAdmin && !a.SameAccount && !a.TargetSystemAdmin,
 			GrantCrossDepartment:        a.Enabled && a.SystemAdmin && (a.SameAccount || !a.TargetSystemAdmin),
 			AccessDepartment:            a.Enabled,
-			ManageCommunication:         a.Enabled && a.CommunicationAdmin,
+			ManageCommunication:         a.Enabled && (a.SystemAdmin || a.CommunicationAdmin),
+			ManageCommunicationPairs:    a.Enabled && a.SystemAdmin,
+			ManageChatAccess:            a.Enabled && a.CommunicationAdmin,
 			InspectChatAccess:           a.Enabled && (a.SameAccount || (a.CommunicationAdmin && a.Department == a.TargetDepartment)),
 			SelectPerformanceDepartment: super,
 			ManagePerformanceRules:      super || (a.Enabled && a.Department == a.TargetDepartment && a.RuleAdmin),
@@ -71,10 +73,12 @@ func TestGroupDecisionsMatchCurrentPolicy(t *testing.T) {
 }
 
 func TestDirectPriority(t *testing.T) {
-	for mask := uint(0); mask < 16; mask++ {
-		rules := DirectRules{Person: bits(mask, 0), Specified: bits(mask, 1), Supervisor: bits(mask, 2), SameDepartment: bits(mask, 3)}
+	for mask := uint(0); mask < 32; mask++ {
+		rules := DirectRules{SystemAdmin: bits(mask, 4), Person: bits(mask, 0), Specified: bits(mask, 1), Supervisor: bits(mask, 2), SameDepartment: bits(mask, 3)}
 		var want DirectRule
 		switch {
+		case rules.SystemAdmin:
+			want = SystemAdminRule
 		case rules.Person:
 			want = PersonRule
 		case rules.Specified:
@@ -83,6 +87,8 @@ func TestDirectPriority(t *testing.T) {
 			want = SupervisorRule
 		case rules.SameDepartment:
 			want = DepartmentRule
+		default:
+			want = DefaultDirectRule
 		}
 		if got := rules.Rule(); got != want {
 			t.Fatalf("mask %04b selected %q, want %q", mask, got, want)
