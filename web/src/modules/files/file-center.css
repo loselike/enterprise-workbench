@@ -427,3 +427,8 @@
 .office-loading-with-page .empty-state { min-height: auto; padding: 8px 16px; }
 .office-preview-frame { min-width: 0; min-height: 0; }
 .office-preview-frame iframe { display: block; border: 0; width: 100%; height: 100%; min-height: min(760px, calc(100dvh - 100px)); }
+
+.file-storage-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; }
+.storage-meter, .storage-handover-form { display: grid; gap: 10px; }
+.storage-meter h3, .storage-handover-form :is(h3, p) { margin: 0; }
+.storage-meter progress { width: 100%; accent-color: var(--primary); }

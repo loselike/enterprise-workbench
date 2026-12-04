@@ -33,8 +33,8 @@ const emptyPayments: Record<CPMSDetail['paymentStatus'], string> = {
 };
 const recentLimit = 6;
 
-export default function CaseDetail({ id, client, revision, close, onAssignment }: {
-  id: string; client: Client; revision: number; close: () => void; onAssignment: () => void;
+export default function CaseDetail({ id, client, revision, mayAssign, mayReassign, close, onAssignment }: {
+  id: string; client: Client; revision: number; mayAssign: boolean; mayReassign: boolean; close: () => void; onAssignment: () => void;
 }) {
   const [result, setResult] = useState<{ trace: Trace; revision: number; retry: number; paymentPage: number }>();
   const [loadError, setLoadError] = useState('');
@@ -146,7 +146,7 @@ export default function CaseDetail({ id, client, revision, close, onAssignment }
                 <div><dt>最近分案</dt><dd>{records[0] ? <time dateTime={records[0].assignedAt}>{displayTime(records[0].assignedAt)}</time> : '—'}</dd></div>
               </dl>
               {optionsError && <Notice>{optionsError}</Notice>}
-              <form className="assignment-form" aria-label="手工分案" onSubmit={submit}>
+              {mayAssign && (!currentAssignee || mayReassign) && <form className="assignment-form" aria-label="手工分案" onSubmit={submit}>
                 <select name="assignee" aria-label="手工分案人员" required defaultValue="" disabled={busy || refreshing || !!loadError || !canAssign}>
                   <option value="" disabled>{!options ? '读取可接案员工…' : canAssign ? '选择本部门员工' : '暂无其他可接案员工'}</option>
                   {options?.map(person => <option key={person.code} value={person.code} disabled={currentAssignee === person.code}>
@@ -154,7 +154,7 @@ export default function CaseDetail({ id, client, revision, close, onAssignment }
                   </option>)}
                 </select>
                 <button className="button primary" disabled={busy || refreshing || !!loadError || !canAssign}>{busy ? '分案中…' : '确认分案'}</button>
-              </form>
+              </form>}
               {actionError && <Notice>{actionError}</Notice>}
               {done && <Notice tone="success">分案已保存。</Notice>}
             </section>

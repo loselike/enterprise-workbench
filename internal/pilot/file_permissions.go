@@ -105,7 +105,7 @@ func readFilePermissions(ctx context.Context, tx pgx.Tx, id string, user cases.I
 	}
 	if result.Inherit && result.PolicyID != "" {
 		var owner bool
-		if err := tx.QueryRow(ctx, `SELECT name,uploaded_by=$2 FROM pilot_file WHERE id=$1::uuid`, result.PolicyID, user.Name).Scan(&result.Source, &owner); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT name,pilot_file_owner_name(owner_code,uploaded_by)=$2 FROM pilot_file WHERE id=$1::uuid`, result.PolicyID, user.Name).Scan(&result.Source, &owner); err != nil {
 			return result, err
 		}
 		result.CanManage = (authorization.File{

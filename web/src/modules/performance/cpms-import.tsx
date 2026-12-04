@@ -9,7 +9,7 @@ type ImportFile = {
   id: string; filename: string; importedAt: string; total: number; success: number; withdrawn: boolean;
 };
 type ImportLine = { line: number; sourceId: string; cells: string[]; withdrawn: boolean; problem: string };
-type History = { items: ImportFile[]; hasNext: boolean };
+type History = { canImport: boolean; canWithdraw: boolean; items: ImportFile[]; hasNext: boolean };
 type ImportBatch = { number: string; total: number; success: number; withdrawn: boolean };
 type Detail = { file: ImportFile; headers: string[]; lines: ImportLine[]; batches: ImportBatch[]; hasNext: boolean; moreBatches: boolean };
 type Preview = { digest: string; total: number; success: number; batchCount: number; failures: ImportLine[]; existingId?: string };
@@ -51,12 +51,12 @@ export default function CPMSImport({ client, department, kind }: { client: Clien
         <ArrowLeft size={15} /> 返回导入历史
       </button>}
       <h2>{title}</h2><span className="pill blue">{department}</span>
-      {!selection && history && <button type="button" className="button primary push-end" onClick={() => { setUpload(true); setMessage(''); }}>
+      {!selection && history?.canImport && <button type="button" className="button primary push-end" onClick={() => { setUpload(true); setMessage(''); }}>
         <Upload size={16} />上传文件
       </button>}
     </header>
     {message && <div className="pane-inset"><Notice tone="success">{message}</Notice></div>}
-    {selection ? <ImportDetail client={client} path={root + '/' + selection.id} initialFailed={selection.failed} />
+    {selection ? <ImportDetail client={client} path={root + '/' + selection.id} initialFailed={selection.failed} canWithdraw={Boolean(history?.canWithdraw)} />
       : <>
         {error && <div className="pane-inset"><Notice>{error} <button type="button" className="text-button" onClick={() => refresh()}>重试</button></Notice></div>}
         {!history && !error && <Empty loading>正在读取导入历史…</Empty>}
@@ -180,7 +180,7 @@ function FailureTable({ lines }: { lines: ImportLine[] }) {
   </table></div>;
 }
 
-function ImportDetail({ client, path, initialFailed }: { client: Client; path: string; initialFailed: boolean }) {
+function ImportDetail({ client, path, initialFailed, canWithdraw }: { client: Client; path: string; initialFailed: boolean; canWithdraw: boolean }) {
   const [detail, setDetail] = useState<Detail>();
   const [batchPage, setBatchPage] = useState(1);
   const [page, setPage] = useState(1);
@@ -230,7 +230,7 @@ function ImportDetail({ client, path, initialFailed }: { client: Client; path: s
     <header className="section-header scope-heading">
       <h3>{file.filename}</h3><ImportStatus withdrawn={file.withdrawn} total={file.total} success={file.success} />
       <span className="muted">成功 {file.success} / {file.total} · {displayTime(file.importedAt)}</span>
-      {!file.withdrawn && <button className="button push-end" onClick={() => setConfirm({ batch: '' })}>撤回文件</button>}
+      {canWithdraw && !file.withdrawn && <button className="button push-end" onClick={() => setConfirm({ batch: '' })}>撤回文件</button>}
     </header>
     {detail.batches.length > 0 && <>
       <div className="section-header"><h3>委案批次</h3></div>
@@ -241,7 +241,7 @@ function ImportDetail({ client, path, initialFailed }: { client: Client; path: s
           <td><button className="text-button" onClick={() => update(() => { setBatch(item.number); setPage(1); })}>{item.number}</button></td>
           <td className="number">{item.total}</td><td className="number">{item.success}</td>
           <td><ImportStatus withdrawn={item.withdrawn} total={item.total} success={item.success} /></td>
-          <td>{!item.withdrawn && <button className="text-button" onClick={() => setConfirm({ batch: item.number })}>撤回批次</button>}</td>
+          <td>{canWithdraw && !item.withdrawn && <button className="text-button" onClick={() => setConfirm({ batch: item.number })}>撤回批次</button>}</td>
         </tr>)}</tbody>
       </table></div>
       {(batchPage > 1 || detail.moreBatches) && <PageControls page={batchPage} canNext={detail.moreBatches}

@@ -4,10 +4,11 @@ import { errorText, type Client } from '../../api';
 import { Empty, Modal, Notice, SearchInput, Tabs } from '../../ui';
 import AdminAccounts from './accounts';
 import AdminLogs from './logs';
+import AdminConfiguration from './configuration';
 import type { Role } from './roles';
 import './admin.css';
 
-const accountTabs = [{ id: 'accounts', text: '用户管理' }, { id: 'roles', text: '角色与权限' }] as const;
+const accountTabs = [{ id: 'accounts', text: '用户管理' }, { id: 'roles', text: '角色与权限' }, { id: 'configuration', text: '配置状态' }] as const;
 const auditTabs = [{ id: 'operations', text: '操作日志' }, { id: 'logins', text: '登录日志' }] as const;
 type Tab = typeof accountTabs[number]['id'] | typeof auditTabs[number]['id'];
 
@@ -52,6 +53,7 @@ export default function Administration({ client, department, systemAdmin, auditR
       {active.id === 'accounts' && <AdminAccounts client={client} department={department} roles={roles} role={accountRole}
         setRole={setAccountRole} openHistory={auditReader ? openHistory : undefined} />}
       {active.id === 'roles' && (roles ? <RoleMatrix roles={roles} openAccounts={openAccounts} /> : !error && <Empty loading>正在读取角色目录…</Empty>)}
+      {active.id === 'configuration' && <AdminConfiguration client={client} />}
       {(active.id === 'operations' || active.id === 'logins') &&
         <AdminLogs client={client} mode={active.id} key={active.id + target} roles={roles ?? []} initialTarget={target} />}
     </div>

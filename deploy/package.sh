@@ -56,5 +56,7 @@ cp migrations/0027_file_policy_revisions_and_index_leases.sql "$stage/init/29-fi
 cp migrations/0030_notification_preferences.sql "$stage/init/30-notification-preferences-schema.sql"
 cp migrations/0031_chat_pins.sql "$stage/init/31-chat-pins-schema.sql"
 cp migrations/0032_default_direct_communication.sql "$stage/init/32-default-direct-communication.sql"
+cp migrations/0033_workbench_policy_governance.sql "$stage/init/33-workbench-policy-governance.sql"
+cp testdata/policy_governance_seed.sql "$stage/init/34-policy-governance-fixture.sql"
 chmod -R a+rX "$stage/init"
 COPYFILE_DISABLE=1 tar -czf "$output" -C "$stage" .

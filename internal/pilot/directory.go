@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
 	"workbench.local/workbench/internal/authorization"
@@ -41,6 +40,7 @@ type communicationRule struct {
 	Mask    int    `json:"mask"`
 	From    string `json:"from"`
 	To      string `json:"to"`
+	Scope   string `json:"scope"`
 }
 
 type communicationDepartment struct {
@@ -95,7 +95,7 @@ func loadPolicies(ctx context.Context, db policyReader) (policySet, error) {
 	if err != nil {
 		return result, err
 	}
-	rows, err = db.Query(ctx, "SELECT kind, enabled, mask, from_department, to_department FROM pilot_communication_rule ORDER BY kind")
+	rows, err = db.Query(ctx, "SELECT kind, enabled, mask, from_department, to_department, scope_department FROM pilot_communication_rule ORDER BY kind, scope_department, from_department, to_department")
 	if err != nil {
 		return result, err
 	}
@@ -148,8 +148,23 @@ func (p policySet) effective(from, to directoryPerson) (int, string) {
 	person, overridden := p.pairOverride(from.Code, to.Code)
 	facts := authorization.DirectRules{SystemAdmin: from.systemAdmin || to.systemAdmin, Person: overridden}
 	var specified, supervisor, department int
+	var localSupervisor, localDepartment bool
 	same := from.Department == to.Department
+	localRules := map[string]communicationRule{}
+	if same {
+		for _, rule := range p.rules {
+			if rule.Scope == from.Department && rule.Scope != "" {
+				localRules[rule.Kind] = rule
+			}
+		}
+	}
 	for _, rule := range p.rules {
+		if rule.Scope != "" && (!same || rule.Scope != from.Department) {
+			continue
+		}
+		if _, exists := localRules[rule.Kind]; exists && rule.Scope == "" {
+			continue
+		}
 		if !rule.Enabled {
 			continue
 		}
@@ -166,11 +181,11 @@ func (p policySet) effective(from, to directoryPerson) (int, string) {
 				if !from.Supervisor {
 					supervisor = reverseMask(supervisor)
 				}
-				facts.Supervisor = true
+				facts.Supervisor, localSupervisor = true, rule.Scope != ""
 			}
 		case "same":
 			if same {
-				facts.SameDepartment, department = true, rule.Mask
+				facts.SameDepartment, department, localDepartment = true, rule.Mask, rule.Scope != ""
 			}
 		}
 	}
@@ -182,8 +197,14 @@ func (p policySet) effective(from, to directoryPerson) (int, string) {
 	case authorization.SpecifiedRule:
 		return specified, "指定部门通信"
 	case authorization.SupervisorRule:
+		if localSupervisor {
+			return supervisor, "本部门上级规则"
+		}
 		return supervisor, "上级单向通知"
 	case authorization.DepartmentRule:
+		if localDepartment {
+			return department, "本部门成员规则"
+		}
 		return department, "部门双向通信"
 	case authorization.DefaultDirectRule:
 		return directBoth, "默认双向"
@@ -235,7 +256,13 @@ func (s service) directory(w http.ResponseWriter, req *http.Request, user cases.
 		}
 		list = append(list, entry)
 	}
-	reply(w, http.StatusOK, map[string]any{"self": me.Code, "canManage": canManage, "canManagePairs": facts.Allows(authorization.ManageCommunicationPairs), "canManageChatAccess": facts.Allows(authorization.ManageChatAccess), "people": list, "rules": policies.rules, "departments": departments})
+	visibleRules := make([]communicationRule, 0, len(policies.rules))
+	for _, rule := range policies.rules {
+		if me.systemAdmin || (rule.Scope == "" && (rule.Kind != "specified" || rule.From == me.Department || rule.To == me.Department)) || rule.Scope == me.Department {
+			visibleRules = append(visibleRules, rule)
+		}
+	}
+	reply(w, http.StatusOK, map[string]any{"self": me.Code, "department": me.Department, "canManageGlobalRules": me.systemAdmin, "canManage": canManage, "canManagePairs": facts.Allows(authorization.ManageCommunicationPairs), "canManageChatAccess": facts.Allows(authorization.ManageChatAccess), "people": list, "rules": visibleRules, "departments": departments})
 }
 
 func (s service) presence(w http.ResponseWriter, req *http.Request, user cases.Identity) {
@@ -248,6 +275,8 @@ func (s service) presence(w http.ResponseWriter, req *http.Request, user cases.I
 }
 
 var errCommunicationForbidden = errors.New("communication forbidden")
+var errRuleExists = errors.New("communication rule already exists")
+var errMissingRuleKey = errors.New("select communication rule to delete")
 var errProtectedPair = errors.New("protected communication pair")
 var errInvalidDirectoryTarget = errors.New("invalid directory target")
 var errInvalidRuleDepartments = errors.New("invalid communication rule departments")
@@ -259,7 +288,7 @@ func (s service) changeCommunication(w http.ResponseWriter, req *http.Request, u
 			return err
 		}
 		var actor directoryPerson
-		if err := tx.QueryRow(ctx, "SELECT code, communication_admin, system_admin FROM pilot_directory_person WHERE name=$1 AND account_enabled FOR SHARE", user.Name).Scan(&actor.Code, &actor.Admin, &actor.systemAdmin); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT code, department, communication_admin, system_admin FROM pilot_directory_person WHERE name=$1 AND account_enabled FOR SHARE", user.Name).Scan(&actor.Code, &actor.Department, &actor.Admin, &actor.systemAdmin); err != nil {
 			return err
 		}
 		if !(authorization.Account{Enabled: true, SystemAdmin: actor.systemAdmin, CommunicationAdmin: actor.Admin}).Allows(permission) {
@@ -274,6 +303,10 @@ func (s service) changeCommunication(w http.ResponseWriter, req *http.Request, u
 		failure(w, http.StatusForbidden, "系统管理员始终可与启用员工双向通信")
 	case errors.Is(err, errInvalidDirectoryTarget):
 		failure(w, http.StatusBadRequest, "请选择存在的其他员工")
+	case errors.Is(err, errRuleExists):
+		failure(w, http.StatusConflict, "该范围已有规则，请编辑现有规则")
+	case errors.Is(err, errMissingRuleKey):
+		failure(w, http.StatusBadRequest, "请选择要删除的部门间规则")
 	case errors.Is(err, errInvalidRuleDepartments):
 		failure(w, http.StatusBadRequest, "请选择两个不同的有效部门")
 	case err != nil:
@@ -298,7 +331,7 @@ func (s service) setPersonCommunication(w http.ResponseWriter, req *http.Request
 	}
 	s.changeCommunication(w, req, user, authorization.ManageCommunication, func(ctx context.Context, tx pgx.Tx, actor directoryPerson) error {
 		for _, target := range input.Targets {
-			if err := savePairPolicy(ctx, tx, actor.Code, target, input.Mask); err != nil {
+			if err := savePairPolicy(ctx, tx, actor.Code, target, input.Mask, actor.Department); err != nil {
 				return err
 			}
 		}
@@ -320,49 +353,4 @@ func validRule(rule communicationRule) bool {
 	default:
 		return false
 	}
-}
-
-func (s service) saveCommunicationRule(w http.ResponseWriter, req *http.Request, user cases.Identity) {
-	var rule communicationRule
-	if !readJSON(w, req, &rule) {
-		return
-	}
-	rule.Kind = chi.URLParam(req, "kind")
-	if !validRule(rule) {
-		failure(w, http.StatusBadRequest, "规则范围或权限设置无效")
-		return
-	}
-	s.changeCommunication(w, req, user, authorization.ManageCommunication, func(ctx context.Context, tx pgx.Tx, _ directoryPerson) error {
-		if rule.Kind == "specified" {
-			departments, err := communicationDepartments(ctx, tx)
-			if err != nil {
-				return err
-			}
-			both := 0
-			for _, department := range departments {
-				if department.ID == rule.From || department.ID == rule.To {
-					both++
-				}
-			}
-			if both != 2 {
-				return errInvalidRuleDepartments
-			}
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO pilot_communication_rule VALUES ($1,$2,$3,$4,$5)
-		    ON CONFLICT (kind) DO UPDATE SET enabled=EXCLUDED.enabled, mask=EXCLUDED.mask,
-		    from_department=EXCLUDED.from_department,to_department=EXCLUDED.to_department`, rule.Kind, rule.Enabled, rule.Mask, rule.From, rule.To); err != nil {
-			return err
-		}
-		return audit(ctx, tx, user, "communication_rule_save", rule.Kind)
-	})
-}
-
-func (s service) deleteCommunicationRule(w http.ResponseWriter, req *http.Request, user cases.Identity) {
-	kind := chi.URLParam(req, "kind")
-	s.changeCommunication(w, req, user, authorization.ManageCommunication, func(ctx context.Context, tx pgx.Tx, _ directoryPerson) error {
-		if _, err := tx.Exec(ctx, "DELETE FROM pilot_communication_rule WHERE kind=$1", kind); err != nil {
-			return err
-		}
-		return audit(ctx, tx, user, "communication_rule_delete", kind)
-	})
 }

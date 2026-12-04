@@ -8,6 +8,7 @@ import { FilePermissions, FileVersions, PDFReader, isPDF, type Permissions } fro
 import { FileSearch } from './modules/files/file-search';
 import { FileUpload } from './modules/files/file-upload';
 import { FilePopover } from './modules/files/file-popover';
+import { FileHandover, StorageQuota } from './modules/files/storage-management';
 import { collator, Empty, Modal, Notice, PageControls, SearchInput, SortHeading, Tabs, useMediaQuery, useRows, useWideDetail } from './ui';
 import './modules/files/file-center.css';
 
@@ -27,7 +28,7 @@ type IndexState = 'pending' | 'indexing' | 'retry' | 'ready' | 'unsupported' | '
 const indexStatus: Record<IndexState, string> = {
   pending:'待索引', indexing:'正在索引', retry:'等待重试', ready:'可搜索', unsupported:'不支持正文提取', empty:'暂无可索引文本',
 };
-type Details = { file: Entry; members: Member[]; activity: { actor: string; action: string; createdAt: string; ip?: string; result?: string }[]; location?: string[]; permissions?: Permissions; indexState?: IndexState };
+type Details = { file: Entry; owner?: string; members: Member[]; activity: { actor: string; action: string; createdAt: string; ip?: string; result?: string; ownership?: string }[]; location?: string[]; permissions?: Permissions; indexState?: IndexState };
 type SMB = { configured: boolean; writable: boolean; limited?: boolean; items: { name: string; path: string; kind: Entry['kind']; size: number; modifiedAt: string }[] };
 type SortKey = 'name'|'modifiedAt'|'size'|'kind';
 type SortOrder = 'ascending' | 'descending';
@@ -121,6 +122,7 @@ export default function Files({ client, department, target, startUpload }: {
   const [rootFolders, setRootFolders] = useState<Crumb[]>([]);
   const [selected, setSelected] = useState(target);
   const [focused, setFocused] = useState('');
+  const [storagePanel, setStoragePanel] = useState<'quota' | 'handover'>();
   const [fileConfig, setFileConfig] = useState<FileConfig>();
   const [office, setOffice] = useState<Entry>();
   const [textPreview, setTextPreview] = useState<Entry>();
@@ -440,6 +442,8 @@ export default function Files({ client, department, target, startUpload }: {
   const showListing = view !== 'smb' || smb?.configured;
 
   return <section className="file-center" aria-label="文件工作区">
+    {storagePanel === 'quota' && <StorageQuota client={client} formatSize={fileSize} close={() => setStoragePanel(undefined)} />}
+    {storagePanel === 'handover' && <FileHandover client={client} close={() => setStoragePanel(undefined)} changed={() => refresh('')} />}
     {!pdf && <header className="file-center-banner">
       <h1>文件中心</h1>
       <p><Folder size={13} aria-hidden="true" />企业文件统一管理与共享</p>
@@ -451,6 +455,10 @@ export default function Files({ client, department, target, startUpload }: {
         recorded={() => setAuditRevision(value => value + 1)} /> : <>
       <aside className="surface file-tree">
         <header className="section-header"><h2>文件导航</h2></header>
+        <div className="file-storage-tools">
+          <button type="button" className="button" onClick={() => setStoragePanel('quota')}>空间用量</button>
+          <button type="button" className="button" onClick={() => setStoragePanel('handover')}>部门文件交接</button>
+        </div>
         <button type="button" className="button file-directory-toggle" aria-expanded={directoryOpen} aria-controls="file-directory"
           onClick={() => setDirectoryOpen(value => !value)}><FolderOpen size={16} />选择目录<ChevronDown size={14} /></button>
         <nav id="file-directory" aria-label="文件目录" hidden={compact && !directoryOpen}>
@@ -705,7 +713,7 @@ function FileDetails({ id, client, external, department, revision, close, reload
 
   const auditLabels:Record<string,string> = { file_upload:'上传',file_download:'下载',file_move:'移动',file_copy:'复制',
     file_view:'查看',file_print:'打印',file_permissions:'调整权限',file_version_upload:'上传新版本',file_version_restore:'恢复版本',
-    smb_download:'下载',smb_view:'查看',smb_upload:'上传',smb_folder_create:'新建文件夹',file_copy_create:'创建副本',file_trash:'移入回收站',file_restore:'恢复',file_share:'更新协作权限',file_folder_create:'新建文件夹' };
+    smb_download:'下载',smb_view:'查看',smb_upload:'上传',smb_folder_create:'新建文件夹',file_copy_create:'创建副本',file_trash:'移入回收站',file_restore:'恢复',file_ownership_changed:'文件交接',file_share:'更新协作权限',file_folder_create:'新建文件夹' };
 
   const records = external ? smbActivity : detail?.activity ?? [];
 
@@ -717,7 +725,9 @@ function FileDetails({ id, client, external, department, revision, close, reload
         {tab === 'details' && <>
           <dl className="facts">
             <div><dt>位置</dt><dd>{location.join(' / ')}</dd></div><div><dt>大小</dt><dd>{entry.space === 'smb' && entry.kind === 'folder' ? '—' : fileSize(entry.size)}</dd></div>
-            <div><dt>创建人</dt><dd>{entry.creator || '—'}</dd></div><div><dt>修改人</dt><dd>{entry.modifiedBy || '—'}</dd></div>
+            <div><dt>创建人</dt><dd>{entry.creator || '—'}</dd></div>
+            {entry.space === 'department' && detail?.owner && <div><dt>负责人</dt><dd>{detail.owner}</dd></div>}
+            <div><dt>修改人</dt><dd>{entry.modifiedBy || '—'}</dd></div>
             <div><dt>修改时间</dt><dd>{displayTime(entry.modifiedAt)}</dd></div>
             {detail?.indexState && <div><dt>正文索引</dt><dd>{indexStatus[detail.indexState]}</dd></div>}
           </dl>
@@ -758,6 +768,7 @@ function FileDetails({ id, client, external, department, revision, close, reload
           {records.length === 0 && <p className="muted">暂无操作记录</p>}
           <ul className="file-audit">{records.map((row,index) => <li key={row.createdAt + ':' + index}>
             <strong>{row.actor} · {auditLabels[row.action] ?? row.action}</strong><time dateTime={row.createdAt}>{displayTime(row.createdAt)}</time>
+            {row.ownership && <small>{row.ownership}</small>}
             {row.result && <small>{row.result === 'success' ? '成功' : row.result === 'denied' ? '已拒绝' : '失败'}{row.ip ? ' · ' + row.ip : ''}</small>}
           </li>)}</ul>
         </>}

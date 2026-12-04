@@ -97,7 +97,14 @@ SELECT count(*) FILTER (WHERE p.communication_admin) AS communication,
        count(*) FILTER (WHERE p.performance_settlement_admin) AS settlement,
        count(*) FILTER (WHERE p.case_assignee) AS case_assignee,
        count(*) FILTER (WHERE p.system_admin) AS system_admin,
-       count(*) FILTER (WHERE p.audit_reader) AS audit_reader
+       count(*) FILTER (WHERE p.audit_reader) AS audit_reader,
+       count(*) FILTER (WHERE 'caseImport' = ANY(p.business_permissions)) AS case_import,
+       count(*) FILTER (WHERE 'caseAssign' = ANY(p.business_permissions)) AS case_assign,
+       count(*) FILTER (WHERE 'caseReassign' = ANY(p.business_permissions)) AS case_reassign,
+       count(*) FILTER (WHERE 'cpmsImport' = ANY(p.business_permissions)) AS cpms_import,
+       count(*) FILTER (WHERE 'cpmsWithdraw' = ANY(p.business_permissions)) AS cpms_withdraw,
+       count(*) FILTER (WHERE 'performanceDetail' = ANY(p.business_permissions)) AS performance_detail,
+       count(*) FILTER (WHERE 'performanceExport' = ANY(p.business_permissions)) AS performance_export
 FROM pilot_directory_person p
 LEFT JOIN workbench_registration r ON r.provisioned_code = p.code
 LEFT JOIN workbench_password w ON w.account_code = p.code
@@ -111,12 +118,19 @@ type CountManagedRoleMembersParams struct {
 }
 
 type CountManagedRoleMembersRow struct {
-	Communication    int64
-	PerformanceRules int64
-	Settlement       int64
-	CaseAssignee     int64
-	SystemAdmin      int64
-	AuditReader      int64
+	Communication     int64
+	PerformanceRules  int64
+	Settlement        int64
+	CaseAssignee      int64
+	SystemAdmin       int64
+	AuditReader       int64
+	CaseImport        int64
+	CaseAssign        int64
+	CaseReassign      int64
+	CpmsImport        int64
+	CpmsWithdraw      int64
+	PerformanceDetail int64
+	PerformanceExport int64
 }
 
 func (q *Queries) CountManagedRoleMembers(ctx context.Context, arg CountManagedRoleMembersParams) (CountManagedRoleMembersRow, error) {
@@ -129,6 +143,13 @@ func (q *Queries) CountManagedRoleMembers(ctx context.Context, arg CountManagedR
 		&i.CaseAssignee,
 		&i.SystemAdmin,
 		&i.AuditReader,
+		&i.CaseImport,
+		&i.CaseAssign,
+		&i.CaseReassign,
+		&i.CpmsImport,
+		&i.CpmsWithdraw,
+		&i.PerformanceDetail,
+		&i.PerformanceExport,
 	)
 	return i, err
 }
@@ -263,7 +284,7 @@ func (q *Queries) ListLoginAudit(ctx context.Context, arg ListLoginAuditParams) 
 
 const listManagedAccounts = `-- name: ListManagedAccounts :many
 SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
-       p.performance_rule_admin, p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.chat_cross_department,
+       p.performance_rule_admin, p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.chat_cross_department, p.business_permissions,
        COALESCE(w.username, r.source_login, '') AS login,
        COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials,
        (w.account_code IS NOT NULL)::boolean AS has_credentials
@@ -285,7 +306,7 @@ WHERE ((p.department = $1 AND (NOT COALESCE(r.managed_account, false) OR w.accou
         WHEN 'caseAssignee' THEN p.case_assignee
         WHEN 'system' THEN p.system_admin
         WHEN 'audit' THEN p.audit_reader
-        ELSE false
+        ELSE $6::text = ANY(p.business_permissions)
     END
 ORDER BY COALESCE($2::boolean AND r.managed_account, false) DESC, p.code
 LIMIT $8 OFFSET $7
@@ -316,6 +337,7 @@ type ListManagedAccountsRow struct {
 	SystemAdmin                bool
 	AuditReader                bool
 	ChatCrossDepartment        bool
+	BusinessPermissions        []string
 	Login                      string
 	NeedsCredentials           bool
 	HasCredentials             bool
@@ -353,6 +375,7 @@ func (q *Queries) ListManagedAccounts(ctx context.Context, arg ListManagedAccoun
 			&i.SystemAdmin,
 			&i.AuditReader,
 			&i.ChatCrossDepartment,
+			&i.BusinessPermissions,
 			&i.Login,
 			&i.NeedsCredentials,
 			&i.HasCredentials,
@@ -467,7 +490,7 @@ func (q *Queries) ListOperationAudit(ctx context.Context, arg ListOperationAudit
 
 const lockManagedAccount = `-- name: LockManagedAccount :one
 SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
-       p.performance_rule_admin, p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.chat_cross_department,
+       p.performance_rule_admin, p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.chat_cross_department, p.business_permissions,
        COALESCE(w.username, r.source_login, '') AS login,
        COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials,
        (w.account_code IS NOT NULL)::boolean AS has_credentials
@@ -500,6 +523,7 @@ type LockManagedAccountRow struct {
 	SystemAdmin                bool
 	AuditReader                bool
 	ChatCrossDepartment        bool
+	BusinessPermissions        []string
 	Login                      string
 	NeedsCredentials           bool
 	HasCredentials             bool
@@ -522,6 +546,7 @@ func (q *Queries) LockManagedAccount(ctx context.Context, arg LockManagedAccount
 		&i.SystemAdmin,
 		&i.AuditReader,
 		&i.ChatCrossDepartment,
+		&i.BusinessPermissions,
 		&i.Login,
 		&i.NeedsCredentials,
 		&i.HasCredentials,
@@ -532,7 +557,7 @@ func (q *Queries) LockManagedAccount(ctx context.Context, arg LockManagedAccount
 const personalProfile = `-- name: PersonalProfile :one
 SELECT p.code, p.name, d.name AS department, p.job, p.extension,
        COALESCE(w.username, '')::text AS login, p.communication_admin, p.performance_rule_admin,
-       p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader
+       p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.business_permissions
 FROM pilot_directory_person p
 JOIN workbench_department d ON d.id = p.department
 LEFT JOIN workbench_password w ON w.account_code = p.code
@@ -552,6 +577,7 @@ type PersonalProfileRow struct {
 	CaseAssignee               bool
 	SystemAdmin                bool
 	AuditReader                bool
+	BusinessPermissions        []string
 }
 
 func (q *Queries) PersonalProfile(ctx context.Context, code string) (PersonalProfileRow, error) {
@@ -570,6 +596,7 @@ func (q *Queries) PersonalProfile(ctx context.Context, code string) (PersonalPro
 		&i.CaseAssignee,
 		&i.SystemAdmin,
 		&i.AuditReader,
+		&i.BusinessPermissions,
 	)
 	return i, err
 }
@@ -675,19 +702,20 @@ const updateManagedAccount = `-- name: UpdateManagedAccount :exec
 UPDATE pilot_directory_person SET
     account_enabled = $1, communication_admin = $2,
     performance_rule_admin = $3, performance_settlement_admin = $4,
-    case_assignee = $5, account_revision = account_revision + 1,
+    case_assignee = $5, business_permissions = $6::text[], account_revision = account_revision + 1,
     last_seen = CASE WHEN $1 THEN last_seen END
-WHERE department = $6 AND code = $7
+WHERE department = $7 AND code = $8
 `
 
 type UpdateManagedAccountParams struct {
-	Enabled          bool
-	Communication    bool
-	PerformanceRules bool
-	Settlement       bool
-	CaseAssignee     bool
-	Department       string
-	Code             string
+	Enabled             bool
+	Communication       bool
+	PerformanceRules    bool
+	Settlement          bool
+	CaseAssignee        bool
+	BusinessPermissions []string
+	Department          string
+	Code                string
 }
 
 func (q *Queries) UpdateManagedAccount(ctx context.Context, arg UpdateManagedAccountParams) error {
@@ -697,6 +725,7 @@ func (q *Queries) UpdateManagedAccount(ctx context.Context, arg UpdateManagedAcc
 		arg.PerformanceRules,
 		arg.Settlement,
 		arg.CaseAssignee,
+		arg.BusinessPermissions,
 		arg.Department,
 		arg.Code,
 	)

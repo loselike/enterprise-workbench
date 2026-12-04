@@ -13,7 +13,7 @@ const LegacyImports = lazy(() => import('./modules/performance/cpms-import'));
 type Totals = { principalCents: number; recoveredCents: number; commissionCents: number };
 type Row = Totals & { agent: string; recoveryBps: number; weightScore: number };
 type ImportRow = { id: string; kind: string; filename: string; status: string; totalCount: number; successCount: number };
-type Result = { totals: Totals & { weightScore: number }; currentPageRecoveryRate: string | null; rows: Row[]; imports: ImportRow[]; hasNext: boolean; page: number };
+type Result = { canExport: boolean; canViewDepartment: boolean; totals: Totals & { weightScore: number }; currentPageRecoveryRate: string | null; rows: Row[]; imports: ImportRow[]; hasNext: boolean; page: number };
 const percentage = (bps: number) => (bps / 100).toFixed(2) + '%';
 const tabs = [
   { id: 'overview', text: '业绩总览' }, { id: 'ratio', text: '业务员比例' },
@@ -28,21 +28,7 @@ const initialTabs: Partial<Record<WorkbenchView, Tab>> = {
   'performance-repayments': 'repayment',
 };
 
-function csvCell(value: string | number) {
-  if (typeof value === 'number') return String(value);
-  const text = /^[\s]*[=+\-@]/.test(value) || /^[\t\r\n]/.test(value) ? "'" + value : value;
-  return '"' + text.replaceAll('"', '""') + '"';
-}
 
-function exportRows(rows: Row[], month: string, commission: boolean) {
-  const headers = commission ? ['业务员', '回收金额（元）', '佣金样例（元）']
-    : ['业务员', '委托金额（元）', '回收金额（元）', '回收比例', '权重得分'];
-  const data = rows.map(row => commission ? [row.agent, row.recoveredCents / 100, row.commissionCents / 100]
-    : [row.agent, row.principalCents / 100, row.recoveredCents / 100, percentage(row.recoveryBps), row.weightScore]);
-  const csv = [headers, ...data].map(line => line.map(csvCell).join(',')).join('\r\n');
-  downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }),
-    (commission ? '佣金样例' : '业务员比例') + '-' + month + '-当前页.csv');
-}
 
 type Department = { id: string; name: string };
 type DepartmentOptions = { items: Department[]; current: string };
@@ -104,6 +90,7 @@ function PerformanceWorkspace({ client, department, month, setMonth, tab, setTab
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const [importAccess, setImportAccess] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [importedMonth, setImportedMonth] = useState<string>();
   const overview = tab === 'overview';
@@ -132,6 +119,17 @@ function PerformanceWorkspace({ client, department, month, setMonth, tab, setTab
       .catch(() => { if (!controller.signal.aborted) setImportAccess(false); });
     return () => controller.abort();
   }, [client, tab]);
+
+  async function exportReport() {
+    setError('');
+    setExporting(true);
+    try {
+      const query = new URLSearchParams({ month, sort, page: String(page), agent: detailAgent, match: agent,
+        report: commission ? 'commission' : 'ratio', format: 'csv' });
+      const blob = await client.blob('/performance?' + query);
+      downloadBlob(blob, (commission ? '佣金明细' : '业务员比例') + '-' + month + '-当前页.csv');
+    } catch (cause) { setError(errorText(cause)); } finally { setExporting(false); }
+  }
 
   function resetResults() {
     setError('');
@@ -176,9 +174,9 @@ function PerformanceWorkspace({ client, department, month, setMonth, tab, setTab
       <CommissionSettlement client={client} department={department} month={month} onMonth={updateMonth} />
     </Suspense> : <>
       {tab !== 'history' && <header className="section-header scope-heading">
-        <h2>{commission ? '佣金样例' : '业务员比例'}</h2>
+        <h2>{commission ? '佣金金额' : '业务员比例'}</h2>
         <span className="pill blue">{department}</span>
-        <span className="pill amber">试运行快照</span>
+        <span className="pill blue">{result?.canViewDepartment ? '部门明细' : '本人明细'}</span>
         <span className="muted">{month || '未选择数据月'}</span>
       </header>}
       <div className="toolbar pane-inset performance-filter">
@@ -190,8 +188,8 @@ function PerformanceWorkspace({ client, department, month, setMonth, tab, setTab
           {detailAgent} · 清除业务员筛选</button>}
         {tab !== 'history' && !detailAgent && <SearchInput label="当前页业务员" value={agent} onChange={setAgent}
           placeholder="筛选当前页业务员" />}
-        {tab !== 'history' && <button className="button push-end" disabled={rows.length === 0}
-          onClick={() => exportRows(rows, month, commission)}><Download size={16} />{agent.trim() ? '导出当前筛选结果 CSV' : '导出当前页 CSV'}</button>}
+        {tab !== 'history' && result?.canExport && <button className="button push-end" disabled={rows.length === 0 || exporting}
+          onClick={() => void exportReport()}><Download size={16} />{agent.trim() ? '导出当前筛选结果 CSV' : '导出当前页 CSV'}</button>}
         {tab === 'history' && importAccess && <button className="button primary push-end" disabled={!month}
           onClick={() => { setImportedMonth(undefined); setShowImport(true); }}><Upload size={16} />导入月度业绩</button>}
       </div>
@@ -207,12 +205,12 @@ function PerformanceWorkspace({ client, department, month, setMonth, tab, setTab
       {month && !result && !error && <Empty loading>正在读取该月数据…</Empty>}
       {result && tab === 'history' && <ImportHistory rows={result.imports} />}
       {result && tab !== 'history' && <>
-        <div className="table-scroll"><table aria-label={commission ? '佣金样例' : '业务员比例'}>
+        <div className="table-scroll"><table aria-label={commission ? '佣金金额' : '业务员比例'}>
           <thead><tr><th scope="col">业务员编号</th><th scope="col" className="number">委托金额</th>
             <th scope="col" className="number">回收金额</th>
             <SortHeading numeric order={sort === 'recovery' ? 'descending' : undefined} onClick={() => updateSort('recovery')}>回收比例</SortHeading>
             <SortHeading numeric order={sort === 'weight' ? 'descending' : undefined} onClick={() => updateSort('weight')}>权重得分</SortHeading>
-            {commission && <th scope="col" className="number">佣金样例</th>}
+            {commission && <th scope="col" className="number">佣金金额</th>}
           </tr></thead>
           <tbody>{rows.map(row => <tr key={row.agent}>
             <td className="reference">{row.agent}</td>

@@ -8,7 +8,12 @@ import { Empty, Modal, Notice, PageControls, Tabs } from './ui';
 
 const ruleNames = { same: '部门双向通信', lead: '上级单向通知', specified: '指定部门通信' };
 const priority = { specified: 2, lead: 3, same: 4 };
-type RuleAudit = { id: number; kind: RuleKind; action: string; actor: string; createdAt: string };
+type RuleAudit = Pick<Rule, 'kind' | 'scope' | 'from' | 'to'> & {
+  id: number; action: string; actor: string; createdAt: string; department: string; before?: Rule | null; after?: Rule | null;
+};
+const ruleKey = (rule: Pick<Rule, 'kind' | 'scope' | 'from' | 'to'>) => JSON.stringify([rule.kind, rule.scope, ...[rule.from, rule.to].sort()]);
+const ruleQuery = (rule: Pick<Rule, 'scope' | 'from' | 'to'>) => new URLSearchParams({ scope: rule.scope, from: rule.from, to: rule.to });
+
 type AuditPage = { items: RuleAudit[]; nextBefore: number };
 
 function useRuleAudit(client: Client, query: string, enabled: boolean, revision = 0) {
@@ -38,7 +43,8 @@ function ruleScope(rule: Rule, departments: CommunicationDepartment[]) {
     const label = (id: string) => departments.find(item => item.id === id)?.name ?? departmentName(id);
     return rule.from && rule.to ? label(rule.from) + ' → ' + label(rule.to) : '请选择来源和目标部门';
   }
-  return rule.kind === 'lead' ? '同部门上级与成员' : '同部门成员';
+  const scope = rule.scope ? departmentName(rule.scope) : '全企业';
+  return scope + ' · ' + (rule.kind === 'lead' ? '上级与本部门成员' : '同部门成员');
 }
 
 function ruleDescription(rule: Rule) {
@@ -49,7 +55,7 @@ function ruleDescription(rule: Rule) {
 
 const defaultRule = (kind: RuleKind): Rule => ({
   kind, enabled: true, mask: kind === 'same' ? 15 : kind === 'lead' ? 11 : 3,
-  from: '', to: '',
+  from: '', to: '', scope: '',
 });
 
 const views = [{ id: 'configuration', text: '规则配置' }, { id: 'people', text: '人员权限' }] as const;
@@ -63,24 +69,25 @@ export default function CommunicationRules({ client, auditReader }: { client: Cl
     <div className="surface communication-nav communication-secondary-nav">
       <Tabs items={views} value={view} onChange={setView} label="通信规则视图" />
     </div>
-    {view === 'configuration' ? <RuleConfiguration client={client} rules={data.rules} canManage={data.canManage} departments={data.departments ?? []}
+    {view === 'configuration' ? <RuleConfiguration client={client} rules={data.rules} canManage={data.canManage} canManageGlobal={data.canManageGlobalRules} ownDepartment={data.department} departments={data.departments ?? []}
       loadError={error} reload={reload} auditReader={auditReader} /> : <Directory client={client} data={data} error={error} reload={reload} permissions />}
   </section>;
 }
 
-function RuleConfiguration({ client, rules, canManage, departments, auditReader, loadError, reload: refresh }: {
-  client: Client; rules: Rule[]; canManage: boolean; departments: CommunicationDepartment[]; auditReader: boolean; loadError: string; reload: () => void;
+function RuleConfiguration({ client, rules, canManage, canManageGlobal, ownDepartment, departments, auditReader, loadError, reload: refresh }: {
+  client: Client; rules: Rule[]; canManage: boolean; canManageGlobal: boolean; ownDepartment: string; departments: CommunicationDepartment[]; auditReader: boolean; loadError: string; reload: () => void;
 }) {
   const [saved, setSaved] = useState('');
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [modal, setModal] = useState<'rule' | 'delete'>();
   const [editing, setEditing] = useState<Rule>();
-  const [history, setHistory] = useState<RuleKind | 'all'>();
+  const [history, setHistory] = useState<Rule | 'all'>();
+  const [creating, setCreating] = useState(false);
   const [auditRevision, setAuditRevision] = useState(0);
   const audit = useRuleAudit(client, 'view=latest', auditReader, auditRevision);
   const ordered = [...rules].sort((a, b) => priority[a.kind] - priority[b.kind]);
-  const missing = (Object.keys(ruleNames) as RuleKind[]).filter(kind => !rules.some(rule => rule.kind === kind));
+  const availableKinds: RuleKind[] = canManageGlobal ? ['specified', 'lead', 'same'] : ['lead', 'same'];
 
   function reload(message: string) {
     setError('');
@@ -89,8 +96,8 @@ function RuleConfiguration({ client, rules, canManage, departments, auditReader,
     setAuditRevision(value => value + 1);
   }
 
-  async function updateRule(rule: Rule) {
-    await client.json('/directory/rules/' + rule.kind, put(rule));
+  async function updateRule(rule: Rule, create = false) {
+    await client.json('/directory/rules/' + rule.kind + (create ? '?create=1' : ''), put(rule));
     reload('通信规则已保存。');
   }
 
@@ -114,8 +121,8 @@ function RuleConfiguration({ client, rules, canManage, departments, auditReader,
       <header className="section-header"><h2 id="rules-title">通信规则</h2>
         <div className="detail-actions push-end">
           {auditReader && <button className="button" onClick={() => setHistory('all')}><History size={15} />操作记录</button>}
-          {canManage && missing.length > 0 && <button className="button primary" disabled={pending} onClick={() => {
-            setEditing(defaultRule(missing[0])); setModal('rule');
+          {canManage && <button className="button primary" disabled={pending} onClick={() => {
+            setCreating(true); setEditing({ ...defaultRule(availableKinds[0]), scope: canManageGlobal ? '' : ownDepartment }); setModal('rule');
           }}><Plus size={15} />添加规则</button>}
         </div>
       </header>
@@ -125,33 +132,34 @@ function RuleConfiguration({ client, rules, canManage, departments, auditReader,
       </div>
       <div className="table-scroll"><table aria-label="通信规则" className="rule-table">
         <thead><tr><th scope="col">优先级</th><th scope="col">规则名称</th><th scope="col">适用范围</th><th scope="col">通信方向</th>
-          <th scope="col">启用状态</th>{auditReader && <th scope="col">最近修改（本部门）</th>}{(canManage || auditReader) && <th scope="col">操作</th>}</tr></thead>
+          <th scope="col">启用状态</th>{auditReader && <th scope="col">最近修改</th>}{(canManage || auditReader) && <th scope="col">操作</th>}</tr></thead>
         <tbody>{ordered.map(rule => {
-          const latest = audit?.data?.items.find(event => event.kind === rule.kind && event.action === 'communication_rule_save');
+          const latest = audit?.data?.items.find(event => ruleKey(event) === ruleKey(rule) && event.action === 'communication_rule_save');
+          const editable = canManage && (canManageGlobal || (rule.kind !== 'specified' && rule.scope === ownDepartment));
           const mode = direction(rule.mask);
           const DirectionIcon = mode.icon;
-          return <tr key={rule.kind}>
+          return <tr key={ruleKey(rule)}>
             <td className="rule-priority">{priority[rule.kind]}</td>
             <th scope="row">{ruleNames[rule.kind]}</th>
             <td>{ruleScope(rule, departments)}</td>
             <td><span className={'pill rule-direction ' + mode.tone}>{DirectionIcon && <DirectionIcon size={13} />}{mode.label}</span>
               {mode.detail && <small className="rule-secondary">{mode.detail}</small>}</td>
-            <td><div className="rule-enabled">{canManage && <button className="policy-switch" role="switch" aria-checked={rule.enabled}
+            <td><div className="rule-enabled">{editable && <button className="policy-switch" role="switch" aria-checked={rule.enabled}
               aria-label={ruleNames[rule.kind] + '启用'} disabled={pending} onClick={() => void toggle(rule)} />}
               <small>{rule.enabled ? '已启用' : '已停用'}</small></div></td>
             {auditReader && <td>{latest ? <><span>{latest.actor}</span><time className="rule-secondary" dateTime={latest.createdAt}>{displayTime(latest.createdAt)}</time></>
               : <small>{audit?.error ? '读取失败' : audit?.data ? '暂无记录' : '读取中…'}</small>}</td>}
             {(canManage || auditReader) && <td><div className="detail-actions rule-actions">
-              {canManage && <button className="text-button" disabled={pending} onClick={() => { setEditing(rule); setModal('rule'); }}>编辑</button>}
-              {canManage && <details className="rule-more">
+              {editable && <button className="text-button" disabled={pending} onClick={() => { setCreating(false); setEditing(rule); setModal('rule'); }}>编辑</button>}
+              {editable && <details className="rule-more">
                 <summary className="text-button" aria-label={'更多操作 ' + ruleNames[rule.kind]}><MoreHorizontal size={15} />更多</summary>
                 <div className="rule-more-actions">
-                  {auditReader && <button className="text-button" onClick={() => setHistory(rule.kind)}>记录</button>}
+                  {auditReader && <button className="text-button" onClick={() => setHistory(rule)}>记录</button>}
                   <button className="text-button directory-delete" disabled={pending}
                     onClick={() => { setEditing(rule); setModal('delete'); }}>删除</button>
                 </div>
               </details>}
-              {!canManage && auditReader && <button className="text-button" onClick={() => setHistory(rule.kind)}>记录</button>}
+              {!editable && auditReader && <button className="text-button" onClick={() => setHistory(rule)}>记录</button>}
             </div></td>}
           </tr>;
         })}</tbody>
@@ -160,20 +168,20 @@ function RuleConfiguration({ client, rules, canManage, departments, auditReader,
       {audit?.error && <div className="pane-inset"><Notice>{audit.error} <button className="text-button"
         onClick={() => setAuditRevision(value => value + 1)}>重试</button></Notice></div>}
     </section>
-    {history && <RuleHistory client={client} kind={history} close={() => setHistory(undefined)} />}
-    {modal === 'rule' && editing && <RuleEditor initial={editing} missing={missing} departments={departments} close={() => setModal(undefined)} save={async rule => {
-      await updateRule(rule); setModal(undefined);
+    {history && <RuleHistory client={client} selection={history} departments={departments} close={() => setHistory(undefined)} />}
+    {modal === 'rule' && editing && <RuleEditor initial={editing} creating={creating} kinds={availableKinds} canManageGlobal={canManageGlobal} departments={departments} close={() => setModal(undefined)} save={async rule => {
+      await updateRule(rule, creating); setModal(undefined);
     }} />}
     {modal === 'delete' && editing && <PolicyDialog title={'删除' + ruleNames[editing.kind]} close={() => setModal(undefined)}
       save={async () => {
-        await client.json('/directory/rules/' + editing.kind, { method: 'DELETE' });
+        await client.json('/directory/rules/' + editing.kind + '?' + ruleQuery(editing), { method: 'DELETE' });
         setModal(undefined); reload('通信规则已删除。');
       }} />}
   </>;
 }
 
-function RuleEditor({ initial, missing, departments, close, save }: {
-  initial: Rule; missing: RuleKind[]; departments: CommunicationDepartment[]; close: () => void; save: (rule: Rule) => Promise<void>;
+function RuleEditor({ initial, creating, kinds, canManageGlobal, departments, close, save }: {
+  initial: Rule; creating: boolean; kinds: RuleKind[]; canManageGlobal: boolean; departments: CommunicationDepartment[]; close: () => void; save: (rule: Rule) => Promise<void>;
 }) {
   const [rule, setRule] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -187,18 +195,22 @@ function RuleEditor({ initial, missing, departments, close, save }: {
     setBusy(true); setError('');
     try { await save(rule); } catch (cause) { setError(errorText(cause)); } finally { setBusy(false); }
   }
-  return <Modal variant="side" title={missing.includes(initial.kind) ? '添加通信规则' : '编辑通信规则'} close={() => { if (!busy) close(); }}>
+  return <Modal variant="side" title={creating ? '添加通信规则' : '编辑通信规则'} close={() => { if (!busy) close(); }}>
     <form className="modal-form rule-editor" onSubmit={submit}>
-      {missing.includes(initial.kind) ? <label className="field">规则类型<select value={rule.kind}
-        onChange={event => setRule(defaultRule(event.target.value as RuleKind))}>
-        {missing.map(kind => <option key={kind} value={kind}>{ruleNames[kind]}</option>)}
+      {creating ? <label className="field">规则类型<select value={rule.kind}
+        onChange={event => setRule({ ...defaultRule(event.target.value as RuleKind), scope: canManageGlobal ? '' : initial.scope })}>
+        {kinds.map(kind => <option key={kind} value={kind}>{ruleNames[kind]}</option>)}
       </select></label> : <h3>{ruleNames[rule.kind]}</h3>}
+      {rule.kind !== 'specified' && creating && canManageGlobal && <label className="field">规则范围<select value={rule.scope}
+        onChange={event => setRule({ ...rule, scope: event.target.value })}>
+        <option value="">全企业</option>{departments.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select></label>}
       {rule.kind === 'specified' && <>
-        <label className="field">来源部门<select value={from} required onChange={event => setRule({ ...rule, from: event.target.value })}>
+        <label className="field">来源部门<select value={from} required disabled={!creating} onChange={event => setRule({ ...rule, from: event.target.value })}>
           <option value="">请选择来源部门</option>
           {departments.map(item => <option key={item.id} value={item.id} disabled={item.id === to}>{item.name}</option>)}
         </select></label>
-        <label className="field">目标部门<select value={to} required onChange={event => setRule({ ...rule, to: event.target.value })}>
+        <label className="field">目标部门<select value={to} required disabled={!creating} onChange={event => setRule({ ...rule, to: event.target.value })}>
           <option value="">请选择目标部门</option>
           {departments.map(item => <option key={item.id} value={item.id} disabled={item.id === from}>{item.name}</option>)}
         </select></label>
@@ -215,7 +227,7 @@ function RuleEditor({ initial, missing, departments, close, save }: {
         <dl className="facts">
           <div><dt>适用范围</dt><dd>{ruleScope(rule, departments)}</dd></div>
           <div><dt>执行优先级</dt><dd>第 {priority[rule.kind]} 顺位 · 单聊</dd></div>
-          {!missing.includes(initial.kind) && <div><dt>当前设置</dt><dd>{ruleScope(initial, departments)} · {ruleDescription(initial)}</dd></div>}
+          {!creating && <div><dt>当前设置</dt><dd>{ruleScope(initial, departments)} · {ruleDescription(initial)}</dd></div>}
           <div><dt>保存后</dt><dd>{ruleDescription(rule)}</dd></div>
         </dl>
       </section>
@@ -226,23 +238,23 @@ function RuleEditor({ initial, missing, departments, close, save }: {
   </Modal>;
 }
 
-function RuleHistory({ client, kind, close }: { client: Client; kind: RuleKind | 'all'; close: () => void }) {
+function RuleHistory({ client, selection, departments, close }: { client: Client; selection: Rule | 'all'; departments: CommunicationDepartment[]; close: () => void }) {
   const [cursors, setCursors] = useState([0]);
   const [retry, setRetry] = useState(0);
-  const params = new URLSearchParams();
-  if (kind !== 'all') params.set('kind', kind);
+  const params = selection === 'all' ? new URLSearchParams() : ruleQuery(selection);
+  if (selection !== 'all') params.set('kind', selection.kind);
   if (cursors.at(-1)) params.set('before', String(cursors.at(-1)));
   const audit = useRuleAudit(client, params.toString(), true, retry);
   const page = audit?.data;
-  return <Modal variant="side" title={kind === 'all' ? '通信规则操作记录' : ruleNames[kind] + '操作记录'} close={close}>
+  return <Modal variant="side" title={selection === 'all' ? '通信规则操作记录' : ruleNames[selection.kind] + '操作记录'} close={close}>
     <div className="pane-inset rule-history">
-      <p className="muted">当前部门的审计记录</p>
       {!audit && <Empty loading>正在读取操作记录…</Empty>}
       {audit?.error && <Notice>{audit.error} <button className="text-button" onClick={() => setRetry(value => value + 1)}>重试</button></Notice>}
       {page?.items.length === 0 && <Empty>暂无规则操作记录</Empty>}
       {!!page?.items.length && <ol>{page.items.map(event => <li key={event.id}>
         <strong>{event.action === 'communication_rule_save' ? '保存规则' : '删除规则'}</strong>
-        <span>{ruleNames[event.kind]}</span>
+        <span>{ruleNames[event.kind]}{(event.before || event.after) && ' · ' + ruleScope((event.after ?? event.before)!, departments)}</span>
+        {(event.before || event.after) && <small>{event.before ? ruleDescription(event.before) : '未配置'} → {event.after ? ruleDescription(event.after) : '已删除'}</small>}
         <small>{event.actor} · <time dateTime={event.createdAt}>{displayTime(event.createdAt)}</time></small>
       </li>)}</ol>}
       {page && (page.nextBefore > 0 || cursors.length > 1) && <PageControls page={cursors.length} canNext={page.nextBefore > 0}

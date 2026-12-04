@@ -5,7 +5,7 @@ WHERE name = sqlc.arg(actor) AND department = sqlc.arg(department);
 -- name: PersonalProfile :one
 SELECT p.code, p.name, d.name AS department, p.job, p.extension,
        COALESCE(w.username, '')::text AS login, p.communication_admin, p.performance_rule_admin,
-       p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader
+       p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.business_permissions
 FROM pilot_directory_person p
 JOIN workbench_department d ON d.id = p.department
 LEFT JOIN workbench_password w ON w.account_code = p.code
@@ -13,7 +13,7 @@ WHERE p.code = sqlc.arg(code) AND p.account_enabled;
 
 -- name: ListManagedAccounts :many
 SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
-       p.performance_rule_admin, p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.chat_cross_department,
+       p.performance_rule_admin, p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.chat_cross_department, p.business_permissions,
        COALESCE(w.username, r.source_login, '') AS login,
        COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials,
        (w.account_code IS NOT NULL)::boolean AS has_credentials
@@ -35,7 +35,7 @@ WHERE ((p.department = sqlc.arg(department) AND (NOT COALESCE(r.managed_account,
         WHEN 'caseAssignee' THEN p.case_assignee
         WHEN 'system' THEN p.system_admin
         WHEN 'audit' THEN p.audit_reader
-        ELSE false
+        ELSE sqlc.arg(role)::text = ANY(p.business_permissions)
     END
 ORDER BY COALESCE(sqlc.arg(allow_rtx)::boolean AND r.managed_account, false) DESC, p.code
 LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(start_at);
@@ -46,7 +46,14 @@ SELECT count(*) FILTER (WHERE p.communication_admin) AS communication,
        count(*) FILTER (WHERE p.performance_settlement_admin) AS settlement,
        count(*) FILTER (WHERE p.case_assignee) AS case_assignee,
        count(*) FILTER (WHERE p.system_admin) AS system_admin,
-       count(*) FILTER (WHERE p.audit_reader) AS audit_reader
+       count(*) FILTER (WHERE p.audit_reader) AS audit_reader,
+       count(*) FILTER (WHERE 'caseImport' = ANY(p.business_permissions)) AS case_import,
+       count(*) FILTER (WHERE 'caseAssign' = ANY(p.business_permissions)) AS case_assign,
+       count(*) FILTER (WHERE 'caseReassign' = ANY(p.business_permissions)) AS case_reassign,
+       count(*) FILTER (WHERE 'cpmsImport' = ANY(p.business_permissions)) AS cpms_import,
+       count(*) FILTER (WHERE 'cpmsWithdraw' = ANY(p.business_permissions)) AS cpms_withdraw,
+       count(*) FILTER (WHERE 'performanceDetail' = ANY(p.business_permissions)) AS performance_detail,
+       count(*) FILTER (WHERE 'performanceExport' = ANY(p.business_permissions)) AS performance_export
 FROM pilot_directory_person p
 LEFT JOIN workbench_registration r ON r.provisioned_code = p.code
 LEFT JOIN workbench_password w ON w.account_code = p.code
@@ -55,7 +62,7 @@ WHERE ((p.department = sqlc.arg(department) AND (NOT COALESCE(r.managed_account,
 
 -- name: LockManagedAccount :one
 SELECT p.code, p.name, p.department, p.job, p.account_enabled, p.account_revision, p.communication_admin,
-       p.performance_rule_admin, p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.chat_cross_department,
+       p.performance_rule_admin, p.performance_settlement_admin, p.case_assignee, p.system_admin, p.audit_reader, p.chat_cross_department, p.business_permissions,
        COALESCE(w.username, r.source_login, '') AS login,
        COALESCE(r.managed_account AND w.account_code IS NULL, false)::boolean AS needs_credentials,
        (w.account_code IS NOT NULL)::boolean AS has_credentials
@@ -71,7 +78,7 @@ FOR UPDATE OF p;
 UPDATE pilot_directory_person SET
     account_enabled = sqlc.arg(enabled), communication_admin = sqlc.arg(communication),
     performance_rule_admin = sqlc.arg(performance_rules), performance_settlement_admin = sqlc.arg(settlement),
-    case_assignee = sqlc.arg(case_assignee), account_revision = account_revision + 1,
+    case_assignee = sqlc.arg(case_assignee), business_permissions = sqlc.arg(business_permissions)::text[], account_revision = account_revision + 1,
     last_seen = CASE WHEN sqlc.arg(enabled) THEN last_seen END
 WHERE department = sqlc.arg(department) AND code = sqlc.arg(code);
 

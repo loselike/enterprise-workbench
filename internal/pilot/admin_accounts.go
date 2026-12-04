@@ -89,6 +89,7 @@ func accountView(row store.ListManagedAccountsRow, actor store.AccountAccessRow)
 	if row.CaseAssignee {
 		roles = append(roles, "caseAssignee")
 	}
+	roles = append(roles, row.BusinessPermissions...)
 	facts := accountTargetPolicy(actor, row.Code, row.SystemAdmin)
 	return managedAccount{
 		Code: row.Code, Name: row.Name, Department: row.Department, Login: row.Login, NeedsCredentials: row.NeedsCredentials,
@@ -189,16 +190,36 @@ func (s service) managedAccountPermissions(row store.ListManagedAccountsRow) []a
 	if superAdmin {
 		performanceScope, ruleSource, settlementSource = "所有可选部门", "最高管理员授权", "最高管理员授权"
 	}
-	return []accountPermission{
+	communicationScope := department
+	if row.SystemAdmin {
+		communicationScope = "企业单聊规则及指定部门"
+	}
+	permissions := []accountPermission{
 		{"accounts", "账号管理", "系统管理员角色", accountScope, status(row.SystemAdmin, facts.Allows(authorization.ManageAccounts))},
 		{"audit", "审计日志", "审计查看员角色", department, status(row.AuditReader, facts.Allows(authorization.ReadAudit))},
-		{"communication", "通信规则", "系统管理员或通信管理员角色", "企业单聊规则", status(row.SystemAdmin || row.CommunicationAdmin, facts.Allows(authorization.ManageCommunication))},
+		{"communication", "通信规则", "系统管理员或通信管理员角色", communicationScope, status(row.SystemAdmin || row.CommunicationAdmin, facts.Allows(authorization.ManageCommunication))},
 		{"performanceRules", "业绩规则", ruleSource, performanceScope, status(row.PerformanceRuleAdmin || superAdmin, facts.Allows(authorization.ManagePerformanceRules))},
 		{"settlement", "业绩导入与结算", settlementSource, performanceScope, status(row.PerformanceSettlementAdmin || superAdmin, facts.Allows(authorization.ManageSettlements))},
 		{"caseAssignee", "分案候选", "案件经办人角色", department, status(row.CaseAssignee, facts.Formal && canSignIn)},
 		{"crossChat", "跨部门拉群", "单独授权", "同时需要建群权限或该群邀请权限", status(row.ChatCrossDepartment, false)},
 		{"postAnnouncements", "发布公司公告", "系统管理员角色与指定发布账号", "全体员工", status(row.SystemAdmin && (!facts.Formal || facts.AnnouncementPublisher), facts.Allows(authorization.PublishAnnouncement))},
 	}
+	for _, role := range adminRoles {
+		switch role.ID {
+		case caseImportPermission, caseAssignPermission, caseReassignPermission:
+			granted := row.SystemAdmin || slices.Contains(row.BusinessPermissions, role.ID)
+			allowed := granted && (role.ID != caseReassignPermission || row.SystemAdmin || slices.Contains(row.BusinessPermissions, caseAssignPermission))
+			permissions = append(permissions, accountPermission{role.ID, role.Name, "案件业务授权", department, status(granted, allowed)})
+		case cpmsImportPermission, cpmsWithdrawPermission, performanceDetailPermission, performanceExportPermission:
+			granted := superAdmin || slices.Contains(row.BusinessPermissions, role.ID)
+			scope := department
+			if superAdmin {
+				scope = performanceScope
+			}
+			permissions = append(permissions, accountPermission{role.ID, role.Name, "业绩业务授权", scope, status(granted, granted)})
+		}
+	}
+	return permissions
 }
 
 var (
@@ -322,9 +343,17 @@ func (s service) updateAdminAccount(w http.ResponseWriter, req *http.Request, us
 		if err != nil {
 			return err
 		}
+		extra := make([]string, 0, len(roles))
+		for _, id := range after.Roles {
+			switch id {
+			case "communication", "performanceRules", "settlement", "caseAssignee":
+			default:
+				extra = append(extra, id)
+			}
+		}
 		if err := q.UpdateManagedAccount(ctx, store.UpdateManagedAccountParams{
 			Department: target.Department, Code: code, Enabled: after.Enabled,
-			Communication: roles["communication"], PerformanceRules: roles["performanceRules"], Settlement: roles["settlement"], CaseAssignee: roles["caseAssignee"],
+			Communication: roles["communication"], PerformanceRules: roles["performanceRules"], Settlement: roles["settlement"], CaseAssignee: roles["caseAssignee"], BusinessPermissions: extra,
 		}); err != nil {
 			return err
 		}

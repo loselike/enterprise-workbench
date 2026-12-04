@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -101,4 +102,29 @@ func performancePermission(ctx context.Context, q *performance.Queries, user cas
 		RuleAdmin: row.PerformanceRuleAdmin, SettlementAdmin: row.PerformanceSettlementAdmin,
 	}
 	return facts.Allows(action), nil
+}
+
+func performanceBusinessAccess(ctx context.Context, db policyReader, user cases.Identity, lock bool, permissions ...string) (bool, error) {
+	access, err := loadBusinessAccess(ctx, db, lock)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil || !access.enabled {
+		return false, err
+	}
+	superAdmin, _ := ctx.Value(performanceAdminKey{}).(bool)
+	return (superAdmin && access.systemAdmin) || (access.department == user.Department && slices.ContainsFunc(
+		permissions, func(permission string) bool { return slices.Contains(access.grants, permission) })), nil
+}
+
+func reportEmployee(ctx context.Context, db policyReader, user cases.Identity, requested string) (string, bool, error) {
+	allowed, err := performanceBusinessAccess(ctx, db, user, false, performanceDetailPermission)
+	if err != nil || allowed {
+		return requested, allowed, err
+	}
+	code := accountAccess(ctx).Code
+	if requested != "" && requested != code {
+		return "", false, settlementError{http.StatusForbidden, "当前账号仅可查看本人的业绩明细"}
+	}
+	return code, false, nil
 }

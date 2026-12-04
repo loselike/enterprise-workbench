@@ -44,7 +44,7 @@ type fileEntry struct {
 
 const fileCenterFields = `f.id::text, f.name, f.kind, f.space, COALESCE(f.parent_id::text,''), COALESCE(f.object_size,octet_length(f.contents),0),
     f.uploaded_by, COALESCE(f.modified_by,f.uploaded_by), f.created_at, f.modified_at, f.deleted_at IS NOT NULL,
-    EXISTS (SELECT 1 FROM pilot_file_favorite v WHERE v.file_id=f.id AND v.member=$2), access.allow_download, f.uploaded_by=$2, access.level, access.policy_id IS NOT NULL`
+    EXISTS (SELECT 1 FROM pilot_file_favorite v WHERE v.file_id=f.id AND v.member=$2), access.allow_download, pilot_file_owner_name(f.owner_code,f.uploaded_by)=$2, access.level, access.policy_id IS NOT NULL`
 const fileCenterJoin = ` CROSS JOIN LATERAL pilot_file_access(f.id,$1,$2) access `
 const fileCenterVisible = `f.department=$1 AND access.level<>'deny'`
 const storageLock = 18151001
@@ -145,11 +145,11 @@ func (s service) fileCenterList(w http.ResponseWriter, req *http.Request, user c
 	case "favorites":
 		conditions = "f.deleted_at IS NULL AND EXISTS (SELECT 1 FROM pilot_file_favorite fav WHERE fav.file_id=f.id AND fav.member=$2)"
 	case "shared":
-		conditions = "f.deleted_at IS NULL AND f.uploaded_by=$2 AND (EXISTS (SELECT 1 FROM pilot_file_share sh WHERE sh.file_id=f.id) OR EXISTS (SELECT 1 FROM pilot_file_grant g WHERE g.file_id=f.id AND g.level<>'deny'))"
+		conditions = "f.deleted_at IS NULL AND pilot_file_owner_name(f.owner_code,f.uploaded_by)=$2 AND (EXISTS (SELECT 1 FROM pilot_file_share sh WHERE sh.file_id=f.id) OR EXISTS (SELECT 1 FROM pilot_file_grant g WHERE g.file_id=f.id AND g.level<>'deny'))"
 	case "received":
-		conditions = "f.deleted_at IS NULL AND f.uploaded_by<>$2 AND (EXISTS (SELECT 1 FROM pilot_file_share sh WHERE sh.file_id=f.id AND sh.member=$2) OR EXISTS (SELECT 1 FROM pilot_file_grant g WHERE g.file_id=f.id AND g.level<>'deny' AND (g.subject_type='department' OR g.subject=(SELECT code FROM pilot_directory_person WHERE name=$2))))"
+		conditions = "f.deleted_at IS NULL AND pilot_file_owner_name(f.owner_code,f.uploaded_by)<>$2 AND (EXISTS (SELECT 1 FROM pilot_file_share sh WHERE sh.file_id=f.id AND sh.member=$2) OR EXISTS (SELECT 1 FROM pilot_file_grant g WHERE g.file_id=f.id AND g.level<>'deny' AND (g.subject_type='department' OR g.subject=(SELECT code FROM pilot_directory_person WHERE name=$2))))"
 	case "trash":
-		conditions = "f.deleted_at IS NOT NULL AND f.trash_root=f.id AND f.uploaded_by=$2"
+		conditions = "f.deleted_at IS NOT NULL AND f.trash_root=f.id AND pilot_file_owner_name(f.owner_code,f.uploaded_by)=$2"
 	default:
 		failure(w, http.StatusBadRequest, "请选择文件视图")
 		return
@@ -182,6 +182,7 @@ type fileAudit struct {
 	Actor     string    `json:"actor"`
 	Action    string    `json:"action"`
 	CreatedAt time.Time `json:"createdAt"`
+	Ownership string    `json:"ownership,omitempty"`
 }
 
 func saveVisit(ctx context.Context, tx pgx.Tx, id, actor string) error {
@@ -201,7 +202,7 @@ func (s service) fileCenterDetail(w http.ResponseWriter, req *http.Request, user
 	var location []string
 	var permissions fileAccess
 	var entry fileEntry
-	var indexState string
+	var indexState, owner string
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared($1)", storageLock); err != nil {
 			return err
@@ -217,6 +218,9 @@ func (s service) fileCenterDetail(w http.ResponseWriter, req *http.Request, user
 				return err
 			}
 			return errFileScope
+		}
+		if err := tx.QueryRow(ctx, "SELECT pilot_file_owner_name(owner_code,uploaded_by) FROM pilot_file WHERE id=$1::uuid", entry.ID).Scan(&owner); err != nil {
+			return err
 		}
 		if entry.Space == "department" || entry.CanManage {
 			rows, err := tx.Query(ctx, `WITH RECURSIVE chain(id,parent_id,name,depth) AS (
@@ -266,7 +270,8 @@ func (s service) fileCenterDetail(w http.ResponseWriter, req *http.Request, user
 		if err != nil {
 			return err
 		}
-		rows, err = tx.Query(ctx, `SELECT CASE WHEN $3 THEN COALESCE(host(source_ip),'') ELSE '' END, result, actor, action, created_at FROM pilot_audit
+		rows, err = tx.Query(ctx, `SELECT CASE WHEN $3 THEN COALESCE(host(source_ip),'') ELSE '' END, result, actor, action, created_at,
+		  COALESCE((file_owner_change->>'before') || ' → ' || (file_owner_change->>'after'),'') FROM pilot_audit
 		  WHERE department=$1 AND target=$2 ORDER BY created_at DESC LIMIT 60`, user.Department, entry.ID, entry.CanManage)
 		if err != nil {
 			return err
@@ -279,7 +284,7 @@ func (s service) fileCenterDetail(w http.ResponseWriter, req *http.Request, user
 		return
 	}
 	reply(w, http.StatusOK, map[string]any{"file": entry, "members": members, "activity": activity,
-		"location": location, "permissions": permissions, "indexState": indexState})
+		"location": location, "permissions": permissions, "indexState": indexState, "owner": owner})
 }
 
 func destination(ctx context.Context, tx pgx.Tx, user cases.Identity, space, parent string) error {
@@ -574,7 +579,7 @@ func (s service) applyFileAction(ctx context.Context, tx pgx.Tx, user cases.Iden
 	case "trash":
 		var foreign bool
 		if err := tx.QueryRow(ctx, descendants+`SELECT EXISTS (SELECT 1 FROM pilot_file f JOIN tree t ON f.id=t.id
-		    WHERE f.uploaded_by<>$2)`, entry.ID, user.Name).Scan(&foreign); err != nil {
+		    WHERE pilot_file_owner_name(f.owner_code,f.uploaded_by)<>$2)`, entry.ID, user.Name).Scan(&foreign); err != nil {
 			return err
 		}
 		if foreign {
@@ -605,7 +610,7 @@ func (s service) applyFileAction(ctx context.Context, tx pgx.Tx, user cases.Iden
 		}
 		var inside, foreign bool
 		if err := tx.QueryRow(ctx, descendants+`SELECT EXISTS (SELECT 1 FROM tree WHERE id::text=$2),
-		    EXISTS (SELECT 1 FROM tree t JOIN pilot_file f ON f.id=t.id WHERE f.uploaded_by<>$3)`,
+		    EXISTS (SELECT 1 FROM tree t JOIN pilot_file f ON f.id=t.id WHERE pilot_file_owner_name(f.owner_code,f.uploaded_by)<>$3)`,
 			entry.ID, parent, user.Name).Scan(&inside, &foreign); err != nil {
 			return err
 		}
