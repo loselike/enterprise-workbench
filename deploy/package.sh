@@ -55,5 +55,6 @@ cp migrations/0026_upload_receipts_and_chat_quota.sql "$stage/init/28-upload-rec
 cp migrations/0027_file_policy_revisions_and_index_leases.sql "$stage/init/29-file-policy-revisions-and-index-leases.sql"
 cp migrations/0030_notification_preferences.sql "$stage/init/30-notification-preferences-schema.sql"
 cp migrations/0031_chat_pins.sql "$stage/init/31-chat-pins-schema.sql"
+cp migrations/0032_default_direct_communication.sql "$stage/init/32-default-direct-communication.sql"
 chmod -R a+rX "$stage/init"
 COPYFILE_DISABLE=1 tar -czf "$output" -C "$stage" .

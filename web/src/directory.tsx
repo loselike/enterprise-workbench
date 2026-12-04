@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { ArrowLeftRight, Ban, Building2, ChevronDown, ChevronRight, Folder, MessageSquare, MoreHorizontal, MoreVertical,
   Plus, Search, UserRound } from 'lucide-react';
 import { type Client, errorText } from './api';
+import { CommunicationPair } from './communication-pair';
 import { departmentName, put, useDirectory, type DirectoryState, type Employee } from './directory-data';
 import { Matrix, PolicyDialog, Presets, maskLabel } from './communication-permissions';
 import { Empty, Modal, Notice, SearchInput, useWideDetail } from './ui';
@@ -32,8 +33,9 @@ export default function Directory({ client, data, error, reload: refresh, permis
   const orgOptions = useRef<HTMLDetailsElement>(null);
   const [saved, setSaved] = useState('');
   const [batch, setBatch] = useState(false);
+  const [pairOpen, setPairOpen] = useState(false);
   const [contactActions, setContactActions] = useState<string>();
-  const canEdit = permissions && data?.canManage;
+  const canEdit = permissions && data?.canManage && !data.canManagePairs;
   const detailTitle = permissions ? '人员权限详情' : '联系人资料';
 
   const people = data?.people ?? [];
@@ -45,7 +47,7 @@ export default function Directory({ client, data, error, reload: refresh, permis
       .some(value => value.toLowerCase().replaceAll(' ', '').includes(term))));
   const selected = visible.find(person => person.code === picked) ?? (wideDetails
     ? visible.find(person => person.code !== data?.self) ?? visible[0] : undefined);
-  const editable = visible.filter(person => person.code !== data?.self);
+  const editable = visible.filter(person => person.code !== data?.self && !person.policyProtected);
   const allChecked = editable.length > 0 && editable.every(person => checked.includes(person.code));
   const jobs = [...new Set(people.filter(person => (!department || person.department === department) && person.job).map(person => person.job))];
   const actionContact = people.find(person => person.code === contactActions);
@@ -77,7 +79,7 @@ export default function Directory({ client, data, error, reload: refresh, permis
   if (!data) return error ? <Notice>{error}</Notice> : <Empty loading>正在读取企业通讯录…</Empty>;
 
   const contactDetails = selected && permissions ? <PersonDetail key={selected.code + ':' + selected.mask + ':' + selected.policySource}
-    client={client} employee={selected} editable={Boolean(canEdit && selected.code !== data.self)} manageChatAccess={Boolean(canEdit)} reload={reload} />
+    client={client} employee={selected} editable={Boolean(canEdit && selected.code !== data.self && !selected.policyProtected)} manageChatAccess={data.canManageChatAccess} reload={reload} />
     : selected ? <ContactProfile employee={selected} onChat={onChat} /> : <Empty>暂无可查看的人员</Empty>;
 
   return <>
@@ -141,6 +143,8 @@ export default function Directory({ client, data, error, reload: refresh, permis
       <div className="directory-columns">
         <section className="surface directory-staff" aria-labelledby="staff-title">
           <header className="section-header"><h2 id="staff-title">人员列表</h2><span className="muted">（{visible.length}）</span>
+            {permissions && data.canManagePairs && <button type="button" className="button primary push-end"
+              onClick={() => setPairOpen(true)}><ArrowLeftRight size={16} aria-hidden="true" />管理两人单聊</button>}
             {!permissions && onManageContacts && <button type="button" className="button primary push-end" onClick={onManageContacts}>
               <Plus size={16} aria-hidden="true" />开通人员
             </button>}
@@ -172,7 +176,7 @@ export default function Directory({ client, data, error, reload: refresh, permis
               {permissions ? <th scope="col">通信权限</th> : <th scope="col" className="directory-action-col">操作</th>}
             </tr></thead>
             <tbody>{visible.map(person => <tr key={person.code} className={selected?.code === person.code ? 'selected-row' : undefined}>
-              {canEdit && <td><input type="checkbox" aria-label={'选择 ' + person.name} disabled={person.code === data.self}
+              {canEdit && <td><input type="checkbox" aria-label={'选择 ' + person.name} disabled={person.code === data.self || person.policyProtected}
                 checked={checked.includes(person.code)} onChange={() => setChecked(list => list.includes(person.code)
                   ? list.filter(code => code !== person.code) : [...list, person.code])} /></td>}
               <td><button className="text-button directory-name" aria-label={person.name} aria-current={selected?.code === person.code ? 'true' : undefined}
@@ -184,7 +188,8 @@ export default function Directory({ client, data, error, reload: refresh, permis
               <td className="directory-code">{person.code}</td><td className="directory-job-col"><span className="directory-job" title={person.job}>{person.job || '—'}</span></td>
               <td className="directory-extension directory-extension-col">{person.extension ? '分机 ' + person.extension : '—'}</td>
               <td className="directory-status-col"><span className={'presence-dot' + (person.online ? ' online' : '')} />{person.online ? '在线' : '离线'}</td>
-              {permissions ? <td><span className={'pill ' + (person.mask ? 'blue' : 'amber')}>{person.code === data.self ? '本人' : maskLabel(person.mask)}</span></td>
+              {permissions ? <td><span className={'pill ' + (person.mask ? 'blue' : 'amber')}>{person.code === data.self ? '本人' : maskLabel(person.mask)}</span>
+                {person.code !== data.self && <small className="rule-secondary">{person.policySource}</small>}</td>
                 : <td className="directory-action-col"><div className="directory-row-actions">
                   {person.chatKey && <button type="button" className="icon-button" aria-label={'打开与' + person.name + '的会话'}
                     title={person.mask ? '打开会话' : '当前规则禁止通信'} disabled={!person.mask} onClick={() => onChat?.(person.chatKey)}>
@@ -216,6 +221,7 @@ export default function Directory({ client, data, error, reload: refresh, permis
         }}><MessageSquare size={15} aria-hidden="true" />打开会话</button>}
       </div>
     </Modal>}
+    {pairOpen && data.canManagePairs && <CommunicationPair client={client} people={people} close={() => setPairOpen(false)} reload={refresh} />}
     {batch && <PolicyDialog title="批量设置通信权限" people={checked.length} close={() => setBatch(false)}
       save={async mask => {
         await client.json('/directory/people/permissions', put({ targets: checked, mask }));

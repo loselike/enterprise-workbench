@@ -53,6 +53,8 @@ const (
 	GrantCrossDepartment        AccountAction = "account:grant_cross_department"
 	AccessDepartment            AccountAction = "department:access"
 	ManageCommunication         AccountAction = "communication:manage"
+	ManageCommunicationPairs    AccountAction = "communication:manage_pairs"
+	ManageChatAccess            AccountAction = "communication:manage_chat_access"
 	InspectChatAccess           AccountAction = "communication:inspect_access"
 	ManagePerformanceRules      AccountAction = "performance:manage_rules"
 	SelectPerformanceDepartment AccountAction = "performance:select_department"
@@ -111,14 +113,16 @@ func (g Group) Allows(action GroupAction) bool { return allowed(string(action), 
 type DirectRule string
 
 const (
-	PersonRule     DirectRule = "person"
-	SpecifiedRule  DirectRule = "specified"
-	SupervisorRule DirectRule = "supervisor"
-	DepartmentRule DirectRule = "department"
+	SystemAdminRule   DirectRule = "system_admin"
+	DefaultDirectRule DirectRule = "default"
+	PersonRule        DirectRule = "person"
+	SpecifiedRule     DirectRule = "specified"
+	SupervisorRule    DirectRule = "supervisor"
+	DepartmentRule    DirectRule = "department"
 )
 
 type DirectRules struct {
-	Person, Specified, Supervisor, SameDepartment bool
+	SystemAdmin, Person, Specified, Supervisor, SameDepartment bool
 }
 
 // Rule selects the highest priority applicable rule, including explicit

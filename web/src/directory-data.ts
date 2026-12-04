@@ -5,9 +5,9 @@ export type RuleKind = 'same' | 'lead' | 'specified';
 export type Rule = { kind: RuleKind; enabled: boolean; mask: number; from: string; to: string };
 export type ChatAccess = { preview: boolean; download: boolean; watermark: boolean; createGroup: boolean; crossDepartment?: boolean };
 export type Employee = { code: string; name: string; department: string; job: string; extension: string; online: boolean;
-  mask: number; policySource: string; chatKey: string; chatAccess?: ChatAccess };
+  mask: number; policySource: string; policyProtected: boolean; chatKey: string; chatAccess?: ChatAccess };
 export type CommunicationDepartment = { id: string; name: string };
-export type DirectoryState = { self: string; canManage: boolean; people: Employee[]; rules: Rule[]; departments: CommunicationDepartment[] | null };
+export type DirectoryState = { self: string; canManage: boolean; canManagePairs: boolean; canManageChatAccess: boolean; people: Employee[]; rules: Rule[]; departments: CommunicationDepartment[] | null };
 
 export const departments = [{ id: 'team-a', name: 'A 部门' }, { id: 'team-b', name: 'B 部门' }] as const;
 export const departmentName = (value: string) => departments.find(item => item.id === value)?.name ?? value;

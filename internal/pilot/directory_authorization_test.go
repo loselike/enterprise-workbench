@@ -6,6 +6,7 @@ func TestDirectAuthorizationPriorityAndDirection(t *testing.T) {
 	alice := directoryPerson{Code: "alice", Department: "A", Supervisor: true}
 	bob := directoryPerson{Code: "bob", Department: "A"}
 	carol := directoryPerson{Code: "carol", Department: "B"}
+	admin := directoryPerson{Code: "admin", Department: "B", systemAdmin: true}
 	same := communicationRule{Kind: "same", Enabled: true, Mask: 15}
 	lead := communicationRule{Kind: "lead", Enabled: true, Mask: 11}
 	specified := communicationRule{Kind: "specified", Enabled: true, Mask: 1}
@@ -25,7 +26,10 @@ func TestDirectAuthorizationPriorityAndDirection(t *testing.T) {
 		{"same department fallback", bob, alice, policySet{rules: []communicationRule{same}}, 15, "部门双向通信"},
 		{"explicit cross department rule", alice, carol, policySet{rules: []communicationRule{same, lead, specified}}, 1, "指定部门通信"},
 		{"reverse cross department rule", carol, alice, policySet{rules: []communicationRule{specified}}, 4, "指定部门通信"},
-		{"cross department denied without a matching rule", alice, carol, policySet{rules: []communicationRule{same, lead}}, 0, "默认禁止"},
+		{"cross department defaults to both directions", alice, carol, policySet{rules: []communicationRule{same, lead}}, 15, "默认双向"},
+		{"administrator overrides cross department denial", admin, alice, policySet{rules: []communicationRule{{Kind: "specified", Enabled: true, From: "A", To: "B"}}}, 15, "系统管理员"},
+		{"employee can always initiate with administrator", alice, admin, policySet{overrides: []personPolicy{{First: "admin", Second: "alice"}}}, 15, "系统管理员"},
+		{"self excluded from direct communication", admin, admin, policySet{}, 0, "本人"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mask, source := tc.policies.effective(tc.from, tc.to)

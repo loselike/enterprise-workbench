@@ -234,13 +234,14 @@ assert request(tasks + "/DEMO-TASK-2", token_a)["rows"][0]["assignee"] == "DEMO-
 request(tasks + "/DEMO-TASK-2", token_b, expected=404)
 assert [person["code"] for person in request("/api/cases/assignment-workspace", token_b)["people"]] == ["DEMO-AGENT-3", "DEMO-AGENT-4"]
 
-assert [row["key"] for row in request("/api/chat", token_a)] == ["department", "direct", "system"]
-assert [row["key"] for row in request("/api/chat", token_b)] == ["department", "system"]
+assert [row["key"] for row in request("/api/chat", token_a)] == ["department", "direct", "peer-E003", "system"]
+assert [row["key"] for row in request("/api/chat", token_b)] == ["department", "peer-E001", "peer-E002", "system"]
 assert request("/api/chat/direct", token_a)["rows"] is not None
 request("/api/chat/direct", token_b, expected=404)
 assert all(row["sender"] == "工作台" for row in request("/api/chat/system", token_a)["rows"])
 directory = request("/api/directory", token_a)
-assert directory["canManage"] and len(directory["people"]) >= 3
+assert directory["canManage"] and directory["canManagePairs"] and len(directory["people"]) >= 3
+assert all(person["mask"] == 15 and person["policyProtected"] for person in directory["people"] if person["code"] != "E001")
 assert not request("/api/directory", token_a2)["canManage"]
 
 rule_audit = "/api/directory/rule-activity"
@@ -751,26 +752,57 @@ if "--write" in sys.argv:
         headers = form_headers if request_key is None else {**form_headers, "Idempotency-Key": request_key}
         return request(path, token, (form + f"--{boundary}--\r\n").encode(), expected, headers)
 
-    post_chat("/api/chat/direct", token_a2, "未经授权主动发起", 403)
+    post_chat("/api/chat/direct", token_a2, "员工可主动联系管理员")
     post_chat("/api/chat/direct", token_a2, "引用不存在", 400, 99999999)
-    inbound = post_chat("/api/chat/direct", token_a2, "仅回复验收", reply_to=chat["id"])
+    inbound = post_chat("/api/chat/direct", token_a2, "回复管理员", reply_to=chat["id"])
     assert inbound["replyTo"] == chat["id"]
-    request("/api/directory/people/permissions", token_a2, {"targets": ["E001"], "mask": 15}, expected=403, method="PUT")
-    request("/api/directory/people/permissions", token_a, {"targets": ["E002", "E003"], "mask": 0}, method="PUT")
-    post_chat("/api/chat/direct", token_a2, "禁止回复验收", 403, chat["id"])
-    request("/api/directory/people/permissions", token_a, {"targets": ["E002", "E003"], "inherit": True}, method="PUT")
-    post_chat("/api/chat/peer-E003", token_a, "跨部门默认拒绝", 403)
+    pair = "/api/directory/communication-pair"
+    staff = {"from": "E002", "to": "E003"}
+    staff_query = pair + "?from=E002&to=E003"
+    admin_query = pair + "?from=E003&to=E001"
+    request(staff_query, expected=401)
+    request(staff_query, token_a2, expected=403)
+    request(pair, token_a2, {**staff, "mask": 0}, expected=403, method="PUT")
+    request(pair, token_a, {"from": "E002", "to": "E002", "mask": 0}, expected=400, method="PUT")
+    request(pair, token_a, {"from": "E002", "to": "unknown", "mask": 0}, expected=400, method="PUT")
+    request(pair, token_a, {**staff, "mask": 16}, expected=400, method="PUT")
+    request("/api/directory/people/permissions", token_a, {"targets": ["E002"], "mask": 0}, expected=403, method="PUT")
+    request(pair, token_a, {"from": "E003", "to": "E001", "mask": 0}, expected=403, method="PUT")
+    assert request(admin_query, token_a) == {"mask": 15, "policySource": "系统管理员", "overridden": False, "protected": True}
+    assert request(staff_query, token_a) == {"mask": 15, "policySource": "默认双向", "overridden": False, "protected": False}
+    cross = post_chat("/api/chat/peer-E003", token_a2, "跨部门默认双向 甲")
+    post_chat("/api/chat/peer-E002", token_b, "跨部门默认双向 乙")
+    assert not any(row["id"] == cross["id"] for row in request("/api/chat/peer-E003", token_a)["rows"])
     cross_rule = {"kind": "specified", "enabled": True, "mask": 11, "from": "team-a", "to": "team-b"}
     request("/api/directory/rules/specified", token_a2, cross_rule, 403, method="PUT")
     request("/api/directory/rules/specified", token_b, expected=403, method="DELETE")
     request("/api/directory/rules/specified", token_a, cross_rule, method="PUT")
-    cross = post_chat("/api/chat/peer-E003", token_a, "指定部门通信")
-    post_chat("/api/chat/peer-E001", token_b, "跨部门只允许回复", reply_to=cross["id"])
-    post_chat("/api/chat/peer-E001", token_b, "跨部门发起被拒绝", 403)
-    assert not any(row["id"] == cross["id"] for row in request("/api/chat/peer-E003", token_a2)["rows"])
+    assert request(staff_query, token_a)["policySource"] == "指定部门通信"
+    post_chat("/api/chat/peer-E002", token_b, "跨部门只允许回复", reply_to=cross["id"])
+    post_chat("/api/chat/peer-E002", token_b, "跨部门发起被拒绝", 403)
+    admin_message = post_chat("/api/chat/peer-E003", token_a, "管理员跨部门发起")
+    post_chat("/api/chat/peer-E001", token_b, "跨部门主动联系管理员")
+    request(pair, token_a, {**staff, "mask": 0}, method="PUT")
+    assert request(staff_query, token_a)["mask"] == 0
+    post_chat("/api/chat/peer-E002", token_b, "人员禁止回复", 403, cross["id"])
+    post_chat("/api/chat/peer-E001", token_b, "管理员回复权不受限制", reply_to=admin_message["id"])
+    request(pair, token_a, {"from": "E003", "to": "E002", "mask": 11}, method="PUT")
+    assert request(staff_query, token_a)["mask"] == 14
+    assert request(pair + "?from=E003&to=E002", token_a)["mask"] == 11
+    post_chat("/api/chat/peer-E002", token_b, "按反向人员设置主动发起")
+    post_chat("/api/chat/peer-E003", token_a2, "按反向人员设置拒绝发起", 403)
+    request(pair, token_a, {**staff, "mask": 15}, method="PUT")
+    assert request(staff_query, token_a) == {"mask": 15, "policySource": "人员设置", "overridden": True, "protected": False}
+    post_chat("/api/chat/peer-E002", token_b, "解除限制后主动发起")
+    request(pair, token_a, {**staff, "inherit": True}, method="PUT")
+    assert request(staff_query, token_a) == {"mask": 11, "policySource": "指定部门通信", "overridden": False, "protected": False}
+    post_chat("/api/chat/peer-E002", token_b, "恢复默认后重新按规则判定", 403)
     request("/api/directory/rules/specified", token_a, method="DELETE")
-    post_chat("/api/chat/peer-E003", token_a, "规则删除后拒绝", 403)
+    post_chat("/api/chat/peer-E002", token_b, "规则删除后恢复双向")
     request("/api/directory/rules/specified", token_a, {**cross_rule, "enabled": False, "mask": 3}, method="PUT")
+    for action in ("communication_pair_save", "communication_pair_reset"):
+        events = request(operations + "?module=communication&action=" + action, token_a)["items"]
+        assert any("E002" in row["target"] and "E003" in row["target"] for row in events)
     rule_events = request(rule_audit + "?kind=specified", token_a)["items"]
     assert [row["action"] for row in rule_events[:3]] == [
         "communication_rule_save", "communication_rule_delete", "communication_rule_save"]
@@ -778,7 +810,7 @@ if "--write" in sys.argv:
     assert next(row for row in request(rule_audit + "?view=latest", token_a)["items"] if row["kind"] == "specified") == rule_events[0]
     assert [row["id"] for row in request(rule_audit + "?kind=specified&before=" + str(rule_events[0]["id"]), token_a)["items"]] == [
         row["id"] for row in rule_events[1:]]
-    print("通过：发起和回复独立校验、管理权限、跨部门双向语义、权限继承及规则删除")
+    print("通过：跨部门默认双向、系统管理员优先、两人权限、恢复默认与审计")
 
     request_key = str(uuid.uuid4())
     content = "发送幂等验收 " + request_key

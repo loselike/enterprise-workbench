@@ -436,6 +436,12 @@ button.message-avatar:focus-visible { outline-offset: 2px; }
 .rule-impact .facts > div { grid-template-columns: 80px minmax(0, 1fr); }
 .rule-editor .policy-matrix :is(th,td) { padding: 8px 5px; font-size: var(--text-compact); }
 .rule-editor .detail-actions { position: sticky; bottom: 0; padding-block: 9px; background: var(--surface); }
+.pair-policy-form, .pair-policy-edit { display: grid; gap: 10px; min-width: 0; }
+.pair-policy-form p { margin: 0; }
+.pair-policy-form .policy-matrix :is(th,td) { padding: 8px 5px; font-size: var(--text-compact); }
+.pair-policy-edit { border: 0; margin: 0; padding: 0; }
+.pair-policy-edit legend { padding: 8px 0; font-weight: var(--weight-semibold); }
+.pair-policy-edit .detail-actions { flex-wrap: wrap; }
 .rule-history ol { list-style: none; padding: 0; margin-top: 10px; }
 .rule-history li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
 .rule-history li > small { flex-basis: 100%; }

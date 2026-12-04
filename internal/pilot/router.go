@@ -112,6 +112,8 @@ func newRouter(s service, access cases.DemoAccess, web fs.FS) http.Handler {
 	r.Get("/api/directory/rule-activity", auth(s.communicationRuleAudit))
 	r.Post("/api/directory/presence", auth(s.presence))
 	r.Put("/api/directory/people/permissions", auth(s.setPersonCommunication))
+	r.Get("/api/directory/communication-pair", auth(s.getCommunicationPair))
+	r.Put("/api/directory/communication-pair", auth(s.setCommunicationPair))
 	r.Put("/api/directory/rules/{kind}", auth(s.saveCommunicationRule))
 	r.Delete("/api/directory/rules/{kind}", auth(s.deleteCommunicationRule))
 	r.Get("/api/notifications", auth(s.notifications))
