@@ -39,10 +39,10 @@ function Result({ status }: { status: Status }) {
   return <span className={'pill ' + results[status].color}>{results[status].label}</span>;
 }
 
-export default function ImportCenter({ client, onImported, openBatch }: {
-  client: Client; onImported: () => void; openBatch: (id: string) => void;
+export default function ImportCenter({ history, initialJob, client, onImported, openBatch }: {
+  history?: boolean; initialJob?: string; client: Client; onImported: () => void; openBatch: (id: string) => void;
 }) {
-  const [section, setSection] = useState<typeof sections[number]['id']>('upload');
+  const [section, setSection] = useState<typeof sections[number]['id']>(history ? 'history' : 'upload');
   const [template, setTemplate] = useState(ccdsTemplates[0].id);
   const [templateResult, setTemplateResult] = useState<TemplateCheck | null>(null);
   const [selection, setSelection] = useState<FileSelection | null>(null);
@@ -132,6 +132,10 @@ export default function ImportCenter({ client, onImported, openBatch }: {
       setReported('');
     });
   }
+
+  useEffect(() => {
+    if (history && initialJob) showDetail(initialJob);
+  }, [history, initialJob]);
 
   function retry() {
     if (!detail) return;

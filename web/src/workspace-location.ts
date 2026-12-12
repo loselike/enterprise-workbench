@@ -1,8 +1,8 @@
 export type Module = 'messages' | 'files' | 'cases' | 'performance';
 export type WorkbenchView = 'messages-unread' | 'messages-info' | 'files-upload' | 'cases-import' | 'cases-unassigned' | 'cases-batches' | 'cases-assignment'
   | 'performance-commission' | 'performance-history' | 'performance-assignments' | 'performance-repayments';
-export type Destination = { module: Module | 'home'; item?: string; view?: WorkbenchView; month?: string; caseBatch?: string; chatThread?: string };
-export type AppDestination = Omit<Destination, 'module'> & { module: Destination['module'] | 'admin' };
+export type Destination = { module: Module | 'home'; item?: string; view?: WorkbenchView; month?: string; caseBatch?: string; caseQuery?: string; caseMode?: 'history' | 'tasks' | 'mine'; chatThread?: string };
+export type AppDestination = Omit<Destination, 'module'> & { module: Destination['module'] | 'admin'; adminTab?: 'accounts' | 'roles' | 'operations' | 'configuration' };
 
 const routes: Readonly<Record<string, AppDestination>> = {
   home: { module: 'home' },

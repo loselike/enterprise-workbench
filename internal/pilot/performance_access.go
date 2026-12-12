@@ -113,8 +113,12 @@ func performanceBusinessAccess(ctx context.Context, db policyReader, user cases.
 		return false, err
 	}
 	superAdmin, _ := ctx.Value(performanceAdminKey{}).(bool)
-	return (superAdmin && access.systemAdmin) || (access.department == user.Department && slices.ContainsFunc(
-		permissions, func(permission string) bool { return slices.Contains(access.grants, permission) })), nil
+	return access.allowsPerformance(user.Department, superAdmin, permissions...), nil
+}
+
+func (access businessAccess) allowsPerformance(department string, superAdmin bool, permissions ...string) bool {
+	return access.enabled && ((superAdmin && access.systemAdmin) || (access.department == department && slices.ContainsFunc(
+		permissions, func(permission string) bool { return slices.Contains(access.grants, permission) })))
 }
 
 func reportEmployee(ctx context.Context, db policyReader, user cases.Identity, requested string) (string, bool, error) {
