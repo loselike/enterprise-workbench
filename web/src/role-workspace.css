@@ -1,0 +1,73 @@
+.home-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space); min-width: 0; align-content: start; }
+.home-grid { display: grid; grid-template-columns: minmax(0,1fr) clamp(292px,25vw,370px); gap: var(--space); align-items: start; }
+.home-head { min-height: 42px; }
+.home-head select, .home-head h2 { font-size: var(--text-page); color: var(--nav); font-weight: var(--weight-bold); }
+.home-head select { background-color: transparent; border-color: transparent; padding-left: 0; }
+.home-head select:hover { border-color: var(--border); }
+.home-stats { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); padding: 12px 0; }
+.home-stats button { display: grid; justify-items: start; background: transparent; border: 0; gap: 3px; color: var(--quiet); padding: 0 var(--page-inline); text-align: left; }
+.home-stats button + button { border-left: 1px solid var(--line); }
+.home-figure { font-size: 1.44rem; color: var(--nav); font-variant-numeric: tabular-nums; line-height: 1.3; }
+.home-stats button:first-child strong, .home-stats button:hover strong { color: var(--primary); }
+.role-dashboard .tabs { padding-inline: var(--space); border-bottom: 1px solid var(--line); }
+.role-dashboard .section-header { flex-wrap: wrap; gap: 6px; }
+.home-note, .role-dashboard-status, .home-task, .home-entry { padding: var(--space); overflow-wrap: anywhere; }
+.home-note, .role-dashboard-status, .home-task small { color: var(--quiet); }
+.home-note .text-button { margin-left: .5em; }
+.home-stack.home-note .text-button { margin-left: 0; justify-self: start; }
+.home-task { display: grid; gap: 4px; border-bottom: 1px solid var(--line); }
+.home-task > button { text-align: left; justify-self: start; white-space: normal; overflow-wrap: anywhere; }
+.home-entry { display: flex; gap: 10px; align-items: center; width: 100%; justify-content: space-between; border: 0; border-bottom: 1px solid var(--line); background: var(--surface); color: var(--nav); text-align: left; }
+.home-entry span:last-child { color: var(--primary); }
+.home-entry:hover, .role-dashboard-activity button:hover { background: var(--tint); }
+.queue-tools { padding: 10px var(--space); }
+.queue-tools input { width: min(155px,100%); min-width: 0; }
+.role-dashboard td { max-width: 190px; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.role-dashboard td .toolbar { flex-wrap: nowrap; }
+.role-dashboard table :is(th,td) { padding-inline: 12px; height: 40px; }
+.role-dashboard .table-scroll { overflow-x: auto; }
+.role-dashboard .table-scroll td:last-child { position: sticky; right: 0; background: var(--surface); }
+.role-dashboard-icon, .role-dashboard-status, .role-dashboard-status-icon { display: flex; gap: 8px; align-items: center; }
+.role-dashboard-icon { justify-content: center; color: var(--primary); background: var(--tint); }
+.role-dashboard-icon.teal { color: #047754; background: #e3f7ee; }
+.role-dashboard-status-icon svg { width: 18px; }
+.role-dashboard-announcement-form { display: grid; gap: 12px; }
+.role-dashboard-announcement-copy { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.role-dashboard-activity { list-style: none; padding: 0; }
+.role-dashboard-activity li + li { border-top: 1px solid var(--line); }
+.role-dashboard-activity button {
+  border: 0; background: transparent; color: inherit; width: 100%; min-width: 0; display: flex; align-items: center;
+  text-align: left; gap: 9px; padding: 5px var(--space); min-height: var(--section-size);
+}
+.role-dashboard-activity .role-dashboard-icon { width: 32px; height: 32px; border-radius: 8px; }
+.role-dashboard-action-copy { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.role-dashboard-action-copy strong, .role-dashboard-action-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.role-dashboard-arrow { flex: 0 0 auto; color: #5e77a2; }
+.role-dashboard-activity time { color: var(--quiet); font-size: var(--text-caption); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 1180px) {
+  .role-dashboard table :is(th,td) { padding-inline: 8px; }
+  .queue-tools input { width: 135px; }
+}
+@media (max-width: 1000px) {
+  .home-grid { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 640px) {
+  .home-stats { grid-template-columns: repeat(2, minmax(0,1fr)); row-gap: 12px; }
+  .home-head .push-end { margin-left: 0; }
+  .home-stats button:nth-child(odd) { border-left: 0; }
+  .queue-tools input { flex: 1 1 120px; }
+  .role-dashboard .table-scroll td:last-child { position: static; }
+}
+@media (max-width: 640px) {
+  .home-cases table tr > :not(:first-child):not(:nth-last-child(-n+2)) { display: none; }
+  .home-cases table td:first-child { max-width: clamp(88px, 34vw, 160px); }
+  .home-cases table :is(th,td) { padding-inline: 6px; }
+  .home-cases table tr > :last-child { width: 1%; }
+  .home-cases table tr > :nth-last-child(2) { width: 18%; }
+  .home-cases table td:first-child small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--quiet); }
+  .home-cases .queue-tools input { width: calc(50% - 5px); flex: 1 1 44%; }
+}
+@media (min-width: 641px) {
+  .home-cases td:first-child small { display: none; }
+}

@@ -21,22 +21,22 @@ export function ActivityPanel({ client, navigate, admin }: { client: Client; nav
   }));
   const state = tab === 'files' ? files : messages;
 
-  return <section className="surface dashboard-panel dashboard-feed" aria-labelledby="home-activity">
+  return <section className="surface role-dashboard-panel role-dashboard-feed" aria-labelledby="home-activity">
     <header className="section-header"><h2 id="home-activity">工作动态</h2>
       {tab === 'messages' && <PanelLink label="进入会话" choose={() => navigate({ module: 'messages' })} />}
       {tab === 'files' && <PanelLink label="浏览文件" choose={() => navigate({ module: 'files' })} />}
     </header>
-    <div className="dashboard-tabs"><Tabs items={admin ? activityTabs.slice(0, 2) : activityTabs} value={tab} onChange={setTab} label="工作动态视图" /></div>
-    <div className="dashboard-panel-state" role="region" aria-label={activityTabs.find(item => item.id === tab)?.text}>
+    <div className="role-dashboard-tabs"><Tabs items={admin ? activityTabs.slice(0, 2) : activityTabs} value={tab} onChange={setTab} label="工作动态视图" /></div>
+    <div className="role-dashboard-panel-state" role="region" aria-label={activityTabs.find(item => item.id === tab)?.text}>
       {tab === 'notices' ? <Announcements client={client} />
         : state.error ? <PanelError message={state.error} retry={state.retry} />
           : !rows ? <State icon={tab === 'files' ? FileText : MessageSquare}>正在读取…</State>
             : rows.length === 0 ? <State icon={tab === 'files' ? FileText : MessagesSquare}>{tab === 'files' ? '暂无部门上传文件' : '暂无部门消息'}</State>
-              : <ul className="dashboard-activity">{rows.map(({ id, title, subtitle, icon: Icon, createdAt }) => <li key={id}>
+              : <ul className="role-dashboard-activity">{rows.map(({ id, title, subtitle, icon: Icon, createdAt }) => <li key={id}>
                 <button onClick={() => navigate({ module: tab, item: id })}>
-                  <span className={'dashboard-icon ' + (tab === 'files' ? 'teal' : 'blue')}><Icon size={15} aria-hidden="true" /></span>
-                  <span className="dashboard-action-copy"><strong title={title}>{title}</strong><small>{subtitle}</small></span>
-                  <time dateTime={createdAt}>{displayTime(createdAt)}</time><ChevronRight size={15} className="dashboard-arrow" aria-hidden="true" />
+                  <span className={'role-dashboard-icon ' + (tab === 'files' ? 'teal' : 'blue')}><Icon size={15} aria-hidden="true" /></span>
+                  <span className="role-dashboard-action-copy"><strong title={title}>{title}</strong><small>{subtitle}</small></span>
+                  <time dateTime={createdAt}>{displayTime(createdAt)}</time><ChevronRight size={15} className="role-dashboard-arrow" aria-hidden="true" />
                 </button>
               </li>)}</ul>}
     </div>
@@ -52,7 +52,7 @@ export function PanelError({ message, retry }: { message: string; retry: () => v
 }
 
 function State({ icon: Icon, children }: { icon: Icon; children: string }) {
-  return <p className="dashboard-status" role="status"><span className="dashboard-status-icon"><Icon aria-hidden="true" /></span>{children}</p>;
+  return <p className="role-dashboard-status" role="status"><span className="role-dashboard-status-icon"><Icon aria-hidden="true" /></span>{children}</p>;
 }
 
 type Announcement = {
@@ -89,13 +89,13 @@ export function Announcements({ client }: { client: Client }) {
     {state.error ? <PanelError message={state.error} retry={state.retry} />
       : !state.data ? <State icon={Megaphone}>正在读取公告…</State>
         : !state.data.items.length ? <State icon={Megaphone}>暂无公司公告</State>
-          : <ul className="dashboard-activity">{state.data.items.map(row => <li key={row.id}>
+          : <ul className="role-dashboard-activity">{state.data.items.map(row => <li key={row.id}>
             <button type="button" onClick={() => void open(row)}>
-              <span className="dashboard-icon blue"><Megaphone size={15} aria-hidden="true" /></span>
-              <span className="dashboard-action-copy"><strong title={row.title}>{row.title}</strong><small>{row.publisher}</small></span>
+              <span className="role-dashboard-icon blue"><Megaphone size={15} aria-hidden="true" /></span>
+              <span className="role-dashboard-action-copy"><strong title={row.title}>{row.title}</strong><small>{row.publisher}</small></span>
               {!row.read && <span className="pill blue">未读</span>}
               <time dateTime={row.publishedAt}>{displayTime(row.publishedAt)}</time>
-              <ChevronRight size={15} className="dashboard-arrow" aria-hidden="true" />
+              <ChevronRight size={15} className="role-dashboard-arrow" aria-hidden="true" />
             </button>
           </li>)}</ul>}
     {state.data && (page > 1 || state.data.hasNext) &&
@@ -103,7 +103,7 @@ export function Announcements({ client }: { client: Client }) {
     {selection && <Modal title={selection.title} close={() => setSelection(undefined)} closeDisabled={reading}>
       <div className="pane-inset">
         <p className="muted">{selection.publisher} · {displayTime(selection.publishedAt)}</p>
-        <p className="dashboard-announcement-copy">{selection.body}</p>
+        <p className="role-dashboard-announcement-copy">{selection.body}</p>
         {readError && <PanelError message={readError} retry={() => void open(selection)} />}
       </div>
     </Modal>}
@@ -132,7 +132,7 @@ function AnnouncementComposer({ client, close, published }: { client: Client; cl
     }
   }
   return <Modal title="发布公司公告" close={close} closeDisabled={busy}>
-    <form className="pane-inset dashboard-announcement-form" onSubmit={submit}>
+    <form className="pane-inset role-dashboard-announcement-form" onSubmit={submit}>
       <label className="field">公告标题<input name="title" required maxLength={120} disabled={busy} /></label>
       <label className="field">公告正文<textarea name="body" rows={6} required maxLength={4000} disabled={busy} /></label>
       {error && <Notice>{error}</Notice>}
