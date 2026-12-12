@@ -16,6 +16,7 @@ import './styles.css';
 export type { Module, WorkbenchView, Destination } from './workspace-location';
 
 const Home = lazy(() => import('./home'));
+const RoleWorkspace = lazy(() => import('./role-workspace'));
 const Messaging = lazy(() => import('./communication-workspace'));
 const Files = lazy(() => import('./files'));
 const Casework = lazy(() => import('./casework'));
@@ -81,10 +82,14 @@ function App() {
     return () => window.removeEventListener('workbench:open-notifications', show);
   }, [session]);
 
-  function openProfileDialog(trigger: HTMLButtonElement, next: 'password' | 'profile' | 'notification-settings') {
+  function openProfileDialog(trigger: HTMLButtonElement, next: 'password' | 'profile' | 'notification-settings' | 'roles') {
     const profile = trigger.closest('details');
     profile?.removeAttribute('open');
     profile?.querySelector('summary')?.focus({ preventScroll: true });
+    if (next === 'roles') {
+      navigate({ module: 'home', view: 'home-roles' });
+      return;
+    }
     setDialog(next);
   }
 
@@ -192,7 +197,8 @@ function App() {
   </main>;
   const mayManage = identity.systemAdmin || identity.auditReader;
   const module = destination.module === 'admin' && !mayManage ? 'home' : destination.module;
-  const title = module === 'home' ? '首页工作台' : module === 'files' ? '文件共享' : module === 'admin' ? '系统管理' : navigation.find(item => item.key === module)?.title;
+  const rolesOpen = module === 'home' && destination.view === 'home-roles';
+  const title = rolesOpen ? '岗位工作台' : module === 'home' ? '首页工作台' : module === 'files' ? '文件共享' : module === 'admin' ? '系统管理' : navigation.find(item => item.key === module)?.title;
   const department = departmentName(identity.department);
   const inbox = notifications.snapshot;
   const pendingNotifications = inbox?.pendingTotal ?? 0;
@@ -223,8 +229,8 @@ function App() {
         <div className="brand"><span className="brand-icon"><Layers3 size={21} aria-hidden="true" /></span>
           <div><strong>企业协同工作台</strong><small>Enterprise Workplace</small></div>
         </div>
-        <button className="home-navigation" aria-current={module === 'home' ? 'page' : undefined}
-          onClick={() => { if (module !== 'home') navigate({ module: 'home' }); }}>
+        <button className="home-navigation" aria-current={module === 'home' && !rolesOpen ? 'page' : undefined}
+          onClick={() => { if (module !== 'home' || rolesOpen) navigate({ module: 'home' }); }}>
           <House size={18} aria-hidden="true" />首页工作台
         </button>
         <nav aria-label="业务模块" className="main-navigation">
@@ -288,6 +294,9 @@ function App() {
               <button type="button" className="button" onClick={event => openProfileDialog(event.currentTarget, 'profile')}>
                 <UserRound size={15} aria-hidden="true" />个人中心
               </button>
+              <button type="button" className="button" onClick={event => openProfileDialog(event.currentTarget, 'roles')}>
+                <Layers3 size={15} aria-hidden="true" />岗位工作台
+              </button>
               {identity.formal && <button type="button" className="button" onClick={event => openProfileDialog(event.currentTarget, 'password')}>
                 <KeyRound size={15} aria-hidden="true" />修改密码
               </button>}
@@ -305,7 +314,9 @@ function App() {
       <main className="main" id="main-content" tabIndex={-1}>
         {module !== 'files' && <div className={module === 'home' || module === 'messages' ? 'page-heading sr-only' : 'page-heading'}><h1>{title}</h1></div>}
         <Suspense fallback={<Empty loading>正在加载模块…</Empty>} key={destination.entry}>
-          {module === 'home' && <Home client={client} department={department} month={homeMonth} onMonth={setHomeMonth} navigate={navigate} />}
+          {module === 'home' && (rolesOpen
+            ? <RoleWorkspace client={client} department={department} month={homeMonth} onMonth={setHomeMonth} navigate={navigate} />
+            : <Home client={client} name={identity.name} department={department} month={homeMonth} onMonth={setHomeMonth} navigate={navigate} />)}
           {module === 'messages' && <Messaging client={client} identity={identity.name} department={department} target={destination.item}
             initialThread={destination.chatThread} unreadOnly={destination.view === 'messages-unread'}
             initialInfo={destination.view === 'messages-info'} inbox={inbox} onNotificationChange={notifications.refresh}
