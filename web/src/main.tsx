@@ -305,7 +305,7 @@ function App() {
       <main className="main" id="main-content" tabIndex={-1}>
         {module !== 'files' && <div className={module === 'home' || module === 'messages' ? 'page-heading sr-only' : 'page-heading'}><h1>{title}</h1></div>}
         <Suspense fallback={<Empty loading>正在加载模块…</Empty>} key={destination.entry}>
-          {module === 'home' && <Home client={client} name={identity.name} department={department} month={homeMonth} onMonth={setHomeMonth} navigate={navigate} />}
+          {module === 'home' && <Home client={client} department={department} month={homeMonth} onMonth={setHomeMonth} navigate={navigate} />}
           {module === 'messages' && <Messaging client={client} identity={identity.name} department={department} target={destination.item}
             initialThread={destination.chatThread} unreadOnly={destination.view === 'messages-unread'}
             initialInfo={destination.view === 'messages-info'} inbox={inbox} onNotificationChange={notifications.refresh}
@@ -313,8 +313,8 @@ function App() {
             onOpenThread={key => { lastChat.current = { client, key }; }} auditReader={identity.auditReader} drafts={chatDrafts}
             onManageContacts={identity.systemAdmin ? () => navigate({ module: 'admin' }) : undefined} />}
           {module === 'files' && <Files client={client} department={department} target={destination.item} startUpload={destination.view === 'files-upload'} />}
-          {module === 'performance' && <Performance client={client} department={department} canSelectDepartment={identity.canSelectPerformanceDepartment ?? false} initialView={destination.view} initialMonth={destination.month} />}
-          {module === 'admin' && <Administration client={client} department={department} systemAdmin={identity.systemAdmin} auditReader={identity.auditReader} />}
+          {module === 'performance' && <Performance client={client} department={department} canSelectDepartment={identity.canSelectPerformanceDepartment ?? false} initialJob={destination.item} initialView={destination.view} initialMonth={destination.month} />}
+          {module === 'admin' && <Administration initialTab={destination.adminTab} client={client} department={department} systemAdmin={identity.systemAdmin} auditReader={identity.auditReader} />}
         </Suspense>
         {caseDestination && <div hidden={module !== 'cases'}>
           <Suspense fallback={<Empty loading>正在加载案件管理…</Empty>}>

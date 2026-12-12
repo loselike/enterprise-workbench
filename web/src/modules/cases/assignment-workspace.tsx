@@ -24,10 +24,10 @@ type Tab = typeof tabs[number]['id'];
 const modeLabels: Record<string, string> = { batch: '批量分案', roster: '名单分案', manual: '手工分案', historical: '历史记录' };
 const assignmentLimit = 50;
 
-export default function AssignmentWorkspace({ client, revision, changed, openCase }: {
-  client: Client; revision: number; changed: () => void; openCase: (id: string) => void;
+export default function AssignmentWorkspace({ initialTasks, initialBatch, initialQuery, client, revision, changed, openCase }: {
+  initialTasks?: boolean; initialBatch?: string; initialQuery?: string; client: Client; revision: number; changed: () => void; openCase: (id: string) => void;
 }) {
-  const [tab, setTab] = useState<Tab>('queue');
+  const [tab, setTab] = useState<Tab>(initialTasks ? 'tasks' : 'queue');
   const [summary, setSummary] = useState<Summary>();
   const [error, setError] = useState('');
   const [plan, setPlan] = useState<Plan>();
@@ -63,7 +63,7 @@ export default function AssignmentWorkspace({ client, revision, changed, openCas
       {notice && <Notice tone="success">{notice}</Notice>}{error && <Notice>{error}</Notice>}
     </div>}
     {tab === 'queue' && <div className="assignment-split">
-      <AssignmentQueue client={client} revision={revision} people={summary?.people ?? []} preview={rows => confirmPlan('batch', rows)} />
+      <AssignmentQueue initialBatch={initialBatch} initialQuery={initialQuery} client={client} revision={revision} people={summary?.people ?? []} preview={rows => confirmPlan('batch', rows)} />
       <aside className="detail-pane" aria-label="人员负载">
         <header className="detail-header"><h3>人员负载</h3></header>
         <div className="detail-body">
@@ -88,12 +88,13 @@ export default function AssignmentWorkspace({ client, revision, changed, openCas
   </section>;
 }
 
-function AssignmentQueue({ client, revision, people, preview }: {
+function AssignmentQueue({ initialBatch = "", initialQuery = "", client, revision, people, preview }: {
+  initialBatch?: string; initialQuery?: string;
   client: Client; revision: number; people: Person[]; preview: (rows: PlanRow[]) => void;
 }) {
-  const [search, setSearch] = useState('');
-  const [batch, setBatch] = useState('');
-  const [filters, setFilters] = useState({ q: '', batch: '' });
+  const [search, setSearch] = useState(initialQuery);
+  const [batch, setBatch] = useState(initialBatch);
+  const [filters, setFilters] = useState({ q: initialQuery, batch: initialBatch });
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
   const [assignee, setAssignee] = useState('');

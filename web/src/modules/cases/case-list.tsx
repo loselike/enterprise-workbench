@@ -15,7 +15,7 @@ export type CaseListState = { draft: Filters; filters: Filters; sort: Sort; page
 const blankFilters: Filters = { q: '', batch: '', system: '', assignee: '', ownership: '' };
 const filterLabels = { q: '关键词', batch: '委案批次', system: '来源系统', assignee: '当前归属', ownership: '分配状态' };
 const filterFields = Object.keys(filterLabels) as (keyof Filters)[];
-const ownershipLabels: Record<string, string> = { assigned: '已分配', unassigned: '未分配', imported: '已导入' };
+const ownershipLabels: Record<string, string> = { mine: '我的案件', assigned: '已分配', unassigned: '未分配', imported: '已导入' };
 const columns: { key: SortKey; label: string }[] = [
   { key: 'sourceId', label: '原案件 ID' }, { key: 'serial', label: '个案序列号' },
   { key: 'batch', label: '委案批次' }, { key: 'system', label: '来源系统' },
@@ -30,12 +30,12 @@ function CaseIdentifier({ value }: { value: string }) {
   </span>;
 }
 
-export default function CaseList({ client, selected, select, initialBatch, unassigned, active, revision, remembered, remember }: {
+export default function CaseList({ client, selected, select, initialBatch, mine, initialQuery, unassigned, active, revision, remembered, remember }: {
   client: Client; selected?: string; select: (id?: string, trigger?: HTMLButtonElement) => void; initialBatch: string;
-  unassigned: boolean; active: boolean; revision: number; remembered?: CaseListState; remember: (state: CaseListState) => void;
+  mine?: boolean; initialQuery?: string; unassigned: boolean; active: boolean; revision: number; remembered?: CaseListState; remember: (state: CaseListState) => void;
 }) {
   const [draft, setDraft] = useState<Filters>(() => remembered?.draft ?? ({
-    ...blankFilters, batch: initialBatch, ownership: unassigned ? 'unassigned' : '',
+    ...blankFilters, q: initialQuery ?? '', batch: initialBatch, ownership: mine ? 'mine' : unassigned ? 'unassigned' : '',
   }));
   const [filters, setFilters] = useState(remembered?.filters ?? draft);
   const [sort, setSort] = useState<Sort>(remembered?.sort ?? { key: 'sourceId', direction: 'asc' });
@@ -104,8 +104,11 @@ export default function CaseList({ client, selected, select, initialBatch, unass
             placeholder="案件 ID、序列号或批次号" />
         </div>
         <label className="case-field">分配状态
-          <select aria-label="案件归属筛选" value={draft.ownership} onChange={event => change('ownership', event.target.value)}>
-            <option value="">全部状态</option><option value="assigned">已分配</option><option value="unassigned">未分配</option>
+          <select aria-label="案件归属筛选" value={draft.ownership} onChange={event => {
+            const ownership = event.target.value;
+            setDraft(previous => ({ ...previous, ownership, assignee: ownership === 'mine' ? '' : previous.assignee }));
+          }}>
+            <option value="">全部状态</option><option value="mine">我的案件</option><option value="assigned">已分配</option><option value="unassigned">未分配</option>
             <option value="imported">已导入</option>
           </select>
         </label>
@@ -127,7 +130,7 @@ export default function CaseList({ client, selected, select, initialBatch, unass
           </select>
         </label>
         <label className="case-field">当前归属
-          <select value={draft.assignee} onChange={event => change('assignee', event.target.value)}>
+          <select disabled={draft.ownership === 'mine'} value={draft.assignee} onChange={event => change('assignee', event.target.value)}>
             <option value="">全部人员</option>
             {options?.assignees.map(assignee => <option key={assignee}>{assignee}</option>)}
           </select>

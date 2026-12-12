@@ -58,5 +58,6 @@ cp migrations/0031_chat_pins.sql "$stage/init/31-chat-pins-schema.sql"
 cp migrations/0032_default_direct_communication.sql "$stage/init/32-default-direct-communication.sql"
 cp migrations/0033_workbench_policy_governance.sql "$stage/init/33-workbench-policy-governance.sql"
 cp testdata/policy_governance_seed.sql "$stage/init/34-policy-governance-fixture.sql"
+cp migrations/0034_case_followups.sql "$stage/init/35-case-followups.sql"
 chmod -R a+rX "$stage/init"
 COPYFILE_DISABLE=1 tar -czf "$output" -C "$stage" .

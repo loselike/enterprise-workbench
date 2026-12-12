@@ -119,6 +119,54 @@ func TestFormalHomepageAndAdministratorPerformance(t *testing.T) {
 	tasks(owner, "?page=2", 1, false)
 	tasks(peer, "", 0, false)
 	tasks(outsider, "", 0, false)
+	homeAccess := request("GET", "/api/home/access", owner, "", 200)
+	if !strings.Contains(homeAccess.Body.String(), `"assign":true`) {
+		t.Fatal("missing assignment access")
+	}
+	if strings.Contains(request("GET", "/api/home/access", outsider, "", 200).Body.String(), `"assign":true`) {
+		t.Fatal("assignment granted to ordinary account")
+	}
+	mine := "/api/cases/workspace?ownership=mine&assignee=home-test-owner&batch=formal-home-fixture"
+	if !strings.Contains(request("GET", mine, owner, "", 200).Body.String(), `"total":13`) || !strings.Contains(request("GET", mine, peer, "", 200).Body.String(), `"total":0`) {
+		t.Fatal("personal scope mismatch")
+	}
+	const reminders = "/api/home/followups"
+	const add = `{"action":"create","caseId":"home-case-1","title":"核对案件","dueAt":"2099-02-03T10:00:00+08:00"}`
+	request("POST", reminders, owner, strings.Replace(add, "2099", "2000", 1), 400)
+	request("POST", reminders, owner, strings.Replace(add, "home-case-1", "home-hidden-case", 1), 409)
+	request("POST", reminders, peer, add, 409)
+	var task struct{ ID string }
+	if err := json.Unmarshal(request("POST", reminders, owner, add, 200).Body.Bytes(), &task); err != nil || task.ID == "" {
+		t.Fatal("create failed")
+	}
+	request("POST", reminders, owner, add, 409)
+	exec("UPDATE case_followup SET due_at=now()-interval '1 minute' WHERE case_id='home-case-1'")
+	if !strings.Contains(request("GET", reminders, owner, "", 200).Body.String(), `"overdue":1`) {
+		t.Fatal("missing overdue reminder")
+	}
+	for _, actor := range []string{peer, outsider} {
+		if !strings.Contains(request("GET", reminders, actor, "", 200).Body.String(), `"total":0`) {
+			t.Fatal("private task leaked")
+		}
+	}
+	done := `{"action":"done","caseId":"home-case-1","id":"` + task.ID + `"}`
+	request("POST", reminders, peer, done, 409)
+	request("POST", reminders, owner, done, 200)
+	request("POST", reminders, owner, done, 409)
+	request("POST", reminders, owner, add, 200)
+	exec("UPDATE collection_case SET current_assignee='home-test-peer' WHERE id='home-case-1'")
+	exec("UPDATE collection_case SET current_assignee='home-test-owner' WHERE id='home-case-1'")
+	if !strings.Contains(request("GET", reminders, owner, "", 200).Body.String(), `"total":0`) {
+		t.Fatal("old reminder revived")
+	}
+	if err := json.Unmarshal(request("POST", reminders, owner, add, 200).Body.Bytes(), &task); err != nil {
+		t.Fatal(err)
+	}
+	request("POST", reminders, owner, `{"action":"cancelled","caseId":"home-case-1","id":"`+task.ID+`"}`, 200)
+	var cancelAudits int
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM pilot_audit WHERE department=$1 AND target=$2 AND action='case_followup_cancelled'", dept, task.ID).Scan(&cancelAudits); err != nil || cancelAudits != 1 {
+		t.Fatal("missing cancellation audit", err)
+	}
 	const announcements = "/api/home/announcements"
 	const body = `{"title":"隔离验收通知","body":"发布状态测试。"}`
 	request(http.MethodPost, announcements, peer, body, 403)

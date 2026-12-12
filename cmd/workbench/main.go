@@ -58,12 +58,13 @@ func main() {
 		AND to_regclass('cpms_import_file') IS NOT NULL
 		AND to_regclass('case_workspace_record') IS NOT NULL
 		AND to_regclass('workbench_notification_preferences') IS NOT NULL
+		AND to_regclass('case_followup') IS NOT NULL
 		AND to_regclass('workbench_chat_pin') IS NOT NULL
 		AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('pilot_directory_person')
 		    AND attname='business_permissions' AND NOT attisdropped)`).Scan(&schemaReady)
 	cancel()
 	if err != nil || !schemaReady {
-		log.Fatal("workbench database unavailable or missing migration 0033")
+		log.Fatal("workbench database unavailable or missing migration 0034")
 	}
 	if len(os.Args) > 1 && os.Args[1] == "identity" {
 		if mode != "formal" {

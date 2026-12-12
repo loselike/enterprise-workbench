@@ -78,7 +78,7 @@ PDF 版本数据访问定义位于 `internal/files/store/queries`，修改 SQL �
 
 ## 首页、月度业绩导入与监控
 
-- 首页「我的待办」按当前登录工号和部门读取本人当前归属案件。正式模式下，`WB_ANNOUNCEMENT_PUBLISHER_CODE` 指定具有系统管理员角色的公司公告发布人。已读状态按工号记录。
+- 首页「我的案件」使用 /cases/workspace?ownership=mine，服务端覆盖传入的工号。/home/followups 提供个人待办列表与写入，写入锁定本人的案件和账号，审计记录与操作同事务提交。部署前须备份数据库并显式应用 migrations/0034_case_followups.sql。原 /home/tasks 保持兼容。正式模式下，`WB_ANNOUNCEMENT_PUBLISHER_CODE` 指定具有系统管理员角色的公司公告发布人。已读状态按工号记录。
 - 「业绩管理 → 导入历史 → 导入月度业绩」面向本部门佣金结算管理员。模板接收 UTF-8 CSV，每个有效工号一行，来源填写已核对的金额、回收率和权重得分。预览显示行数据与合计。确认时按部门和月份锁定，同批重试返回原记录，已有业绩或结算批次会拒绝覆盖。
 - `WB_METRICS_ENABLED=1` 在私有监听端口 `8082` 提供 OpenTelemetry 的 Prometheus 格式 `GET /metrics`。可采集 API 路由耗时、导入结果、文件索引尝试和 OpenIM 通知耗时。发布时把该端口留在容器内网或仅绑定到宿主机回环。指标标签只包含路由模板、结果和状态类别。
 - 工作台文件目录使用服务端筛选、排序和分页，复用原有目录和对象访问校验。SMB 视图继续使用外部目录所返回的数据。

@@ -41,7 +41,7 @@ export default function Casework({ client, location, active, navigate }: {
     return () => controller.abort();
   }, [client, active, tab]);
   const unassigned = location.view === 'cases-unassigned';
-  const currentListKey = location.caseBatch || unassigned ? route : 'all';
+  const currentListKey = location.caseMode || location.caseQuery || location.caseBatch || unassigned ? route : 'all';
 
   function selectCase(id?: string, trigger?: HTMLButtonElement) {
     detailOrigin.current = id && trigger
@@ -74,17 +74,18 @@ export default function Casework({ client, location, active, navigate }: {
     <div hidden={tab !== 'cases'}>
       <div className="record-workspace">
         <CaseList key={currentListKey} client={client} selected={selected} select={selectCase}
-          initialBatch={location.caseBatch ?? ''}
+          mine={location.caseMode === 'mine'} initialQuery={location.caseQuery} initialBatch={location.caseBatch ?? ''}
           unassigned={unassigned} active={active && tab === 'cases'} revision={revision}
           remembered={listStates.current.get(currentListKey)} remember={state => listStates.current.set(currentListKey, state)} />
         {active && tab === 'cases' && selected && <CaseDetail key={selected} id={selected} client={client}
           revision={revision} mayAssign={Boolean(capabilities?.canAssign)} mayReassign={Boolean(capabilities?.canReassign)} close={closeDetail} onAssignment={() => setRevision(value => value + 1)} />}
       </div>
     </div>
-    {active && tab === 'assignment' && (capabilities?.canAssign ? <AssignmentWorkspace client={client} revision={revision} changed={() => setRevision(value => value + 1)}
+    {active && tab === 'assignment' && (capabilities?.canAssign ? <AssignmentWorkspace key={route} initialTasks={location.caseMode === 'tasks'}
+      initialBatch={location.caseBatch} initialQuery={location.caseQuery} client={client} revision={revision} changed={() => setRevision(value => value + 1)}
       openCase={id => navigate({ module: 'cases', item: id })} /> : <Empty loading={!capabilities}>{capabilities ? '需要本部门案件分案权限' : '正在确认分案权限…'}</Empty>)}
     {active && tab === 'batches' && <Batches client={client} openBatch={openBatch} />}
-    {active && tab === 'import' && (capabilities?.canImport ? <ImportCenter client={client} openBatch={openBatch} onImported={() => setRevision(value => value + 1)} /> : <Empty loading={!capabilities}>{capabilities ? '需要本部门案件导入权限' : '正在确认导入权限…'}</Empty>)}
+    {active && tab === 'import' && (capabilities?.canImport ? <ImportCenter key={route} history={location.caseMode === 'history'} initialJob={location.item} client={client} openBatch={openBatch} onImported={() => setRevision(value => value + 1)} /> : <Empty loading={!capabilities}>{capabilities ? '需要本部门案件导入权限' : '正在确认导入权限…'}</Empty>)}
   </section>;
 }
 

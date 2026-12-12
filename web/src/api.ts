@@ -104,7 +104,8 @@ export function displayTime(value: string) {
 }
 
 export function defaultPerformanceMonth(today = new Date()) {
-  const previous = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+  const local = new Date(today.getTime() + 8 * 3600000);
+  const previous = new Date(local.getUTCFullYear(), local.getUTCMonth() - 1, 1);
   return previous.getFullYear() + '-' + String(previous.getMonth() + 1).padStart(2, '0');
 }
 

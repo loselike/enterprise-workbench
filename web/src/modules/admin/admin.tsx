@@ -12,10 +12,10 @@ const accountTabs = [{ id: 'accounts', text: '用户管理' }, { id: 'roles', te
 const auditTabs = [{ id: 'operations', text: '操作日志' }, { id: 'logins', text: '登录日志' }] as const;
 type Tab = typeof accountTabs[number]['id'] | typeof auditTabs[number]['id'];
 
-export default function Administration({ client, department, systemAdmin, auditReader }: {
-  client: Client; department: string; systemAdmin: boolean; auditReader: boolean;
+export default function Administration({ initialTab, client, department, systemAdmin, auditReader }: {
+  initialTab?: Tab; client: Client; department: string; systemAdmin: boolean; auditReader: boolean;
 }) {
-  const [tab, setTab] = useState<Tab>(systemAdmin ? 'accounts' : 'operations');
+  const [tab, setTab] = useState<Tab>(initialTab ?? (systemAdmin ? 'accounts' : 'operations'));
   const [accountRole, setAccountRole] = useState('');
   const [target, setTarget] = useState('');
   const [roles, setRoles] = useState<Role[]>();

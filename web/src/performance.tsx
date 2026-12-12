@@ -33,8 +33,8 @@ const initialTabs: Partial<Record<WorkbenchView, Tab>> = {
 type Department = { id: string; name: string };
 type DepartmentOptions = { items: Department[]; current: string };
 
-export default function Performance({ client, department, canSelectDepartment, initialView, initialMonth }: {
-  client: Client; department: string; canSelectDepartment: boolean; initialView?: WorkbenchView; initialMonth?: string;
+export default function Performance({ client, department, canSelectDepartment, initialView, initialMonth, initialJob }: {
+  client: Client; department: string; canSelectDepartment: boolean; initialView?: WorkbenchView; initialMonth?: string; initialJob?: string;
 }) {
   const [tab, setTab] = useState<Tab>((initialView && initialTabs[initialView]) || 'overview');
   const [month, setMonth] = useState(() => initialMonth ?? defaultPerformanceMonth());
@@ -74,12 +74,12 @@ export default function Performance({ client, department, canSelectDepartment, i
           {options?.items.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label>}
     </div>}
-    <PerformanceWorkspace key={scope} client={scopedClient} department={departmentName} month={month} setMonth={setMonth} tab={tab} setTab={setTab} />
+    <PerformanceWorkspace initialJob={scope || !initialView || tab !== initialTabs[initialView] ? undefined : initialJob} key={scope} client={scopedClient} department={departmentName} month={month} setMonth={setMonth} tab={tab} setTab={setTab} />
   </section>;
 }
 
-function PerformanceWorkspace({ client, department, month, setMonth, tab, setTab }: {
-  client: Client; department: string; month: string; setMonth: (month: string) => void; tab: Tab; setTab: (tab: Tab) => void;
+function PerformanceWorkspace({ initialJob, client, department, month, setMonth, tab, setTab }: {
+  client: Client; department: string; initialJob?: string; month: string; setMonth: (month: string) => void; tab: Tab; setTab: (tab: Tab) => void;
 }) {
   const [sort, setSort] = useState<PerformanceSort>('recovery');
   const [page, setPage] = useState(1);
@@ -166,7 +166,7 @@ function PerformanceWorkspace({ client, department, month, setMonth, tab, setTab
       }
     }} /></div>
     {cpmsImport ? <Suspense fallback={<Empty loading>正在打开明细导入…</Empty>}>
-      <LegacyImports key={tab} kind={tab} client={client} department={department} />
+      <LegacyImports initialJob={initialJob} key={tab} kind={tab} client={client} department={department} />
     </Suspense> : overview ? <PerformanceOverview client={client} department={department} month={month} sort={sort} agent={overviewAgent}
       onMonth={updateMonth} onSort={updateSort} onAgent={setOverviewAgent} openDetails={openDetails} /> : rules ? <Suspense fallback={<Empty loading>正在打开规则配置…</Empty>}>
       <PerformanceRules client={client} department={department} />
@@ -203,7 +203,7 @@ function PerformanceWorkspace({ client, department, month, setMonth, tab, setTab
       }}>重试</button></Notice></div>}
       {!month && <Empty>请选择数据月</Empty>}
       {month && !result && !error && <Empty loading>正在读取该月数据…</Empty>}
-      {result && tab === 'history' && <ImportHistory rows={result.imports} />}
+      {result && tab === 'history' && <ImportHistory initialJob={initialJob} rows={result.imports} />}
       {result && tab !== 'history' && <>
         <div className="table-scroll"><table aria-label={commission ? '佣金金额' : '业务员比例'}>
           <thead><tr><th scope="col">业务员编号</th><th scope="col" className="number">委托金额</th>
@@ -236,8 +236,8 @@ function PerformanceWorkspace({ client, department, month, setMonth, tab, setTab
   </>;
 }
 
-function ImportHistory({ rows }: { rows: ImportRow[] }) {
-  const [filter, setFilter] = useState('');
+function ImportHistory({ rows, initialJob }: { rows: ImportRow[]; initialJob?: string }) {
+  const [filter, setFilter] = useState(initialJob ?? '');
   const [kind, setKind] = useState('');
   const needle = filter.trim().toLowerCase();
   const data = rows.filter(row => (!kind || row.kind === kind) &&

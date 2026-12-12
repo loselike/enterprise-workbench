@@ -29,6 +29,14 @@ func (s service) caseWorkspace(w http.ResponseWriter, req *http.Request, user ca
 		BatchCode: strings.TrimSpace(query.Get("batch")), SourceSystem: strings.TrimSpace(query.Get("system")),
 		Assignee: strings.TrimSpace(query.Get("assignee")), Ownership: query.Get("ownership"), SortBy: query.Get("sort"),
 	}
+	if filters.Ownership == "mine" {
+		filters.Assignee = accountAccess(req.Context()).Code
+		if filters.Assignee == "" {
+			failure(w, 403, "缺少个人工号")
+			return
+		}
+		filters.Ownership = "assigned"
+	}
 	for _, value := range []string{filters.Keyword, filters.BatchCode, filters.SourceSystem, filters.Assignee} {
 		if len(value) > 160 {
 			failure(w, http.StatusBadRequest, "查询条件过长")

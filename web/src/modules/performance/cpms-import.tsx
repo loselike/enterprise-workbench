@@ -18,7 +18,7 @@ type CommitResult = { id: string; total: number; success: number; duplicate: boo
 const MAX_BYTES = 10 << 20;
 const titleByKind: Record<Kind, string> = { assignment: '委案导入', repayment: '还款导入' };
 
-export default function CPMSImport({ client, department, kind }: { client: Client; department: string; kind: Kind }) {
+export default function CPMSImport({ client, department, kind, initialJob }: { initialJob?: string; client: Client; department: string; kind: Kind }) {
   const root = '/performance/cpms-imports/' + kind;
   const title = titleByKind[kind];
   const [history, setHistory] = useState<History>();
@@ -27,10 +27,10 @@ export default function CPMSImport({ client, department, kind }: { client: Clien
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [upload, setUpload] = useState(false);
-  const [selection, setSelection] = useState<{ id: string; failed: boolean }>();
+  const [selection, setSelection] = useState<{ id: string; failed: boolean } | undefined>(initialJob ? { id: initialJob, failed: false } : undefined);
 
   useEffect(() => {
-    if (selection) return;
+    if (selection && !initialJob) return;
     const controller = new AbortController();
     client.json<History>(root + '?page=' + page, { signal: controller.signal })
       .then(value => { if (!controller.signal.aborted) setHistory(value); })
